@@ -21,6 +21,13 @@ import {
   tierKey,
 } from './v2Validators';
 
+const ownerEstimate = v.optional(v.object({
+  state: v.literal('owner_estimate'),
+  approvalRef: v.string(),
+  approvedBy: v.string(),
+  approvedAt: v.number(),
+}));
+
 export const v2Tables = {
   dlvCarrierRates: defineTable({ key: v.string(), configVersion: v.number(), freightMinor: v.number(),
     service: v.string(), rateType: v.union(v.literal('ACCOUNT'), v.literal('LIST')),
@@ -330,10 +337,13 @@ export const v2Tables = {
     fxObservedAt: v.optional(v.number()),
     dutiesMinor: v.union(v.number(), v.null()),
     dutiesConfirmedZero: v.boolean(),
+    dutiesEstimate: ownerEstimate,
     inboundFreightMinor: v.union(v.number(), v.null()),
     inboundConfirmedZero: v.boolean(),
+    inboundEstimate: ownerEstimate,
     supplierFeesMinor: v.union(v.number(), v.null()),
     feesConfirmedZero: v.boolean(),
+    feesEstimate: ownerEstimate,
     mapMinor: v.union(v.number(), v.null()),
     mapUnitBasis: v.union(v.literal('piece'), v.literal('pack')),
     mapSource: v.union(v.literal('explicit_sku'), v.literal('policy_derived'), v.literal('none')),
