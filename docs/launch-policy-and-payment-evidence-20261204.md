@@ -15,7 +15,9 @@ Source: supplier-provided Returns Policy and Drop Ship Policy, retained in the p
 - The supplied documents do not establish a damage-claim deadline or original outbound delivery refund treatment. These remain unresolved; do not invent configuration values.
 - EDI contact: erika@zuomod.com. Inventory contact: inventory@zuomod.com. Draft inquiry retained separately; neither contacted.
 
-Implementation issue to resolve before activating a matching automated return policy: `ordReturns.request` currently measures the return window from `order.paidAt`; Zuo's source measures it from delivery. A 30-day configuration alone would reject some valid returns. Until corrected and verified, staff must review delivery evidence and use the documented authorized manual process. No return-policy configuration was approved by this document.
+Implementation prepared, not deployed: `ordReturns.request` supports an explicit `windowBasis: 'delivered_at'` policy with selected shipment-item quantities. It checks each selected delivery's recorded timestamp and reserves quantities against prior pending/completed returns. Missing delivery evidence fails closed; rejected returns release their quantities. Omitted basis retains the existing payment-date behavior. This requires deployment and an approved supplier-specific policy before use; a 30-day configuration alone still defaults to payment date.
+
+Operational limitation: the current delivery timestamp is recorded when staff confirm delivery, not independently received from the carrier. Confirm deliveries promptly and retain supplier/carrier proof; late recording can shift the return deadline. Selection IDs are available through the staff shipment-detail API; this increment does not add a customer self-service returns form. Damage deadline and outbound-freight treatment remain unresolved. No return-policy configuration was approved by this document.
 
 Ashcroft return/damage terms still need current supplier evidence. Do not copy Zuo's terms to Ashcroft.
 
