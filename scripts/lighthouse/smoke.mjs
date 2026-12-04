@@ -108,8 +108,11 @@ try {
         let reason = 'verification-failed';
         if (result.stage === 'readiness' && error?.name === 'TimeoutError' && documents) {
           try {
-            result.documentIdentity = await documents.verify();
-            reason = await readinessTimeoutReason(page, route);
+            await documents.verify();
+            const diagnostic = await readinessTimeoutReason(page, route);
+            const identity = await documents.verify();
+            result.documentIdentity = identity;
+            reason = diagnostic;
           } catch { /* A stale or redirected document cannot identify this route's failure. */ }
         }
         result.errors.push(reason);

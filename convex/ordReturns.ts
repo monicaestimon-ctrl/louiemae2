@@ -53,7 +53,9 @@ export function refundSplit(line: RefundLine, pieces: number, policy: ReturnPoli
 }
 
 // Legacy returns stored combined tax and omitted excluded freight. When a rejection obscures
-// their original position, reserve the upper plausible share for each component.
+// their original position, reserve the upper plausible merchandise-tax share.
+// Included freight tax is its complement: independently rounding both bounds up
+// would reserve a cent that was never refunded. Excluded freight stays reserved.
 function legacyAllocation(r: Doc<'ordReturns'>, totals: RefundAllocation, pieces: number, offset?: number) {
   const range = (amount: number) => {
     if (offset === undefined) return [mulDiv(amount, r.pieces, pieces, 'floor'), mulDiv(amount, r.pieces, pieces, 'ceil')];
@@ -81,7 +83,7 @@ function legacyAllocation(r: Doc<'ordReturns'>, totals: RefundAllocation, pieces
     reserved: {
       credit, merchandiseTax: maxMerchandiseTax,
       delivery: includesFreight ? delivery : maxDelivery,
-      deliveryTax: includesFreight ? tax - minMerchandiseTax : maxDeliveryTax,
+      deliveryTax: includesFreight ? tax - maxMerchandiseTax : maxDeliveryTax,
     },
   };
 }
