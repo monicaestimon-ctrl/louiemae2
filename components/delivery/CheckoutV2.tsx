@@ -113,6 +113,11 @@ export function DeliveryCheckout({
   const [est, setEst] = useState<Est | null>(null);
   const [accepted, setAccepted] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const restore = (event: globalThis.PageTransitionEvent) => { if (event.persisted) setBusy(false); };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
     if (msg) paymentMessageRef.current?.focus();
@@ -196,6 +201,7 @@ export function DeliveryCheckout({
     const seq = ++requestSequence.current;
     setBusy(true);
     setMsg(null);
+    let redirecting = false;
     try {
       const site = String(import.meta.env.VITE_CONVEX_URL || '').replace(
         '.convex.cloud',
@@ -230,6 +236,7 @@ export function DeliveryCheckout({
             channel === 'retail' ? lines : undefined
           );
         window.location.href = body.url;
+        redirecting = true;
         return;
       }
       if (body.code === 'PRICE_CHANGED') {
@@ -242,7 +249,7 @@ export function DeliveryCheckout({
     } catch {
       if (seq === requestSequence.current) setMsg('Checkout could not start. Please try again.');
     } finally {
-      if (seq === requestSequence.current) setBusy(false);
+      if (seq === requestSequence.current && !redirecting) setBusy(false);
     }
   };
 

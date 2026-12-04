@@ -226,14 +226,16 @@ describe('Ashcroft retail checkout', () => {
     ).toBeGreaterThanOrEqual(400);
     expect(stripe.create).not.toHaveBeenCalled();
   });
-  it('records a paid snapshot once with shipping details and no CJ fulfillment, even after catalog edits', async () => {
+  it.each([0, 15000])('records a paid snapshot with %s credit once, even after catalog edits', async (creditCents) => {
     const t = convexTest(schema, modules);
     const { id, listing } = await fixture(t);
     await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }]);
     const metadata = stripe.create.mock.calls[0][0].metadata;
+    await t.run(ctx => ctx.db.patch(metadata.retailCheckoutId, { creditCents }));
     await t.run((ctx) => ctx.db.patch(listing, { published: false }));
     stripe.event.mockResolvedValue({
       type: 'checkout.session.completed',
+      livemode: false,
       data: {
         object: {
           id: 'cs_mock',
@@ -241,9 +243,9 @@ describe('Ashcroft retail checkout', () => {
           metadata,
           currency: 'usd',
           amount_subtotal: 254900,
-          amount_total: 262800,
+          amount_total: 262800 - creditCents,
           shipping_cost: { amount_subtotal: 7900, amount_total: 7900 },
-          total_details: { amount_tax: 0 },
+          total_details: { amount_tax: 0, amount_discount: creditCents },
           collected_information: {
             shipping_details: {
               address: {
@@ -271,7 +273,7 @@ describe('Ashcroft retail checkout', () => {
     const orders = await t.run((ctx) => ctx.db.query('orders').collect());
     expect(orders).toHaveLength(1);
     expect(orders[0]).toMatchObject({
-      total: 2628,
+      total: (262800 - creditCents) / 100,
       shipping: 79,
       status: 'paid',
       shippingAddress: { state: 'TX' },
@@ -279,12 +281,39 @@ describe('Ashcroft retail checkout', () => {
     });
     expect(orders[0].cjStatus).toBeUndefined();
   });
+  it('releases inventory after a definitive Stripe session rejection', async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await fixture(t);
+    stripe.create.mockRejectedValueOnce(Object.assign(new Error('Invalid request'), { type: 'StripeInvalidRequestError', statusCode: 400 }));
+    expect((await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }])).status).toBe(500);
+    expect(await t.run(ctx => ctx.db.query('legacyAshcroftInventoryHolds').collect())).toMatchObject([{ status: 'released' }]);
+    expect((await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }])).status).toBe(200);
+  });
+  it('routes payment after a released reservation to review on every delivery', async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await fixture(t);
+    await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }]);
+    const metadata = stripe.create.mock.calls[0][0].metadata;
+    await t.mutation(internal.retailLaunch.updateInventory, { id: metadata.retailCheckoutId, event: { kind: 'payment_failed', sessionId: 'cs_mock' } });
+    stripe.event.mockResolvedValue({ type: 'checkout.session.completed', livemode: false, data: { object: {
+      id: 'cs_mock', payment_intent: 'pi_late', payment_status: 'paid', metadata, currency: 'usd',
+      amount_subtotal: 254900, amount_total: 262800, shipping_cost: { amount_subtotal: 7900 }, total_details: { amount_tax: 0 },
+    } } });
+    for (let i = 0; i < 2; i++) {
+      const response = await t.fetch('/stripe/webhook', { method: 'POST', headers: { 'stripe-signature': 'mock' }, body: '{}' });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ reviewRequired: true });
+    }
+    expect(await t.run(ctx => ctx.db.query('orders').collect())).toHaveLength(0);
+    expect(await t.run(ctx => ctx.db.query('ordPaidExceptions').collect())).toMatchObject([{ reason: 'stock_failed', paymentIntentId: 'pi_late' }]);
+  });
   it('refuses a paid event with mismatched totals', async () => {
     const t = convexTest(schema, modules);
     const { id } = await fixture(t);
     await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }]);
     stripe.event.mockResolvedValue({
       type: 'checkout.session.completed',
+      livemode: false,
       data: {
         object: {
           id: 'cs_bad',
@@ -306,6 +335,31 @@ describe('Ashcroft retail checkout', () => {
       ).status
     ).toBe(400);
     expect(await t.run((ctx) => ctx.db.query('orders').collect())).toHaveLength(0);
+  });
+  it('rejects an unapproved discount even when the discounted cash total matches', async () => {
+    const t = convexTest(schema, modules); const { id } = await fixture(t);
+    await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }]);
+    stripe.event.mockResolvedValue({ type: 'checkout.session.completed', livemode: false, data: { object: {
+      id: 'cs_mock', payment_status: 'paid', currency: 'usd', metadata: stripe.create.mock.calls[0][0].metadata,
+      amount_subtotal: 254900, amount_total: 262800, shipping_cost: { amount_subtotal: 7900 },
+      total_details: { amount_tax: 15000, amount_discount: 15000 },
+    } } });
+    expect((await t.fetch('/stripe/webhook', { method: 'POST', headers: { 'stripe-signature': 'mock' }, body: '{}' })).status).toBe(400);
+    expect(await t.run(ctx => ctx.db.query('orders').collect())).toHaveLength(0);
+  });
+  it('retains inventory after ambiguous session creation and releases it only on signed expiry', async () => {
+    const t = convexTest(schema, modules); const { id } = await fixture(t);
+    stripe.create.mockRejectedValueOnce(new Error('Synthetic connection timeout'));
+    expect((await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }])).status).toBe(500);
+    const snapshot = (await t.run(ctx => ctx.db.query('retailCheckouts').first()))!;
+    expect((await t.run(ctx => ctx.db.query('legacyAshcroftInventoryHolds').first()))?.status).toBe('held');
+    const event = { type: 'checkout.session.expired', livemode: false, data: { object: { id: 'cs_lost', metadata: { retailCheckoutId: snapshot._id } } } };
+    stripe.event.mockResolvedValue({ ...event, account: 'acct_other' });
+    await t.fetch('/stripe/webhook', { method: 'POST', headers: { 'stripe-signature': 'mock' }, body: '{}' });
+    expect((await t.run(ctx => ctx.db.query('legacyAshcroftInventoryHolds').first()))?.status).toBe('held');
+    stripe.event.mockResolvedValue(event);
+    expect((await t.fetch('/stripe/webhook', { method: 'POST', headers: { 'stripe-signature': 'mock' }, body: '{}' })).status).toBe(200);
+    expect((await t.run(ctx => ctx.db.query('legacyAshcroftInventoryHolds').first()))?.status).toBe('released');
   });
 });
 

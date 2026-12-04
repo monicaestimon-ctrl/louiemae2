@@ -1,11 +1,12 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import InventoryCommitments from './InventoryCommitments';
+import InventoryCommitments, { LegacyInventoryLookup } from './InventoryCommitments';
 import type { Id } from '../../convex/_generated/dataModel';
 
 const mock = vi.hoisted(() => ({
   save: vi.fn(),
+  query: vi.fn(),
   data: {
     canReconcile: true,
     currentRevisionId: 'stock-1' as string | null,
@@ -13,6 +14,8 @@ const mock = vi.hoisted(() => ({
     supplierCode: 'zuo',
     ashcroftSource: null as { source: string; observedAt: number; validUntil: number; quantity: number | null } | null,
     hasMore: false,
+    legacyHasMore: false,
+    legacyRows: [] as { id: string; retailCheckoutId: string; sku: string; units: number; paymentReference: string }[],
     rows: [
       {
         id: 'reservation-1',
@@ -26,17 +29,44 @@ const mock = vi.hoisted(() => ({
     ],
   },
 }));
-vi.mock('convex/react', () => ({ useMutation: () => mock.save, useQuery: () => mock.data }));
+vi.mock('convex/react', () => ({ useMutation: () => mock.save, useQuery: (...args: unknown[]) => { mock.query(...args); return mock.data; } }));
 afterEach(cleanup);
 beforeEach(() => {
+  mock.query.mockClear();
   mock.save.mockReset().mockResolvedValue('reservation-1');
   mock.data.currentRevisionId = 'stock-1';
   mock.data.currentAshcroftFeedId = null;
   mock.data.supplierCode = 'zuo';
   mock.data.ashcroftSource = null;
+  mock.data.legacyRows = [];
   mock.data.rows[0].inventoryBasis = null;
   mock.data.rows[0].supplierSku = null;
   mock.data.canReconcile = true;
+});
+
+it('requires dated acknowledgement for a legacy hold and submits the reviewed SKU and units', async () => {
+  mock.data.supplierCode = 'ashcroft';
+  mock.data.currentRevisionId = null;
+  mock.data.currentAshcroftFeedId = 'feed-1';
+  mock.data.ashcroftSource = { source: 'Fixture supplier feed', observedAt: 1795392000000, validUntil: 1795651200000, quantity: 0 };
+  mock.data.legacyRows = [{ id: 'legacy-hold', retailCheckoutId: 'legacy-checkout', sku: 'BEN123', units: 3, paymentReference: 'PAYMENTREF' }];
+  view();
+  expect(screen.getByText(/3 selling unit\(s\) · legacy checkout legacy-checkout · SKU BEN123 · payment ref PAYMENTREF/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Review allocation legacy-hold' }));
+  fireEvent.change(screen.getByLabelText('Supplier allocation evidence reference'), { target: { value: 'Ashcroft acknowledgement AC-001' } });
+  fireEvent.change(screen.getByLabelText('Reconciliation note'), { target: { value: 'Verified exact allocation in the new supplier count' } });
+  fireEvent.click(screen.getByRole('checkbox'));
+  const save = screen.getByRole('button', { name: 'Reconcile supplier allocation' });
+  expect(save).toBeDisabled();
+  const acknowledgement = '2026-11-22T08:30';
+  fireEvent.change(screen.getByLabelText('Supplier acknowledgement date and time (local time)'), { target: { value: acknowledgement } });
+  fireEvent.click(save);
+  await waitFor(() => expect(mock.save).toHaveBeenCalledWith({
+    legacyHoldId: 'legacy-hold', expectedAshcroftFeedId: 'feed-1',
+    legacyAcknowledgement: { sku: 'BEN123', units: 3, acknowledgedAt: Date.parse(acknowledgement) },
+    evidence: 'Ashcroft acknowledgement AC-001', note: 'Verified exact allocation in the new supplier count',
+    confirmed: true, requestKey: expect.any(String),
+  }));
 });
 
 it('uses Ashcroft selling-unit feed evidence without inventing a warehouse revision', async () => {
@@ -121,4 +151,13 @@ it('retains staff notes but blocks stale stock evidence, and hides approval acti
   expect(
     screen.queryByRole('button', { name: 'Reconcile supplier allocation' })
   ).not.toBeInTheDocument();
+});
+
+
+it('opens legacy SKU lookup without selecting a canonical variant', () => {
+  render(<LegacyInventoryLookup />);
+  expect(mock.query).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Ashcroft SKU'), { target: { value: ' BEN123 ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Find paid commitments' }));
+  expect(mock.query).toHaveBeenCalledWith(expect.anything(), { legacySku: 'BEN123' });
 });

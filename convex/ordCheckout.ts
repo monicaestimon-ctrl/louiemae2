@@ -145,7 +145,7 @@ export const createIntent = indexedInternalMutation({
     const me0 = await viewer(ctx);
     const creditWanted =
       a.useCredit && me0 && flag('CREDIT_V2_ENABLED') ? await creditAvailable(ctx, me0.userId) : 0;
-    if (creditWanted !== est.creditMinor)
+    if (Math.min(creditWanted, est.merchandiseMinor) !== est.creditMinor)
       throw new CommerceError('QUOTE_EXPIRED', 'Store credit changed since the estimate');
     const manual = est.manualQuoteVersionId ? await ctx.db.get(est.manualQuoteVersionId) : null;
     if (est.manualQuoteVersionId && (!manual || manual.status !== 'accepted'))

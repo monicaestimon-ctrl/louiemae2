@@ -323,3 +323,30 @@ it('invalidates a credit-funded estimate when a review opens and permits a newly
   expect(mocks.estimate).toHaveBeenCalledTimes(2);
   expect(mocks.quote).not.toHaveBeenCalled();
 });
+
+
+it('keeps Pay disabled during redirect and restores it on back-forward cache return', async () => {
+  const transport = vi.fn(async () => ({ ok: true, json: async () => ({ url: '#synthetic-stripe', sessionId: 'cs_synthetic' }) }));
+  vi.stubGlobal('fetch', transport);
+  const originalHash = window.location.hash;
+  try {
+    mocks.estimate.mockResolvedValue({ estimateId: 'fixture', expiresAt: Date.now() + 60000,
+      status: 'ok', merchandiseMinor: 10000, deliveryChargeMinor: 5999, taxMinor: 0, totalMinor: 15999,
+      serviceName: 'Curbside delivery', serviceDetails: [], timingCaveat: '' });
+    render(<DeliveryCheckout lines={[{ productId: 'fixture', variantId: 'fixture', packs: 1 }]} />);
+    for (const [label, value] of Object.entries({ 'Recipient name': 'Test recipient', 'Delivery contact phone': '5555550100',
+      'Street address': '123 Test St', City: 'Stockton', 'ZIP code': '95206', Email: 'test@example.com' }))
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review delivery and total' }));
+    const pay = await screen.findByRole('button', { name: 'Pay $159.99' });
+    await act(async () => fireEvent.click(pay));
+    expect(pay).toBeDisabled();
+    fireEvent.click(pay);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(mocks.remember).toHaveBeenCalledTimes(1);
+    fireEvent(window, new globalThis.PageTransitionEvent('pageshow', { persisted: false }));
+    expect(pay).toBeDisabled();
+    fireEvent(window, new globalThis.PageTransitionEvent('pageshow', { persisted: true }));
+    expect(pay).toBeEnabled();
+  } finally { window.location.hash = originalHash; vi.unstubAllGlobals(); }
+});

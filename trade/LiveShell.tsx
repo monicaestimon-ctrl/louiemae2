@@ -7,7 +7,7 @@ import { StaffEntry } from './admin/StaffEntry';
 import { useCatalogDemand } from './useCatalogDemand';
 import { usePendingTimeout } from '../contexts/usePendingTimeout';
 import { liveProducts, type LiveItem } from './catalog';
-import { App, setProducts, Turntable } from './app';
+import { App, setProducts, Turntable, PartnerTerms } from './app';
 import { CURATED_SOURCES } from './curatedSources';
 const CURATED_IDS = Object.keys(CURATED_SOURCES);
 const CatalogApp = React.memo(App);
@@ -115,7 +115,7 @@ export function LiveShell() {
 
 /** Keep draft owners alive across entry routes, but never across viewer changes. */
 function ViewerRoutes({ me, route }: { me: FunctionReturnType<typeof api.holm.me>; route: string }) {
-  const independent = route === 'account' || route === 'welcome' || route === 'hub' || route === 'trade' || route === 'admin';
+  const independent = route === 'account' || route === 'welcome' || route === 'hub' || route === 'trade' || route === 'admin' || route === 'partner-terms';
   const [openedCatalog, setOpenedCatalog] = useState(!independent);
   if (!independent && !openedCatalog) setOpenedCatalog(true);
   return <>
@@ -126,5 +126,11 @@ function ViewerRoutes({ me, route }: { me: FunctionReturnType<typeof api.holm.me
     </div>}
     {(route === 'welcome' || route === 'account' || route === 'hub' || route === 'trade') && <AccountEntry me={me} route={route} />}
     {route === 'admin' && <StaffEntry admin={Boolean(me.admin)} signedIn={me.signedIn} Turntable={Turntable} />}
+    {route === 'partner-terms' && <TermsEntry />}
   </>;
+}
+
+function TermsEntry() {
+  useLayoutEffect(() => { document.getElementById('holm-shell')?.remove(); }, []);
+  return <><nav className="wrap" aria-label="Terms navigation"><a href="#home">House of Louie Mae</a></nav><PartnerTerms /></>;
 }

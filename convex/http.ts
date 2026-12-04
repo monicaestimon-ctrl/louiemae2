@@ -139,10 +139,12 @@ http.route({
                 }
                 // Store credit: a one-time discount on the items (Stripe never applies it to delivery).
                 let session;
+                let sessionCreateStarted = false;
                 try {
                 const discounts = snapshot.creditCents > 0
                     ? [{ coupon: (await stripe.coupons.create({ amount_off: snapshot.creditCents, currency: 'usd', duration: 'once', max_redemptions: 1, name: 'Store credit' }, { idempotencyKey: `credit:${snapshot.id}` })).id }]
                     : undefined;
+                sessionCreateStarted = true;
                 session = await stripe.checkout.sessions.create({
                     mode: 'payment', payment_method_types: ['card'],
                     ...(discounts ? { discounts } : {}),
@@ -154,11 +156,16 @@ http.route({
                     automatic_tax: { enabled: true },
                     shipping_options: [{ shipping_rate_data: { type: 'fixed_amount', fixed_amount: { amount: snapshot.shipping, currency: 'usd' }, display_name: 'Economy delivery (per item)' } }],
                     metadata: { retailCheckoutId: snapshot.id },
-                });
+                }, { idempotencyKey: `legacy-retail-session:${snapshot.id}` });
                 } catch (error) {
-                    if (snapshot.creditCents > 0) await ctx.runMutation(internal.holmCredit.releaseCheckout, { retailCheckoutId: snapshot.id });
+                    // A lost Stripe response can still leave a payable session. Retain both
+                    // inventory and credit unless no request was attempted or Stripe conclusively rejected it.
+                    const rejected = error as { type?: string; statusCode?: number };
+                    const noSession = rejected.type === 'StripeInvalidRequestError' && rejected.statusCode === 400;
+                    if (!sessionCreateStarted || noSession) await ctx.runMutation(internal.retailLaunch.updateInventory, { id: snapshot.id, event: { kind: 'creation_failed' } });
                     throw error;
                 }
+                await ctx.runMutation(internal.retailLaunch.updateInventory, { id: snapshot.id, event: { kind: 'session_created', sessionId: session.id } });
                 return new Response(JSON.stringify({ sessionId: session.id, url: session.url }), { status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders } });
             }
         } catch (error: any) {
@@ -318,6 +325,27 @@ http.route({
             if (!webhookSecret || !signature) return new Response('Signed payment webhook required', { status: 400 });
             const object = event.data.object as Stripe.Charge | Stripe.Dispute;
             const paymentIntentId = typeof object.payment_intent === 'string' ? object.payment_intent : object.payment_intent?.id;
+            // Persist projected reversal evidence before any other handling or acknowledgment, so an
+            // order whose checkout completion is still being processed can never be created after it.
+            // Duplicate deliveries store nothing new; downstream handlers below stay idempotent.
+            if (paymentIntentId && (event.type !== 'charge.dispute.closed' || (object as Stripe.Dispute).status === 'lost')) {
+                const isRefund = event.type === 'charge.refunded';
+                const charge = object as Stripe.Charge, dispute = object as Stripe.Dispute;
+                const chargeId = isRefund ? charge.id : (typeof dispute.charge === 'string' ? dispute.charge : dispute.charge?.id) ?? null;
+                const digest = Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new globalThis.TextEncoder().encode(body))), (b) => b.toString(16).padStart(2, '0')).join('');
+                await ctx.runMutation(internal.ordPayments.receive, {
+                    eventId: event.id, type: event.type, livemode: event.livemode,
+                    ...(event.account ? { account: event.account } : {}), payloadHash: digest,
+                    payload: {
+                        kind: isRefund ? 'refund' : 'dispute', paymentIntentId, chargeId,
+                        disputeId: isRefund ? null : dispute.id,
+                        ...(!isRefund ? { status: dispute.status } : {}),
+                        amountMinor: object.amount ?? 0,
+                        refundedMinor: isRefund ? charge.amount_refunded ?? 0 : 0,
+                        created: event.created,
+                    },
+                });
+            }
             if (paymentIntentId && await ctx.runAction(internal.trendsiPayments.receiveByPayment, { paymentIntentId }))
                 return new Response(JSON.stringify({ received: true }), { status: 200 });
         }
@@ -368,7 +396,7 @@ http.route({
                 await ctx.runMutation(internal.ordPayments.receive, {
                     eventId: event.id, type: event.type, livemode: event.livemode,
                     ...(event.account ? { account: event.account } : {}), payloadHash: digest,
-                    payload: { id: refund.id, paymentIntentId, chargeId, status: refund.status, created: event.created },
+                    payload: { id: refund.id, paymentIntentId, chargeId, status: refund.status, amountMinor: refund.amount, created: event.created },
                 });
             }
             return new Response(JSON.stringify({ received: true }), { status: 200 });
@@ -413,10 +441,13 @@ http.route({
             return new Response(JSON.stringify({ received: true }), { status: 200 });
         }
         // An abandoned storefront checkout gives its store-credit hold back.
-        if (event.type === 'checkout.session.expired') {
+        if (event.type === 'checkout.session.expired' || event.type === 'checkout.session.async_payment_failed') {
             if (!webhookSecret || !signature) return new Response('Signed payment webhook required', { status: 400 });
+            if (!acceptsPlatformPayment(event.livemode, event.account)) return new Response(JSON.stringify({ received: true, ignored: 'payment_scope' }), { status: 200 });
             const id = (event.data.object as Stripe.Checkout.Session).metadata?.retailCheckoutId;
-            if (id) await ctx.runMutation(internal.holmCredit.releaseCheckout, { retailCheckoutId: id });
+            if (id) await ctx.runMutation(internal.retailLaunch.updateInventory, { id: id as Id<'retailCheckouts'>, event: {
+                kind: event.type === 'checkout.session.expired' ? 'expired' : 'payment_failed', sessionId: event.data.object.id,
+            } });
             return new Response(JSON.stringify({ received: true }), { status: 200 });
         }
         // v2: dispute closed (won or lost) for a v2 order.
@@ -465,11 +496,17 @@ http.route({
 
             if (session.metadata?.retailCheckoutId) {
                 if (!webhookSecret || !signature) return new Response('Signed payment webhook required', { status: 400 });
+                if (!acceptsPlatformPayment(event.livemode, event.account)) return new Response(JSON.stringify({ received: true, ignored: 'payment_scope' }), { status: 200 });
                 const saved = await ctx.runQuery(internal.retailLaunch.snapshot, { id: session.metadata.retailCheckoutId as Id<'retailCheckouts'> });
-                if (!saved || session.currency !== 'usd' || session.amount_subtotal !== saved.subtotal || session.shipping_cost?.amount_subtotal !== saved.shipping || session.amount_total !== saved.subtotal + saved.shipping + (session.total_details?.amount_tax || 0)) {
+                const credit = saved?.creditCents ?? 0;
+                if (!saved || session.currency !== 'usd' || session.amount_subtotal !== saved.subtotal || session.shipping_cost?.amount_subtotal !== saved.shipping ||
+                    (session.total_details?.amount_discount ?? 0) !== credit ||
+                    session.amount_total !== saved.subtotal - credit + saved.shipping + (session.total_details?.amount_tax || 0)) {
                     return new Response('Payment totals require reconciliation', { status: 400 });
                 }
                 itemsData = saved.items;
+                const inventoryReady = await ctx.runMutation(internal.retailLaunch.updateInventory, { id: saved._id, event: { kind: 'paid', sessionId: session.id, paymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id } });
+                if (!inventoryReady) return new Response(JSON.stringify({ received: true, reviewRequired: true }), { status: 200 });
             }
             // Stripe versions expose delivery details in either location.
             const shippingDetails = (session as any).collected_information?.shipping_details || (session as any).shipping_details;
@@ -489,7 +526,7 @@ http.route({
             // Create order in database
             const orderId = await ctx.runMutation(internal.orders.createOrder, {
                 stripeSessionId: session.id,
-                stripePaymentIntentId: session.payment_intent as string || undefined,
+                stripePaymentIntentId: typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id,
                 customerEmail: session.customer_details?.email || "",
                 customerName: session.customer_details?.name || undefined,
                 customerPhone,
@@ -501,6 +538,8 @@ http.route({
                 currency: session.currency || "usd",
                 shippingAddress,
             });
+
+            if (!orderId) return new Response(JSON.stringify({ received: true, reviewRequired: true }), { status: 200 });
 
             // Send confirmation email via internal action
             if (session.customer_details?.email) {

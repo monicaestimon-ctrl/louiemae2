@@ -15,6 +15,7 @@ async function setup(t: ReturnType<typeof convexTest>) {
     const partnerId = await ctx.db.insert('users', { email: 'partner@studio.com' });
     await ctx.db.insert('holmProfiles', { userId: partnerId, displayName: 'Studio', tradeStatus: 'none', partnerStatus: 'active', partnerTier: 'base', refCode: 'STUDIO42', createdAt: 0, updatedAt: 0 });
     await ctx.db.insert('holmClicks', { partnerId, refCode: 'STUDIO42', channel: 'pin', target: 'site:/', visitorId: VISITOR, at: Date.now() - 1000 });
+    await ctx.db.insert('ashcroftInventoryFeeds', { source: 'Synthetic fixture', sha256: 'a'.repeat(64), observedAt: Date.now(), importedAt: Date.now(), validUntil: Date.now() + 86400e3, rows: [{ sku: 'CHR1', quantity: 1000 }] });
     const productId = await ctx.db.insert('commerceProducts', { provider: 'ashcroft', sourceKey: 'ashcroft:chair', draft: { ...blankCommerceDraft(), usdRate: 1 }, revision: 1, updatedAt: 1 });
     await ctx.db.insert('commerceListings', {
       productId, channel: 'retail', published: true, revision: 1, updatedAt: 1,

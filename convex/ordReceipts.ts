@@ -49,7 +49,12 @@ export const receipt = query({
         .query('orders')
         .withIndex('by_session', (q) => q.eq('stripeSessionId', a.sessionId))
         .unique();
-      if (!legacy) return { state: 'pending' as const };
+      if (!legacy) {
+        const exception = await ctx.db.query('ordPaidExceptions').withIndex('by_session', q => q.eq('stripeSessionId', a.sessionId)).first();
+        if (exception && !exception.intentId && Date.now() < exception.createdAt + GUEST_ORDER_ACCESS_MS)
+          return { state: 'review_required' as const };
+        return { state: 'pending' as const };
+      }
       const issued = Date.parse(legacy.createdAt);
       if (!Number.isFinite(issued) || Date.now() >= issued + GUEST_ORDER_ACCESS_MS)
         return { state: 'unavailable' as const };

@@ -118,7 +118,7 @@ export const CartDrawer: React.FC = () => {
             });
 
             if (!response.ok) {
-                const errorData = await response.json();
+                const errorData = await response.json().catch(() => ({}));
                 if (seq !== requestSequence.current) return;
                 if (errorData?.code === 'PRICE_CHANGED') {
                     current.retry();

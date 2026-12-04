@@ -83,12 +83,29 @@ export const commerceTables = {
   retailCheckouts: defineTable({
     items: v.array(v.object({ productId: v.string(), variantId: v.string(), variantName: v.string(), name: v.string(), price: v.number(), quantity: v.number(), image: v.optional(v.string()), supplierSku: v.string(), fulfillmentProvider: v.literal('ashcroft') })),
     subtotal: v.number(), shipping: v.number(), createdAt: v.number(),
+    stripeSessionId: v.optional(v.string()),
     // the partner whose link brought this buyer (checked again when the payment completes)
     partner: v.optional(v.object({ partnerId: v.id('users'), refCode: v.string(), visitorId: v.string(), channel: v.string(), board: v.optional(v.string()) })),
     // store credit held for this checkout (taken off as a one-time Stripe discount)
     creditCents: v.optional(v.number()),
     creditUserId: v.optional(v.id('users')),
   }),
+  legacyAshcroftInventoryHolds: defineTable({
+    retailCheckoutId: v.id('retailCheckouts'),
+    sku: v.string(),
+    units: v.number(),
+    status: v.union(v.literal('held'), v.literal('consumed'), v.literal('released'), v.literal('reconciled')),
+    ashcroftFeedId: v.optional(v.id('ashcroftInventoryFeeds')),
+    createdAt: v.number(),
+    reconciliation: v.optional(v.object({
+      feedId: v.id('ashcroftInventoryFeeds'),
+      orderId: v.id('orders'),
+      acknowledgedAt: v.number(),
+      evidence: v.string(),
+      reconciledAt: v.number(),
+      reconciledBy: v.string(),
+    })),
+  }).index('by_checkout', ['retailCheckoutId']).index('by_sku_status', ['sku', 'status']),
   commercePaymentLinks: defineTable({
     paymentIntentId: v.string(),
     projectId: v.id('commerceProjects'),

@@ -332,7 +332,9 @@ export const cancelAllocations = mutation({
     }
     const allocs = await ctx.db.query('ordAllocations').withIndex('by_supplier_order', (q) => q.eq('supplierOrderId', c._id)).collect();
     const exceptions = [...c.exceptions, { at: Date.now(), kind: 'supplier_cancel', note: a.reason }];
-    await ctx.db.patch(c._id, { exceptions, status: allocs.every((x) => x.status === 'cancelled') ? 'cancelled' : c.status, updatedAt: Date.now() });
+    const status = allocs.every((x) => x.status === 'cancelled') ? 'cancelled'
+      : allocs.every((x) => x.status === 'delivered' || x.status === 'cancelled') ? 'delivered' : c.status;
+    await ctx.db.patch(c._id, { exceptions, status, updatedAt: Date.now() });
     await rollUp(ctx, c.orderId);
     await reconcileAwardsForOrder(ctx, c.orderId);
     const order = (await ctx.db.get(c.orderId))!;
