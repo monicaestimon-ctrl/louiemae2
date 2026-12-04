@@ -2975,6 +2975,29 @@ describe('partial refund rounding', () => {
     });
   });
 
+  it('reconciles multiple ambiguous legacy refunds against shared tax balances', async () => {
+    const s = await roundingOrder(0, true, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 1, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 3,
+    }));
+    const first = await s.request();
+    const second = await s.request();
+    const third = await s.request();
+    for (const row of [second, third]) {
+      await s.t.run(ctx => ctx.db.patch(row.id, { refundAllocation: undefined }));
+      await s.transition(row.id, 'refunded');
+    }
+    await s.transition(first.id, 'rejected');
+    await s.admin.mutation(api.ordReturns.request, {
+      orderLineId: s.line._id, pieces: 2, reason: 'Remaining pieces', goodwill: false,
+    });
+    expect(sumRefunds(await s.returns())).toEqual({
+      merchandise: 12500, tax: 4, delivery: 2500,
+      creditRestored: 0, cash: 15004, restocking: 0,
+    });
+  });
+
   it.each([false, true])('reserves denied freight and restocking after a rejection (legacy row = %s)', async legacy => {
     const s = await roundingOrder(1000, false, 1000);
     const first = await s.request();
