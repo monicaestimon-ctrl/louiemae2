@@ -53,9 +53,8 @@ export function refundSplit(line: RefundLine, pieces: number, policy: ReturnPoli
 }
 
 // Legacy returns stored combined tax and omitted excluded freight. When a rejection obscures
-// their original position, reserve the upper plausible merchandise-tax share.
-// Included freight tax is its complement: independently rounding both bounds up
-// would reserve a cent that was never refunded. Excluded freight stays reserved.
+// their original position, retain component and combined bounds. Included freight
+// has an exact combined tax; excluded freight retains an uncertain reserved share.
 function legacyAllocation(r: Doc<'ordReturns'>, totals: RefundAllocation, pieces: number, offset?: number) {
   const range = (amount: number) => {
     if (offset === undefined) return [mulDiv(amount, r.pieces, pieces, 'floor'), mulDiv(amount, r.pieces, pieces, 'ceil')];
@@ -73,8 +72,10 @@ function legacyAllocation(r: Doc<'ordReturns'>, totals: RefundAllocation, pieces
   const includesFreight = r.goodwill || delivery > 0 || tax > maxTax;
   const minMerchandiseTax = includesFreight ? Math.max(minTax, tax - maxDeliveryTax) : tax;
   const maxMerchandiseTax = Math.min(maxTax, tax - (includesFreight ? minDeliveryTax : 0));
-  if (minMerchandiseTax > maxMerchandiseTax || delivery > maxDelivery || (includesFreight && delivery < minDelivery)) throw inconsistentRefunds();
+  if ((!includesFreight && tax < minTax) || minMerchandiseTax > maxMerchandiseTax || delivery > maxDelivery || (includesFreight && delivery < minDelivery)) throw inconsistentRefunds();
   return {
+    taxMinimum: includesFreight ? tax : tax + minDeliveryTax,
+    taxMaximum: includesFreight ? tax : tax + maxDeliveryTax,
     minimum: {
       credit, merchandiseTax: minMerchandiseTax,
       delivery: includesFreight ? delivery : minDelivery,
@@ -83,7 +84,7 @@ function legacyAllocation(r: Doc<'ordReturns'>, totals: RefundAllocation, pieces
     reserved: {
       credit, merchandiseTax: maxMerchandiseTax,
       delivery: includesFreight ? delivery : maxDelivery,
-      deliveryTax: includesFreight ? tax - maxMerchandiseTax : maxDeliveryTax,
+      deliveryTax: includesFreight ? tax - minMerchandiseTax : maxDeliveryTax,
     },
   };
 }
@@ -98,7 +99,7 @@ function allocateRefund(line: RefundLine, pieces: number, policy: ReturnPolicy, 
 
   const minimum = { credit: 0, merchandiseTax: 0, delivery: 0, deliveryTax: 0 };
   const reserved = { ...minimum };
-  let grossReserved = 0, merchandiseCashReserved = 0, reservedTax = 0, refundedMerchandise = 0;
+  let grossReserved = 0, merchandiseCashReserved = 0, minimumReservedTax = 0, maximumReservedTax = 0, refundedMerchandise = 0;
   let offset: number | undefined = 0;
   for (const r of history) {
     if (r.status === 'rejected') {
@@ -113,7 +114,11 @@ function allocateRefund(line: RefundLine, pieces: number, policy: ReturnPolicy, 
     if (allocation && (!Object.values(allocation).every(validMoney) || allocation.credit < creditRestored ||
         allocation.credit - creditRestored > r.restockingMinor || delivery > allocation.delivery ||
         tax < allocation.merchandiseTax || tax - allocation.merchandiseTax > allocation.deliveryTax)) throw inconsistentRefunds();
-    const prior = allocation ? { minimum: allocation, reserved: allocation } : legacyAllocation(r, totals, line.pieces, offset);
+    const prior = allocation ? {
+      minimum: allocation, reserved: allocation,
+      taxMinimum: allocation.merchandiseTax + allocation.deliveryTax,
+      taxMaximum: allocation.merchandiseTax + allocation.deliveryTax,
+    } : legacyAllocation(r, totals, line.pieces, offset);
     for (const key of ['credit', 'merchandiseTax', 'delivery', 'deliveryTax'] as const) {
       minimum[key] += prior.minimum[key];
       reserved[key] += prior.reserved[key];
@@ -121,19 +126,22 @@ function allocateRefund(line: RefundLine, pieces: number, policy: ReturnPolicy, 
     }
     grossReserved += merchandise + r.restockingMinor;
     merchandiseCashReserved += merchandise - creditRestored;
-    reservedTax += prior.reserved.merchandiseTax + prior.reserved.deliveryTax;
+    minimumReservedTax += prior.taxMinimum;
+    maximumReservedTax += prior.taxMaximum;
     if (r.status === 'refunded') refundedMerchandise += merchandise;
     if (offset !== undefined) offset += r.pieces;
   }
-  if (grossReserved > grossTotal || merchandiseCashReserved > merchandiseCashTotal || reservedTax > taxTotal ||
+  if (grossReserved > grossTotal || merchandiseCashReserved > merchandiseCashTotal || minimumReservedTax > taxTotal ||
       refundedMerchandise !== line.refundedMinor) throw inconsistentRefunds();
 
   // Ambiguous legacy splits share one original balance. Choose a conservative
   // merchandise-tax total within every row's combined bounds, then assign its
   // freight-tax complement. Per-row maxima need not be jointly possible.
+  const reservedTax = Math.min(maximumReservedTax,
+    Math.min(reserved.merchandiseTax, totals.merchandiseTax) + Math.min(reserved.deliveryTax, totals.deliveryTax));
   reserved.merchandiseTax = Math.min(reserved.merchandiseTax, totals.merchandiseTax, reservedTax - minimum.deliveryTax);
   reserved.deliveryTax = reservedTax - reserved.merchandiseTax;
-  if (reserved.merchandiseTax < minimum.merchandiseTax || reserved.deliveryTax > totals.deliveryTax)
+  if (reservedTax < minimumReservedTax || reserved.merchandiseTax < minimum.merchandiseTax || reserved.deliveryTax > totals.deliveryTax)
     throw inconsistentRefunds();
 
   // Catch up to the cumulative target using actual reservations. A surviving return can

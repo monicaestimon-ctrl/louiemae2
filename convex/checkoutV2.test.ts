@@ -2998,6 +2998,43 @@ describe('partial refund rounding', () => {
     });
   });
 
+  it.each([false, true])('permits a retry after multiple legacy freight exclusions (goodwill = %s)', async goodwill => {
+    const s = await roundingOrder(0, false, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 400, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 5,
+    }));
+    const first = await s.request();
+    for (let i = 0; i < 3; i++) {
+      const row = await s.request();
+      await s.t.run(ctx => ctx.db.patch(row.id, { refundAllocation: undefined }));
+      await s.transition(row.id, 'refunded');
+    }
+    await s.transition(first.id, 'rejected');
+    await s.request(goodwill);
+    const sum = sumRefunds(await s.returns());
+    expect(sum.merchandise).toBe(12500);
+    expect(sum.tax).toBeGreaterThanOrEqual(400);
+    expect(sum.tax).toBeLessThanOrEqual(405);
+    expect(sum.cash).toBeLessThanOrEqual(15405);
+  });
+
+  it('rejects legacy merchandise tax below its original quantity bound', async () => {
+    const s = await roundingOrder(0, false, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 400, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 5,
+    }));
+    const first = await s.request();
+    await s.t.run(async ctx => {
+      const row = (await ctx.db.get(first.id))!;
+      await ctx.db.patch(row._id, { refundAllocation: undefined,
+        refund: { ...row.refund, tax: 99, cash: row.refund.cash - 1 } });
+    });
+    await expect(s.request()).rejects.toSatisfy(e => isCommerceError(e, 'PAYMENT_RECONCILIATION_REQUIRED'));
+    expect(await s.returns()).toHaveLength(1);
+  });
+
   it.each([false, true])('reserves denied freight and restocking after a rejection (legacy row = %s)', async legacy => {
     const s = await roundingOrder(1000, false, 1000);
     const first = await s.request();
