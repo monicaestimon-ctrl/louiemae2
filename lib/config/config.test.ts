@@ -1,10 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { parseConfig, type AttributionPolicy } from './index';
+import { parseConfig, type AttributionPolicy, type ReturnPolicy } from './index';
 import { CONFIG_SEED } from './seed';
 import { flag, flagStates, payoutRoute, requireFlag, V2_FLAGS } from '../flags';
 import { isCommerceError } from '../errors';
 
 describe('config seed and parsers', () => {
+  const returnPolicy: ReturnPolicy = {
+    windowDays: 30,
+    restockingBps: 1000,
+    refundOriginalDelivery: false,
+    customerPaysReturnFreight: true,
+    requiresAuthorization: true,
+  };
+
+  it('accepts legacy and explicit return window bases without a damage claim deadline', () => {
+    expect(parseConfig('returnPolicy', returnPolicy)).toEqual(returnPolicy);
+    for (const windowBasis of ['paid_at', 'delivered_at']) {
+      const value = { ...returnPolicy, windowBasis };
+      expect(parseConfig('returnPolicy', value)).toEqual(value);
+    }
+  });
+
+  it.each([
+    { windowBasis: 'delivery' }, { windowBasis: null }, { windowDays: -1 }, { windowDays: 1.5 },
+    { windowDays: Infinity }, { restockingBps: 10_001 }, { refundOriginalDelivery: 'false' },
+    { customerPaysReturnFreight: 1 }, { requiresAuthorization: undefined }, { damageClaimDays: -1 },
+  ])('rejects invalid return policy fields %j', override => {
+    expect(() => parseConfig('returnPolicy', { ...returnPolicy, ...override })).toThrow();
+  });
+
   it.each([{ windowMs: 1 }, { windowMs: 31 * 86400000 }, { lastClickWins: false }, { basketScope: false }, { rateProtection: 'current' }, { consentUnknownAllowsStorage: 'true' }])('rejects unsupported attribution policy %j', override => {
     const approved = CONFIG_SEED.find(row => row.kind === 'attributionPolicy')!.value as AttributionPolicy;
     expect(() => parseConfig('attributionPolicy', { ...approved, ...override })).toThrow();

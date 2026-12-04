@@ -9,7 +9,7 @@ import schema from './schema';
 import { api, internal } from './_generated/api';
 import type { DataModel, Id } from './_generated/dataModel';
 import { buildPayload, submitWith, type Transport } from './ediZuo';
-import { refundSplit } from './ordReturns';
+import { refundSplit, type ReturnPolicy } from './ordReturns';
 import { isCommerceError, commerceErrorData } from '../lib/errors';
 import { SPLIT_MAY, SPLIT_WILL, splitDisclosure } from '../lib/customerCopy';
 import { quoteOnlyReasons, zipRegion, STANDARD_ACCESS } from '../lib/delivery/destination';
@@ -1691,6 +1691,19 @@ describe('EDI adapter (S23, FUL02, FUL03)', () => {
 });
 
 describe('returns and quotes (S20, S22)', () => {
+  const dayMs = 86_400_000;
+
+  async function approveReturnPolicy(s: Awaited<ReturnType<typeof setup>>, windowBasis?: ReturnPolicy['windowBasis']) {
+    const id = await s.admin.mutation(api.sysConfig.propose, {
+      kind: 'returnPolicy', key: 'returns-zuo-furniture', note: 'Test fixture',
+      value: {
+        windowDays: 30, ...(windowBasis ? { windowBasis } : {}), restockingBps: 1000,
+        refundOriginalDelivery: false, customerPaysReturnFreight: true, requiresAuthorization: true,
+      },
+    });
+    await s.admin.mutation(api.sysConfig.approve, { id });
+  }
+
   it('splits refunds into merchandise, tax, delivery, credit and cash', () => {
     const line = {
       pieces: 4,
@@ -1752,6 +1765,95 @@ describe('returns and quotes (S20, S22)', () => {
         goodwill: false,
       })
     ).rejects.toSatisfy((e) => isCommerceError(e, 'POLICY_NOT_APPROVED'));
+  });
+
+  it('applies each split delivery’s deadline and reserves quantities against matching shipment items', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 3)]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-return-split', acceptedCostMinor: 10000 });
+    const shipment = { supplierOrderId: child._id, items: [{ allocationId: child.items[0].allocationId, pieces: 2 }] };
+    const first = await s.admin.mutation(api.ordFulfillment.recordShipment, { ...shipment, requestKey: 'return-split-first' });
+    const second = await s.admin.mutation(api.ordFulfillment.recordShipment, { ...shipment, requestKey: 'return-split-second' });
+    vi.setSystemTime(NOW + dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: first });
+    vi.setSystemTime(NOW + 20 * dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: second });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const firstItem = detail.shipments.find(shipment => shipment._id === first)!.items[0];
+    const secondItem = detail.shipments.find(shipment => shipment._id === second)!.items[0];
+    const args = { orderLineId: detail.items[0].orderLineId, pieces: 2, reason: 'Changed mind', goodwill: false };
+    const earlyPiece = { shipmentItemId: firstItem.shipmentItemId, pieces: 1 };
+    const laterPiece = { shipmentItemId: secondItem.shipmentItemId, pieces: 1 };
+
+    vi.setSystemTime(NOW + 31 * dayMs);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [laterPiece, laterPiece] })).rejects.toThrow(/distinct shipment items/);
+    const split = await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [earlyPiece, laterPiece] });
+    expect(await s.t.run(ctx => ctx.db.get(split.id))).toMatchObject({ deliveryItems: [earlyPiece, laterPiece], status: 'requested' });
+
+    vi.setSystemTime(NOW + 31 * dayMs + 1);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, pieces: 1, deliveryItems: [earlyPiece] })).rejects.toThrow(/Outside the return window/);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ ...laterPiece, pieces: 2 }] })).rejects.toThrow(/Insufficient delivered pieces/);
+    const repeat = { ...args, pieces: 1, deliveryItems: [laterPiece] };
+    const pending = await s.admin.mutation(api.ordReturns.request, repeat);
+    await expect(s.admin.mutation(api.ordReturns.request, repeat)).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.transition, { returnId: pending.id, to: 'rejected' });
+    await s.admin.mutation(api.ordReturns.request, repeat);
+  });
+
+  it('fails closed when a selected shipment piece is unrelated, undelivered or missing a valid delivery date', async () => {
+    const s = await setup({ approveMixed: true });
+    await paidOrder(s, [zuoLine(s), { productId: s.ashId, variantId: 'b1', packs: 1 }]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [zuo] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    const [ash] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_ashcroft' });
+    for (const child of [zuo, ash]) {
+      await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: `PO-${child.supplierCode}`, acceptedCostMinor: 10000 });
+      await s.admin.mutation(api.ordFulfillment.recordShipment, {
+        supplierOrderId: child._id, requestKey: `return-evidence-${child.supplierCode}`, items: [{ allocationId: child.items[0].allocationId, pieces: 1 }],
+      });
+    }
+    const zuoDetail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: zuo._id });
+    const ashDetail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: ash._id });
+    const [zuoShipment] = zuoDetail.shipments;
+    const [ashShipment] = ashDetail.shipments;
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: ashShipment._id });
+    const args = { orderLineId: zuoDetail.items[0].orderLineId, pieces: 1, reason: 'Changed mind', goodwill: false };
+    const select = (shipmentItemId: Id<'ordShipmentItems'>) => s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ shipmentItemId, pieces: 1 }] });
+    const zuoItem = zuoShipment.items[0].shipmentItemId;
+    await expect(s.admin.mutation(api.ordReturns.request, args)).rejects.toThrow(/Select distinct shipment items/);
+    await expect(select(ashShipment.items[0].shipmentItemId)).rejects.toThrow(/has not been verified/);
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    await s.t.run(ctx => ctx.db.patch(zuoShipment._id, { status: 'delivered' }));
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    await s.t.run(ctx => ctx.db.patch(zuoShipment._id, { deliveredAt: NOW + 1 }));
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    expect(await s.t.run(ctx => ctx.db.query('ordReturns').collect())).toHaveLength(0);
+  });
+
+  it('keeps the legacy paid window and counts unattributed returns and goodwill against delivered pieces', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 2)]);
+    await approveReturnPolicy(s);
+    const line = (await s.t.run(ctx => ctx.db.query('ordOrderLines').first()))!;
+    const args = { orderLineId: line._id, pieces: 1, reason: 'Changed mind', goodwill: false };
+    await s.admin.mutation(api.ordReturns.request, args);
+    vi.setSystemTime(NOW + 30 * dayMs + 1);
+    await expect(s.admin.mutation(api.ordReturns.request, args)).rejects.toThrow(/Outside the return window/);
+    await approveReturnPolicy(s, 'delivered_at');
+    await s.admin.mutation(api.ordReturns.request, { ...args, goodwill: true });
+
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-return-legacy', acceptedCostMinor: 10000 });
+    const shipmentId = await s.admin.mutation(api.ordFulfillment.recordShipment, {
+      supplierOrderId: child._id, requestKey: 'return-legacy-delivery', items: [{ allocationId: child.items[0].allocationId, pieces: 3 }],
+    });
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const shipmentItemId = detail.shipments[0].items[0].shipmentItemId;
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, pieces: 2, deliveryItems: [{ shipmentItemId, pieces: 2 }] })).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ shipmentItemId, pieces: 1 }] });
   });
 
   it('versions quotes, refuses below-minimum trade prices and freezes accepted versions', async () => {

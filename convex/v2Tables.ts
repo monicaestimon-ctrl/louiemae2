@@ -884,6 +884,7 @@ export const v2Tables = {
     policyKey: v.string(),
     reason: v.string(),
     pieces: v.number(),
+    deliveryItems: v.optional(v.array(v.object({ shipmentItemId: v.id('ordShipmentItems'), pieces: v.number() }))),
     authorizedAt: v.optional(v.number()),
     condition: v.optional(v.string()),
     restockingMinor: v.number(),
