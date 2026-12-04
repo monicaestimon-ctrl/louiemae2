@@ -109,6 +109,15 @@ export type CreditPolicy = {
   dualReward: 'forbidden' | 'allowed';
 };
 export type EstimatePolicy = { validityMinutes: number; zipNonbinding: boolean };
+export type ReturnPolicy = {
+  windowDays: number;
+  windowBasis?: 'paid_at' | 'delivered_at';
+  restockingBps: number;
+  refundOriginalDelivery: boolean;
+  customerPaysReturnFreight: boolean;
+  damageClaimDays?: number;
+  requiresAuthorization: boolean;
+};
 export type DeliveryServicePolicy = {
   code: string;
   modes: Partial<
@@ -184,6 +193,16 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
       if (o.targetBps === undefined && o.blocksAutomaticSale !== true)
         bad(kind, 'targetBps or blocksAutomaticSale is required');
       return o as MarginPolicy;
+    }
+    case 'returnPolicy': {
+      int(kind, o.windowDays, 'windowDays');
+      if (o.windowBasis !== undefined && o.windowBasis !== 'paid_at' && o.windowBasis !== 'delivered_at')
+        bad(kind, 'windowBasis must be paid_at or delivered_at');
+      bps(kind, o.restockingBps, 'restockingBps');
+      for (const field of ['refundOriginalDelivery', 'customerPaysReturnFreight', 'requiresAuthorization'])
+        if (typeof o[field] !== 'boolean') bad(kind, `${field} must be a boolean`);
+      if (o.damageClaimDays !== undefined) int(kind, o.damageClaimDays, 'damageClaimDays');
+      return o as ReturnPolicy;
     }
     case 'deliveryRule': {
       if (o.supplierOrderFeeMinor !== undefined)

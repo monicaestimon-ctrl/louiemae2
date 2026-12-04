@@ -6,7 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import puppeteer from 'puppeteer-core';
 import axe from 'axe-core';
 import { verifyDeployment } from './deployment.mjs';
-import { captureRouteReadiness, inspectRouteHealth } from './health.mjs';
+import { captureRouteReadiness, inspectRouteHealth, readinessTimeoutReason } from './health.mjs';
 import { assessSmoke, smokeRoutes, smokeDevices } from './smoke-policy.mjs';
 
 const origin = 'https://www.louiemae.com';
@@ -56,6 +56,7 @@ try {
         axe: [],
       };
       report.results.push(result);
+      let documents;
       try {
         await page.setViewport({
           width: device.width,
@@ -82,16 +83,15 @@ try {
           } else void request.continue().catch(() => {});
         });
         const url = new URL(route.path, origin).href;
-        const documents = captureDocuments(page, url, expectedCommit);
+        documents = captureDocuments(page, url, expectedCommit);
         result.stage = 'navigation';
         const response = await page.goto(url, { waitUntil: 'networkidle2', timeout: 45000 });
         result.status = response?.status() ?? null;
         result.sameUrl = page.url() === url;
         result.stage = 'readiness';
         await page.waitForSelector(route.readySelector, { visible: true, timeout: 20000 });
-        result.healthy = (
-          await inspectRouteHealth(page, route, await captureRouteReadiness(page, route))
-        ).ok;
+        result.readiness = await inspectRouteHealth(page, route, await captureRouteReadiness(page, route));
+        result.healthy = result.readiness.ok;
         result.stage = 'accessibility';
         await page.addScriptTag({ content: axe.source });
         result.axe = await page.evaluate(async () =>
@@ -104,10 +104,20 @@ try {
         result.sameUrl = page.url() === url;
         await writeFile(`${directory}/${route.id}-${device.name}.png`, screenshot);
         result.stage = 'complete';
-        documents.dispose();
-      } catch {
-        result.errors.push('verification-failed');
+      } catch (error) {
+        let reason = 'verification-failed';
+        if (result.stage === 'readiness' && error?.name === 'TimeoutError' && documents) {
+          try {
+            await documents.verify();
+            const diagnostic = await readinessTimeoutReason(page, route);
+            const identity = await documents.verify();
+            result.documentIdentity = identity;
+            reason = diagnostic;
+          } catch { /* A stale or redirected document cannot identify this route's failure. */ }
+        }
+        result.errors.push(reason);
       } finally {
+        documents?.dispose();
         await context.close();
       }
       await writeFile(`${directory}/report.json`, JSON.stringify(report, null, 2));

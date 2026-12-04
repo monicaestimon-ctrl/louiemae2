@@ -354,11 +354,19 @@ export const shipmentDetail = query({
     const items = await Promise.all(allocations.map(async al => {
       const line = await ctx.db.get(al.orderLineId);
       const shippedPieces = (await ctx.db.query('ordShipmentItems').withIndex('by_allocation', q => q.eq('allocationId', al._id)).collect()).reduce((n, s) => n + s.pieces, 0);
-      return { allocationId: al._id, name: line?.name ?? 'Item', sku: line?.supplierSku ?? '', pieces: al.pieces, shippedPieces, remainingPieces: al.status === 'cancelled' ? 0 : Math.max(0, al.pieces - shippedPieces), status: al.status };
+      return { allocationId: al._id, orderLineId: al.orderLineId, name: line?.name ?? 'Item', sku: line?.supplierSku ?? '', pieces: al.pieces, shippedPieces, remainingPieces: al.status === 'cancelled' ? 0 : Math.max(0, al.pieces - shippedPieces), status: al.status };
     }));
     const shipments = await ctx.db.query('ordShipments').withIndex('by_supplier_order', q => q.eq('supplierOrderId', c._id)).collect();
     return { supplierOrder: c, number: order?.number, address: order?.shippingAddress, serviceTerms: order?.serviceTerms, items,
-      shipments: await Promise.all(shipments.map(async s => ({ ...s, items: await Promise.all((await ctx.db.query('ordShipmentItems').withIndex('by_shipment', q => q.eq('shipmentId', s._id)).collect()).map(async item => ({ name: items.find(i => i.allocationId === item.allocationId)?.name ?? 'Item', pieces: item.pieces }))) }))) };
+      shipments: await Promise.all(shipments.map(async s => {
+        const shipmentItems = await ctx.db.query('ordShipmentItems').withIndex('by_shipment', q => q.eq('shipmentId', s._id)).collect();
+        return { ...s, items: shipmentItems.map(item => ({
+          shipmentItemId: item._id,
+          allocationId: item.allocationId,
+          name: items.find(i => i.allocationId === item.allocationId)?.name ?? 'Item',
+          pieces: item.pieces,
+        })) };
+      })) };
   },
 });
 

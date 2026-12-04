@@ -7,9 +7,9 @@ import { randomBytes } from 'node:crypto';
 import type { FunctionArgs } from 'convex/server';
 import schema from './schema';
 import { api, internal } from './_generated/api';
-import type { DataModel, Id } from './_generated/dataModel';
+import type { DataModel, Doc, Id } from './_generated/dataModel';
 import { buildPayload, submitWith, type Transport } from './ediZuo';
-import { refundSplit } from './ordReturns';
+import { refundSplit, type ReturnPolicy } from './ordReturns';
 import { isCommerceError, commerceErrorData } from '../lib/errors';
 import { SPLIT_MAY, SPLIT_WILL, splitDisclosure } from '../lib/customerCopy';
 import { quoteOnlyReasons, zipRegion, STANDARD_ACCESS } from '../lib/delivery/destination';
@@ -1691,6 +1691,19 @@ describe('EDI adapter (S23, FUL02, FUL03)', () => {
 });
 
 describe('returns and quotes (S20, S22)', () => {
+  const dayMs = 86_400_000;
+
+  async function approveReturnPolicy(s: Awaited<ReturnType<typeof setup>>, windowBasis?: ReturnPolicy['windowBasis']) {
+    const id = await s.admin.mutation(api.sysConfig.propose, {
+      kind: 'returnPolicy', key: 'returns-zuo-furniture', note: 'Test fixture',
+      value: {
+        windowDays: 30, ...(windowBasis ? { windowBasis } : {}), restockingBps: 1000,
+        refundOriginalDelivery: false, customerPaysReturnFreight: true, requiresAuthorization: true,
+      },
+    });
+    await s.admin.mutation(api.sysConfig.approve, { id });
+  }
+
   it('splits refunds into merchandise, tax, delivery, credit and cash', () => {
     const line = {
       pieces: 4,
@@ -1752,6 +1765,121 @@ describe('returns and quotes (S20, S22)', () => {
         goodwill: false,
       })
     ).rejects.toSatisfy((e) => isCommerceError(e, 'POLICY_NOT_APPROVED'));
+  });
+
+  it('applies each split delivery’s deadline and reserves quantities against matching shipment items', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 3)]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-return-split', acceptedCostMinor: 10000 });
+    const shipment = { supplierOrderId: child._id, items: [{ allocationId: child.items[0].allocationId, pieces: 2 }] };
+    const first = await s.admin.mutation(api.ordFulfillment.recordShipment, { ...shipment, requestKey: 'return-split-first' });
+    const second = await s.admin.mutation(api.ordFulfillment.recordShipment, { ...shipment, requestKey: 'return-split-second' });
+    vi.setSystemTime(NOW + dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: first });
+    vi.setSystemTime(NOW + 20 * dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: second });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const firstItem = detail.shipments.find(shipment => shipment._id === first)!.items[0];
+    const secondItem = detail.shipments.find(shipment => shipment._id === second)!.items[0];
+    const args = { orderLineId: detail.items[0].orderLineId, pieces: 2, reason: 'Changed mind', goodwill: false };
+    const earlyPiece = { shipmentItemId: firstItem.shipmentItemId, pieces: 1 };
+    const laterPiece = { shipmentItemId: secondItem.shipmentItemId, pieces: 1 };
+
+    vi.setSystemTime(NOW + 31 * dayMs);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [laterPiece, laterPiece] })).rejects.toThrow(/distinct shipment items/);
+    const split = await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [earlyPiece, laterPiece] });
+    expect(await s.t.run(ctx => ctx.db.get(split.id))).toMatchObject({ deliveryItems: [earlyPiece, laterPiece], status: 'requested' });
+
+    vi.setSystemTime(NOW + 31 * dayMs + 1);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, pieces: 1, deliveryItems: [earlyPiece] })).rejects.toThrow(/Outside the return window/);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ ...laterPiece, pieces: 2 }] })).rejects.toThrow(/Insufficient delivered pieces/);
+    const repeat = { ...args, pieces: 1, deliveryItems: [laterPiece] };
+    const pending = await s.admin.mutation(api.ordReturns.request, repeat);
+    await expect(s.admin.mutation(api.ordReturns.request, repeat)).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.transition, { returnId: pending.id, to: 'rejected' });
+    await s.admin.mutation(api.ordReturns.request, repeat);
+  });
+
+  it('fails closed when a selected shipment piece is unrelated, undelivered or missing a valid delivery date', async () => {
+    const s = await setup({ approveMixed: true });
+    await paidOrder(s, [zuoLine(s), { productId: s.ashId, variantId: 'b1', packs: 1 }]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [zuo] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    const [ash] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_ashcroft' });
+    for (const child of [zuo, ash]) {
+      await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: `PO-${child.supplierCode}`, acceptedCostMinor: 10000 });
+      await s.admin.mutation(api.ordFulfillment.recordShipment, {
+        supplierOrderId: child._id, requestKey: `return-evidence-${child.supplierCode}`, items: [{ allocationId: child.items[0].allocationId, pieces: 1 }],
+      });
+    }
+    const zuoDetail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: zuo._id });
+    const ashDetail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: ash._id });
+    const [zuoShipment] = zuoDetail.shipments;
+    const [ashShipment] = ashDetail.shipments;
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: ashShipment._id });
+    const args = { orderLineId: zuoDetail.items[0].orderLineId, pieces: 1, reason: 'Changed mind', goodwill: false };
+    const select = (shipmentItemId: Id<'ordShipmentItems'>) => s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ shipmentItemId, pieces: 1 }] });
+    const zuoItem = zuoShipment.items[0].shipmentItemId;
+    await expect(s.admin.mutation(api.ordReturns.request, args)).rejects.toThrow(/Select distinct shipment items/);
+    await expect(select(ashShipment.items[0].shipmentItemId)).rejects.toThrow(/has not been verified/);
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    await s.t.run(ctx => ctx.db.patch(zuoShipment._id, { status: 'delivered' }));
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    await s.t.run(ctx => ctx.db.patch(zuoShipment._id, { deliveredAt: NOW + 1 }));
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    expect(await s.t.run(ctx => ctx.db.query('ordReturns').collect())).toHaveLength(0);
+  });
+
+  it('attributes goodwill to its delivery without consuming another shipment or enforcing its deadline', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s)]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-goodwill-attributed', acceptedCostMinor: 10000 });
+    const shipments = [];
+    for (const suffix of ['first', 'second']) {
+      shipments.push(await s.admin.mutation(api.ordFulfillment.recordShipment, {
+        supplierOrderId: child._id, requestKey: `goodwill-attributed-${suffix}`,
+        items: [{ allocationId: child.items[0].allocationId, pieces: 1 }],
+      }));
+    }
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: shipments[0] });
+    vi.setSystemTime(NOW + 31 * dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: shipments[1] });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const select = (id: Id<'ordShipments'>) => [{ shipmentItemId: detail.shipments.find(row => row._id === id)!.items[0].shipmentItemId, pieces: 1 }];
+    const args = { orderLineId: detail.items[0].orderLineId, pieces: 1, reason: 'Goodwill for first delivery', goodwill: true };
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ ...select(shipments[0])[0], pieces: 2 }] })).rejects.toThrow(/quantities matching/);
+    const first = await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: select(shipments[0]) });
+    expect(await s.t.run(ctx => ctx.db.get(first.id))).toMatchObject({ deliveryItems: select(shipments[0]), goodwill: true });
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: select(shipments[0]) })).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.request, { ...args, goodwill: false, deliveryItems: select(shipments[1]) });
+  });
+
+  it('keeps the legacy paid window and counts unattributed returns and goodwill against delivered pieces', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 2)]);
+    await approveReturnPolicy(s);
+    const line = (await s.t.run(ctx => ctx.db.query('ordOrderLines').first()))!;
+    const args = { orderLineId: line._id, pieces: 1, reason: 'Changed mind', goodwill: false };
+    await s.admin.mutation(api.ordReturns.request, args);
+    vi.setSystemTime(NOW + 30 * dayMs + 1);
+    await expect(s.admin.mutation(api.ordReturns.request, args)).rejects.toThrow(/Outside the return window/);
+    await approveReturnPolicy(s, 'delivered_at');
+    await s.admin.mutation(api.ordReturns.request, { ...args, goodwill: true });
+
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-return-legacy', acceptedCostMinor: 10000 });
+    const shipmentId = await s.admin.mutation(api.ordFulfillment.recordShipment, {
+      supplierOrderId: child._id, requestKey: 'return-legacy-delivery', items: [{ allocationId: child.items[0].allocationId, pieces: 3 }],
+    });
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const shipmentItemId = detail.shipments[0].items[0].shipmentItemId;
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, pieces: 2, deliveryItems: [{ shipmentItemId, pieces: 2 }] })).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ shipmentItemId, pieces: 1 }] });
   });
 
   it('versions quotes, refuses below-minimum trade prices and freezes accepted versions', async () => {
@@ -2773,6 +2901,169 @@ describe('delivery request lifecycle', () => {
 });
 
 describe('partial refund rounding', () => {
+  async function roundingOrder(creditMinor: number, refundOriginalDelivery: boolean, restockingBps: number) {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 2)]);
+    const policyId = await s.admin.mutation(api.sysConfig.propose, {
+      kind: 'returnPolicy', key: 'returns-zuo-furniture', note: 'Rounding fixture',
+      value: { windowDays: 30, restockingBps, refundOriginalDelivery, customerPaysReturnFreight: true, requiresAuthorization: false },
+    });
+    await s.admin.mutation(api.sysConfig.approve, { id: policyId });
+    const line = await s.t.run(async ctx => {
+      const line = (await ctx.db.query('ordOrderLines').first())!;
+      await ctx.db.patch(line._id, { pieces: 3, unitPackMinor: 501, discountMinor: 1, taxMinor: 101, creditMinor, deliveryAllocMinor: 5, deliveryTaxAllocMinor: 5 });
+      return line;
+    });
+    return {
+      ...s,
+      line,
+      returns: () => s.admin.query(api.ordReturns.forOrder, { orderId: line.orderId }),
+      request: (goodwill = false) => s.admin.mutation(api.ordReturns.request, { orderLineId: line._id, pieces: 1, reason: 'Rounding fixture', goodwill }),
+      transition: (returnId: Id<'ordReturns'>, to: 'refunded' | 'rejected') => s.admin.mutation(api.ordReturns.transition, { returnId, to }),
+    };
+  }
+
+  function sumRefunds(rows: Doc<'ordReturns'>[]) {
+    return rows.filter(row => row.status !== 'rejected').reduce((total, { refund, restockingMinor }) => ({
+      merchandise: total.merchandise + refund.merchandise,
+      tax: total.tax + refund.tax,
+      delivery: total.delivery + refund.delivery,
+      creditRestored: total.creditRestored + refund.creditRestored,
+      cash: total.cash + refund.cash,
+      restocking: total.restocking + restockingMinor,
+    }), { merchandise: 0, tax: 0, delivery: 0, creditRestored: 0, cash: 0, restocking: 0 });
+  }
+
+  it.each([false, true])('balances a rejected earlier request after a later refund (legacy row = %s)', async legacy => {
+    const s = await roundingOrder(998, true, 0);
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund).toEqual({ merchandise: 334, tax: 36, delivery: 2, creditRestored: 333, cash: 39, restocking: 0 });
+    if (legacy) await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+
+    const third = await s.request();
+    const fourth = await s.request();
+    expect(third.refund).toEqual({ merchandise: 333, tax: 34, delivery: 1, creditRestored: 332, cash: 36, restocking: 0 });
+    const rows = await s.returns();
+    expect(rows.find(row => row._id === second.id)).toMatchObject({ status: 'refunded', refund: { merchandise: 334, cash: 39 } });
+    expect(sumRefunds(rows)).toEqual({ merchandise: 1001, tax: 106, delivery: 5, creditRestored: 998, cash: 114, restocking: 0 });
+    expect(await s.t.run(ctx => ctx.db.get(s.line._id))).toMatchObject({ refundedMinor: 334 });
+    await s.transition(third.id, 'refunded');
+    await s.transition(fourth.id, 'refunded');
+    expect(await s.t.run(ctx => ctx.db.get(s.line._id))).toMatchObject({ refundedMinor: 1001, status: 'refunded' });
+  });
+
+  it('preserves combined tax when a legacy refund has an ambiguous component split', async () => {
+    const s = await roundingOrder(0, true, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      unitPackMinor: 6250, discountMinor: 0, taxMinor: 1000,
+      deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 200,
+    }));
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund.tax).toBe(400);
+    await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+    await s.request();
+    await s.request();
+    expect(sumRefunds(await s.returns())).toEqual({
+      merchandise: 12500, tax: 1200, delivery: 2500,
+      creditRestored: 0, cash: 16200, restocking: 0,
+    });
+  });
+
+  it('reconciles multiple ambiguous legacy refunds against shared tax balances', async () => {
+    const s = await roundingOrder(0, true, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 1, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 3,
+    }));
+    const first = await s.request();
+    const second = await s.request();
+    const third = await s.request();
+    for (const row of [second, third]) {
+      await s.t.run(ctx => ctx.db.patch(row.id, { refundAllocation: undefined }));
+      await s.transition(row.id, 'refunded');
+    }
+    await s.transition(first.id, 'rejected');
+    await s.admin.mutation(api.ordReturns.request, {
+      orderLineId: s.line._id, pieces: 2, reason: 'Remaining pieces', goodwill: false,
+    });
+    expect(sumRefunds(await s.returns())).toEqual({
+      merchandise: 12500, tax: 4, delivery: 2500,
+      creditRestored: 0, cash: 15004, restocking: 0,
+    });
+  });
+
+  it.each([false, true])('permits a retry after multiple legacy freight exclusions (goodwill = %s)', async goodwill => {
+    const s = await roundingOrder(0, false, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 400, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 5,
+    }));
+    const first = await s.request();
+    for (let i = 0; i < 3; i++) {
+      const row = await s.request();
+      await s.t.run(ctx => ctx.db.patch(row.id, { refundAllocation: undefined }));
+      await s.transition(row.id, 'refunded');
+    }
+    await s.transition(first.id, 'rejected');
+    await s.request(goodwill);
+    const sum = sumRefunds(await s.returns());
+    expect(sum.merchandise).toBe(12500);
+    expect(sum.tax).toBeGreaterThanOrEqual(400);
+    expect(sum.tax).toBeLessThanOrEqual(405);
+    expect(sum.cash).toBeLessThanOrEqual(15405);
+  });
+
+  it('rejects legacy merchandise tax below its original quantity bound', async () => {
+    const s = await roundingOrder(0, false, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 400, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 5,
+    }));
+    const first = await s.request();
+    await s.t.run(async ctx => {
+      const row = (await ctx.db.get(first.id))!;
+      await ctx.db.patch(row._id, { refundAllocation: undefined,
+        refund: { ...row.refund, tax: 99, cash: row.refund.cash - 1 } });
+    });
+    await expect(s.request()).rejects.toSatisfy(e => isCommerceError(e, 'PAYMENT_RECONCILIATION_REQUIRED'));
+    expect(await s.returns()).toHaveLength(1);
+  });
+
+  it.each([false, true])('reserves denied freight and restocking after a rejection (legacy row = %s)', async legacy => {
+    const s = await roundingOrder(1000, false, 1000);
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund).toEqual({ merchandise: 301, tax: 34, delivery: 0, creditRestored: 301, cash: 34, restocking: 33 });
+    if (legacy) await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+
+    await s.request(true);
+    await s.request(true);
+    expect(sumRefunds(await s.returns())).toEqual({ merchandise: 968, tax: 104, delivery: 3, creditRestored: 968, cash: 107, restocking: 33 });
+  });
+
+  it.each(['cash', 'credit', 'refunded merchandise'] as const)('fails closed on unreconciled legacy %s', async balance => {
+    const s = await roundingOrder(998, true, 0);
+    const first = await s.request();
+    await s.t.run(async ctx => {
+      const row = (await ctx.db.get(first.id))!;
+      const refund = { ...row.refund };
+      if (balance === 'cash') Object.assign(refund, { creditRestored: 329, cash: refund.cash + 3 });
+      if (balance === 'credit') Object.assign(refund, { merchandise: 999, creditRestored: 999, cash: refund.cash - 1 });
+      if (balance === 'refunded merchandise') await ctx.db.patch(s.line._id, { refundedMinor: 1 });
+      await ctx.db.patch(first.id, { refundAllocation: undefined, refund });
+    });
+    await expect(s.request()).rejects.toSatisfy(e => isCommerceError(e, 'PAYMENT_RECONCILIATION_REQUIRED'));
+    expect(await s.returns()).toHaveLength(1);
+  });
+
   it('preserves every cent across sequential piece returns and refunds delivery tax only with delivery', () => {
     const l = {
       pieces: 3,

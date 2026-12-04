@@ -884,9 +884,12 @@ export const v2Tables = {
     policyKey: v.string(),
     reason: v.string(),
     pieces: v.number(),
+    deliveryItems: v.optional(v.array(v.object({ shipmentItemId: v.id('ordShipmentItems'), pieces: v.number() }))),
     authorizedAt: v.optional(v.number()),
     condition: v.optional(v.string()),
     restockingMinor: v.number(),
+    // Credit before restocking and freight shares even when the return policy excludes them.
+    refundAllocation: v.optional(v.object({ credit: v.number(), merchandiseTax: v.number(), delivery: v.number(), deliveryTax: v.number() })),
     refund: v.object({ merchandise: v.number(), tax: v.number(), delivery: v.number(), creditRestored: v.number(), cash: v.number() }),
     goodwill: v.boolean(),
     status: v.union(v.literal('requested'), v.literal('authorized'), v.literal('received'), v.literal('refunded'), v.literal('rejected')),
