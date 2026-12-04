@@ -17,9 +17,17 @@ Source: supplier-provided Returns Policy and Drop Ship Policy, retained in the p
 
 Implementation prepared, not deployed: `ordReturns.request` supports an explicit `windowBasis: 'delivered_at'` policy with selected shipment-item quantities. It checks each selected delivery's recorded timestamp and reserves quantities against prior pending/completed returns. Missing delivery evidence fails closed; rejected returns release their quantities. Omitted basis retains the existing payment-date behavior. This requires deployment and an approved supplier-specific policy before use; a 30-day configuration alone still defaults to payment date.
 
-Operational limitation: the current delivery timestamp is recorded when staff confirm delivery, not independently received from the carrier. Confirm deliveries promptly and retain supplier/carrier proof; late recording can shift the return deadline. Selection IDs are available through the staff shipment-detail API; this increment does not add a customer self-service returns form. Damage deadline and outbound-freight treatment remain unresolved. No return-policy configuration was approved by this document.
+Operational limitation: the current delivery timestamp is recorded when staff confirm delivery, not independently received from the carrier. Confirm deliveries promptly and retain supplier/carrier proof; late recording can shift the return deadline. Selection IDs are available through the staff shipment-detail API; this increment does not add a customer self-service returns form. The customer damage-report deadline is approved below; supplier damage deadlines and outbound-freight treatment remain unresolved. Production configuration and acceptance remain pending.
 
 Ashcroft return/damage terms still need current supplier evidence. Do not copy Zuo's terms to Ashcroft.
+
+## Approved Louie Mae customer policy
+
+Owner decision, December 4, 2026: "we will offer 15-day return and full refund/replacement for damage within 48 hours, we will absorb any differences".
+
+Preserve the existing customer promise: returns within 15 days of delivery, and a full refund or replacement for damage reported within 48 hours of delivery. The 48 hours is the reporting window, not a refund-processing deadline. Louie Mae absorbs differences between this promise and supplier reimbursement, including supplier restocking fees; do not pass Zuo's 30% fee through to customers. Supplier authorization and packaging requirements guide Louie Mae's recovery process and must not silently narrow the approved customer promise.
+
+Activation requirements: use a 15-day delivery-based policy and no customer restocking deduction, retain delivery and damage-report timestamps, and verify a full damaged-item refund/replacement workflow. The existing optional damageClaimDays field alone does not enforce the reporting window. Supplier recovery and customer remedy must be tracked separately. Ordinary return freight and original outbound-shipping refund treatment must follow the published customer terms; this decision does not invent additional exclusions or fee rules. Production policy activation and authenticated acceptance remain open.
 
 ## Stripe test-mode verification
 

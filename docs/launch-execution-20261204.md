@@ -79,3 +79,8 @@ Durable local memory: C:/Users/Amelia/.codex/memories/louiemae-launch-20261204.m
 
 ## Source-access finding — December 4
 Existing supplier monitor receipt at outputs/supplier-inventory-monitor/2026-12-04/inventory-check-report.json in the original workspace records access_failed: Zoho browser initialization failed December1–4. It did not search the mailbox or import stock. Last successful check November30; retained Ashcroft source2026-11-30/Ashc.xlsx and pending2026-11-30/inventory-change-report.json. Recover actual mailbox access and inspect pending/new sources; Gmail empty results are not evidence of no supplier updates.
+
+## Customer policy decision recorded December 4
+
+Owner approved 15-day returns from delivery and full refund/replacement for damage reported within 48 hours of delivery; Louie Mae absorbs supplier differences. See launch-policy-and-payment-evidence-20261204.md for activation requirements. The decision is settled; production configuration and authenticated workflow acceptance remain required.
+
