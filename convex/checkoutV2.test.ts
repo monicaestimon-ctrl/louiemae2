@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import type { FunctionArgs } from 'convex/server';
 import schema from './schema';
 import { api, internal } from './_generated/api';
-import type { DataModel, Id } from './_generated/dataModel';
+import type { DataModel, Doc, Id } from './_generated/dataModel';
 import { buildPayload, submitWith, type Transport } from './ediZuo';
 import { refundSplit, type ReturnPolicy } from './ordReturns';
 import { isCommerceError, commerceErrorData } from '../lib/errors';
@@ -2901,6 +2901,89 @@ describe('delivery request lifecycle', () => {
 });
 
 describe('partial refund rounding', () => {
+  async function roundingOrder(creditMinor: number, refundOriginalDelivery: boolean, restockingBps: number) {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 2)]);
+    const policyId = await s.admin.mutation(api.sysConfig.propose, {
+      kind: 'returnPolicy', key: 'returns-zuo-furniture', note: 'Rounding fixture',
+      value: { windowDays: 30, restockingBps, refundOriginalDelivery, customerPaysReturnFreight: true, requiresAuthorization: false },
+    });
+    await s.admin.mutation(api.sysConfig.approve, { id: policyId });
+    const line = await s.t.run(async ctx => {
+      const line = (await ctx.db.query('ordOrderLines').first())!;
+      await ctx.db.patch(line._id, { pieces: 3, unitPackMinor: 501, discountMinor: 1, taxMinor: 101, creditMinor, deliveryAllocMinor: 5, deliveryTaxAllocMinor: 5 });
+      return line;
+    });
+    return {
+      ...s,
+      line,
+      returns: () => s.admin.query(api.ordReturns.forOrder, { orderId: line.orderId }),
+      request: (goodwill = false) => s.admin.mutation(api.ordReturns.request, { orderLineId: line._id, pieces: 1, reason: 'Rounding fixture', goodwill }),
+      transition: (returnId: Id<'ordReturns'>, to: 'refunded' | 'rejected') => s.admin.mutation(api.ordReturns.transition, { returnId, to }),
+    };
+  }
+
+  function sumRefunds(rows: Doc<'ordReturns'>[]) {
+    return rows.filter(row => row.status !== 'rejected').reduce((total, { refund, restockingMinor }) => ({
+      merchandise: total.merchandise + refund.merchandise,
+      tax: total.tax + refund.tax,
+      delivery: total.delivery + refund.delivery,
+      creditRestored: total.creditRestored + refund.creditRestored,
+      cash: total.cash + refund.cash,
+      restocking: total.restocking + restockingMinor,
+    }), { merchandise: 0, tax: 0, delivery: 0, creditRestored: 0, cash: 0, restocking: 0 });
+  }
+
+  it.each([false, true])('balances a rejected earlier request after a later refund (legacy row = %s)', async legacy => {
+    const s = await roundingOrder(998, true, 0);
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund).toEqual({ merchandise: 334, tax: 36, delivery: 2, creditRestored: 333, cash: 39, restocking: 0 });
+    if (legacy) await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+
+    const third = await s.request();
+    const fourth = await s.request();
+    expect(third.refund).toEqual({ merchandise: 333, tax: 34, delivery: 1, creditRestored: 332, cash: 36, restocking: 0 });
+    const rows = await s.returns();
+    expect(rows.find(row => row._id === second.id)).toMatchObject({ status: 'refunded', refund: { merchandise: 334, cash: 39 } });
+    expect(sumRefunds(rows)).toEqual({ merchandise: 1001, tax: 106, delivery: 5, creditRestored: 998, cash: 114, restocking: 0 });
+    expect(await s.t.run(ctx => ctx.db.get(s.line._id))).toMatchObject({ refundedMinor: 334 });
+    await s.transition(third.id, 'refunded');
+    await s.transition(fourth.id, 'refunded');
+    expect(await s.t.run(ctx => ctx.db.get(s.line._id))).toMatchObject({ refundedMinor: 1001, status: 'refunded' });
+  });
+
+  it.each([false, true])('reserves denied freight and restocking after a rejection (legacy row = %s)', async legacy => {
+    const s = await roundingOrder(1000, false, 1000);
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund).toEqual({ merchandise: 301, tax: 34, delivery: 0, creditRestored: 301, cash: 34, restocking: 33 });
+    if (legacy) await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+
+    await s.request(true);
+    await s.request(true);
+    expect(sumRefunds(await s.returns())).toEqual({ merchandise: 968, tax: 104, delivery: 3, creditRestored: 968, cash: 107, restocking: 33 });
+  });
+
+  it.each(['cash', 'credit', 'refunded merchandise'] as const)('fails closed on unreconciled legacy %s', async balance => {
+    const s = await roundingOrder(998, true, 0);
+    const first = await s.request();
+    await s.t.run(async ctx => {
+      const row = (await ctx.db.get(first.id))!;
+      const refund = { ...row.refund };
+      if (balance === 'cash') Object.assign(refund, { creditRestored: 329, cash: refund.cash + 3 });
+      if (balance === 'credit') Object.assign(refund, { merchandise: 999, creditRestored: 999, cash: refund.cash - 1 });
+      if (balance === 'refunded merchandise') await ctx.db.patch(s.line._id, { refundedMinor: 1 });
+      await ctx.db.patch(first.id, { refundAllocation: undefined, refund });
+    });
+    await expect(s.request()).rejects.toSatisfy(e => isCommerceError(e, 'PAYMENT_RECONCILIATION_REQUIRED'));
+    expect(await s.returns()).toHaveLength(1);
+  });
+
   it('preserves every cent across sequential piece returns and refunds delivery tax only with delivery', () => {
     const l = {
       pieces: 3,
