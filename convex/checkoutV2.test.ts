@@ -50,7 +50,7 @@ afterEach(() => {
   delete process.env.DELIVERY_REQUEST_SECRET;
 });
 
-const taxFixture = vi.hoisted(() => ({ fail: false }));
+const taxFixture = vi.hoisted(() => ({ fail: false, delay: 0 }));
 const paymentReadFixture = vi.hoisted(() => ({ session: vi.fn(), refunds: vi.fn() }));
 vi.mock('stripe', () => ({
   default: class {
@@ -58,8 +58,10 @@ vi.mock('stripe', () => ({
     refunds = { list: paymentReadFixture.refunds };
     tax = {
       calculations: {
-        create: async (a: any) => {
+        create: async (a: any, options: { timeout: number }) => {
           if (taxFixture.fail) throw new Error('Fixture provider failure');
+          if (options.timeout < taxFixture.delay) throw new Error('Fixture tax deadline exceeded');
+          if (taxFixture.delay) vi.setSystemTime(Date.now() + taxFixture.delay);
           const amount =
             a.line_items.reduce((n: number, l: any) => n + l.amount, 0) + a.shipping_cost.amount;
           const tax = Math.ceil((amount * 825) / 10000);
@@ -100,6 +102,7 @@ const ADDRESS = {
 
 beforeEach(() => {
   taxFixture.fail = false;
+  taxFixture.delay = 0;
   paymentReadFixture.session.mockReset(); paymentReadFixture.refunds.mockReset();
   // Scheduled work (payment processing, email delivery) runs only when a test drives it.
   // Evidence and explicit resolveLines calls use NOW too. A fresh wall-clock
@@ -908,6 +911,28 @@ describe('delivery estimates (S17, S18)', () => {
 });
 
 describe('checkout and verified payment (S19, DEL04, FUL01)', () => {
+  it('caps a larger credit balance at merchandise when starting checkout', async () => {
+    const s = await setup();
+    process.env.CREDIT_V2_ENABLED = 'true';
+    const user = await s.t.run(async ctx => {
+      const id = await ctx.db.insert('users', { email: 'credit-buyer@example.com' });
+      const variant = (await ctx.db.get(s.variantId))!;
+      await ctx.db.insert('catSupplierPolicies', { supplierId: variant.supplierId, kind: 'store_credit',
+        summary: 'Synthetic credit permission', evidenceRefs: ['fixture'], scope: { all: true },
+        status: 'documented', createdAt: Date.now(), createdBy: 'fixture', effectiveFrom: 0, source: 'fixture' });
+      await applyCreditEvent(ctx, { eventKey: 'credit-cap-opening', userId: id, type: 'opening_balance', amountMinor: 1000000, actor: 'fixture' });
+      return id;
+    });
+    const buyer = s.t.withIdentity({ subject: `${user}|s`, email: 'credit-buyer@example.com' });
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const est = await estimateViaGateway(buyer, { lines, channel: 'retail', zip: '95206', address: ADDRESS, useCredit: true, visitorKey: 'credit-cap-fixture' });
+    expect(est.creditMinor).toBe(est.merchandiseMinor);
+    expect(est).toMatchObject({ status: 'ok' });
+    expect(est.creditMinor).toBeLessThan(1000000);
+    const intent = await buyer.mutation(internal.ordCheckout.createIntent, { idempotencyKey: 'credit-cap-fixture-key', estimateId: est.estimateId, lines, address: ADDRESS, service: 'curbside', acceptTotalMinor: est.totalMinor!, useCredit: true });
+    expect(intent.status).toBe('created');
+    if (intent.status !== 'price_changed') expect(intent.creditMinor).toBe(est.merchandiseMinor);
+  });
   it('recovers the original mixed order once without repricing and re-reserves released credit atomically', async () => {
     const s = await setup({ approveMixed: true });
     process.env.CREDIT_V2_ENABLED = 'true';
@@ -1431,6 +1456,23 @@ describe('checkout and verified payment (S19, DEL04, FUL01)', () => {
 });
 
 describe('fulfillment (S21, FUL04, FUL05, DEL05)', () => {
+  it('finishes the supplier group when its last open allocation is cancelled after delivery', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s)]);
+    const target = await s.t.run(async ctx => {
+      const allocation = (await ctx.db.query('ordAllocations').first())!;
+      await ctx.db.patch(allocation._id, { status: 'delivered' });
+      await ctx.db.patch(allocation.orderLineId, { status: 'delivered' });
+      await ctx.db.patch(allocation.supplierOrderId, { status: 'partially_shipped' });
+      const { _id, _creationTime, ...line } = (await ctx.db.get(allocation.orderLineId))!;
+      const orderLineId = await ctx.db.insert('ordOrderLines', { ...line, lineNo: 2, lineKey: 'second-fixture', status: 'open' });
+      const allocationId = await ctx.db.insert('ordAllocations', { orderLineId, supplierOrderId: allocation.supplierOrderId, pieces: 2, packs: 1, status: 'open' });
+      return { supplierOrderId: allocation.supplierOrderId, allocationId };
+    });
+    await s.admin.mutation(api.ordFulfillment.cancelAllocations, { supplierOrderId: target.supplierOrderId,
+      allocationIds: [target.allocationId], reason: 'Remaining item unavailable', requestKey: 'last-open-cancel-fixture' });
+    expect((await s.t.run(ctx => ctx.db.get(target.supplierOrderId)))?.status).toBe('delivered');
+  });
   it('honors accepted retail commissions when a verified payment arrives after rollout is paused', async () => {
     const s = await setup();
     const { payload } = await paidOrder(s, [zuoLine(s)], 'evt_paused_commission', async intentId => {
@@ -2114,6 +2156,7 @@ describe('delivery tool security and operations regressions', () => {
   });
   it('creates a real guest quote request, protects its contents and shows the whole quote total', async () => {
     const s = await setup();
+    await s.t.run(async ctx => { const stock = (await ctx.db.query('catStockRevisions').first())!; await ctx.db.patch(stock._id, { quantity: '1' }); });
     const r = await quoteViaGateway(s.t, {
       requestKey: 'a'.repeat(64),
       lines: [zuoLine(s)],
@@ -2173,7 +2216,7 @@ describe('delivery tool security and operations regressions', () => {
     const prepared = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
     const retry = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
     expect(retry.estimateId).toBe(prepared.estimateId);
-    const intent = await s.t.mutation(internal.ordCheckout.createIntent, {
+    let intent = await s.t.mutation(internal.ordCheckout.createIntent, {
       estimateId: retry.estimateId,
       guestCapability: retry.guestCapability,
       lines: retry.lines,
@@ -2186,6 +2229,29 @@ describe('delivery tool security and operations regressions', () => {
     expect(intent.status).toBe('created');
     expect(await s.t.run((ctx) => ctx.db.query('ordOrders').collect())).toHaveLength(0);
     if (intent.status === 'price_changed') throw new Error('Unexpected price change');
+    const heldRetry = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
+    expect(heldRetry.estimateId).toBe(retry.estimateId);
+    expect((await s.t.mutation(api.dlvOperations.prepareCheckout, r)).guestCapability).toBe(heldRetry.guestCapability);
+    const resumed = await s.t.mutation(internal.ordCheckout.createIntent, {
+      estimateId: heldRetry.estimateId, guestCapability: heldRetry.guestCapability, lines: heldRetry.lines,
+      address: heldRetry.address, service: heldRetry.service, acceptTotalMinor: heldRetry.acceptTotalMinor,
+      email: heldRetry.email, idempotencyKey: 'manual-fixture-12345678',
+    });
+    expect(resumed.status).toBe('existing');
+    await s.t.mutation(internal.ordCheckout.attachSession, { intentId: intent.intentId, sessionId: 'cs_manual_retry' });
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual_retry', guestCapability: heldRetry.guestCapability })).toMatchObject({ state: 'pending' });
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual_retry', guestCapability: retry.guestCapability })).toMatchObject({ state: 'pending' });
+    await s.t.mutation(internal.ordCheckout.fail, { intentId: intent.intentId });
+    const fresh = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
+    expect(fresh.estimateId).not.toBe(retry.estimateId);
+    intent = await s.t.mutation(internal.ordCheckout.createIntent, {
+      estimateId: fresh.estimateId, guestCapability: fresh.guestCapability, lines: fresh.lines,
+      address: fresh.address, service: fresh.service, acceptTotalMinor: fresh.acceptTotalMinor,
+      email: fresh.email, idempotencyKey: 'manual-replacement-12345678',
+    });
+    if (intent.status === 'price_changed') throw new Error('Unexpected replacement price change');
+
+    const finalRetry = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
     await s.t.mutation(internal.ordCheckout.attachSession, {
       intentId: intent.intentId,
       sessionId: 'cs_manual',
@@ -2218,6 +2284,8 @@ describe('delivery tool security and operations regressions', () => {
       orderPlaced: true,
     });
     expect(await s.t.run((ctx) => ctx.db.query('ordOrders').collect())).toHaveLength(1);
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual', guestCapability: finalRetry.guestCapability })).toMatchObject({ state: 'confirmed' });
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual', guestCapability: fresh.guestCapability })).toMatchObject({ state: 'confirmed' });
     await expect(s.t.mutation(api.dlvOperations.prepareCheckout, r)).rejects.toThrow();
   });
   it('records invoices once, rejects conflicting retries and never changes the paid total', async () => {
@@ -2845,6 +2913,7 @@ describe('customer receipts and order access', () => {
       currency: 'usd',
     });
     const receipt = await t.query(api.ordReceipts.receipt, { sessionId: 'cs_legacy_fixture' });
+    if (!id) throw new Error('Unexpected legacy reversal');
     expect(receipt).toEqual({ state: 'legacy_confirmed', disclosure: SPLIT_MAY });
     await t.run((ctx) => ctx.db.patch(id, { status: 'cancelled' }));
     expect(await t.query(api.ordReceipts.receipt, { sessionId: 'cs_legacy_fixture' })).toEqual({
@@ -3190,6 +3259,29 @@ describe('live FedEx delivery evidence', () => {
     vi.stubGlobal('fetch', transport);
     return { ...s, transport };
   }
+  it('routes sellable product estimates through checkout delivery independently of planning', async () => {
+    const s = await setup();
+    const args = { productId: String(s.productId), variantId: String(s.variantId), channel: 'retail' as const };
+    process.env.DELIVERY_PLANNING_ENABLED = 'false';
+    expect(await s.t.query(api.dlvEstimates.enabled, { productId: args.productId, channel: args.channel })).toBe(true);
+    expect(await s.t.query(api.dlvEstimates.productProfile, args)).not.toHaveProperty('planning');
+    await s.t.run(async ctx => { const listing = await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', s.productId).eq('channel', 'retail')).unique(); await ctx.db.patch(listing!._id, { planningOnly: true }); });
+    expect(await s.t.query(api.dlvEstimates.enabled, { productId: args.productId })).toBe(false);
+    process.env.DELIVERY_PLANNING_ENABLED = 'true';
+    expect(await s.t.query(api.dlvEstimates.productProfile, args)).toHaveProperty('planning', true);
+  });
+  it('leaves a tax budget after a slow cold carrier lookup', async () => {
+    const s = await liveSetup();
+    taxFixture.delay = 1500;
+    const transport = s.transport.getMockImplementation()!;
+    s.transport.mockImplementation(async (url: string) => {
+      if (!url.endsWith('/oauth/token')) vi.setSystemTime(Date.now() + 7000);
+      return transport(url);
+    });
+    const result = await estimateViaGateway(s.t, { lines: [zuoLine(s)], channel: 'retail', zip: '95206', address: ADDRESS, visitorKey: 'slow-carrier-fixture' });
+    expect(result.status).toBe('ok');
+    expect(result.totalMinor).not.toBeNull();
+  });
   it('warms a server-only rate, applies reserve once, reuses it, and expires it', async () => {
     const s = await liveSetup();
     const input = { lines: [zuoLine(s)], channel: 'retail' as const, zip: '95206', visitorKey: 'live-visitor' };

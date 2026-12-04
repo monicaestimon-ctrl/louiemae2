@@ -1,6 +1,6 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
 import schema from './schema';
 import { api, internal } from './_generated/api';
@@ -16,6 +16,7 @@ async function setup(t: ReturnType<typeof convexTest>) {
     const userId = await ctx.db.insert('users', { email: 'member@studio.com' });
     await ctx.db.insert('holmProfiles', { userId, displayName: 'Member', tradeStatus: 'none', createdAt: 0, updatedAt: 0 });
     await ctx.db.insert('holmCredits', { userId, amountCents: 15_000, kind: 'earned', reason: 'Business referral', at: 0 });
+    await ctx.db.insert('ashcroftInventoryFeeds', { source: 'Synthetic fixture', sha256: 'a'.repeat(64), observedAt: Date.now(), importedAt: Date.now(), validUntil: Date.now() + 86400e3, rows: [{ sku: 'CHR1', quantity: 1000 }] });
     const productId = await ctx.db.insert('commerceProducts', { provider: 'ashcroft', sourceKey: 'ashcroft:chair', draft: { ...blankCommerceDraft(), usdRate: 1 }, revision: 1, updatedAt: 1 });
     await ctx.db.insert('commerceListings', {
       productId, channel: 'retail', published: true, revision: 1, updatedAt: 1,
@@ -63,15 +64,17 @@ describe('store credit on a louiemae.com order', () => {
     const t = convexTest(schema, modules);
     const { productId, member } = await setup(t);
     const a = await member.mutation(internal.retailLaunch.createSnapshot, { items: [{ productId, variantId: 'v1', quantity: 1 }], useCredit: true });
-    await t.mutation(internal.holmCredit.releaseCheckout, { retailCheckoutId: a.id });
+    await t.mutation(internal.retailLaunch.updateInventory, { id: a.id, event: { kind: 'expired', sessionId: 'cs_a' } });
     expect(await balance(t, member)).toBe(15_000);
-    // no expiry event: the hourly check releases it once the session can no longer be paid
+    // Without a verified expiry, the hourly check preserves credit with inventory.
     const b = await member.mutation(internal.retailLaunch.createSnapshot, { items: [{ productId, variantId: 'v1', quantity: 1 }], useCredit: true });
     await t.run(async (ctx) => {
       const hold = await ctx.db.query('holmCredits').withIndex('by_ref', (q) => q.eq('ref', `checkout:${b.id}`)).first();
       await ctx.db.patch(hold!._id, { at: Date.now() - 26 * HOUR });
     });
     await t.mutation(internal.holmCredit.settleStaleHolds, {});
+    expect(await balance(t, member)).toBe(0);
+    await t.mutation(internal.retailLaunch.updateInventory, { id: b.id, event: { kind: 'expired', sessionId: 'cs_b' } });
     expect(await balance(t, member)).toBe(15_000);
   });
 
@@ -122,4 +125,24 @@ it('does not reserve credit or persist a checkout when reviewed prices changed',
   expect(await balance(t,member)).toBe(15000);
   expect(await t.run(ctx=>ctx.db.query('retailCheckouts').collect())).toHaveLength(0);
   expect(await t.run(ctx=>ctx.db.query('holmCredits').withIndex('by_kind',q=>q.eq('kind','reserved')).collect())).toHaveLength(0);
+});
+
+
+it('pages past retained inventory holds to settle later stale credit', async () => {
+  vi.useFakeTimers();
+  try {
+    const t = convexTest(schema, modules);
+    const { productId, userId, member } = await setup(t);
+    const snap = await member.mutation(internal.retailLaunch.createSnapshot, { items: [{ productId, variantId: 'v1', quantity: 1 }] });
+    const staleId = await t.run(async ctx => {
+      for (let i = 0; i < 200; i++) await ctx.db.insert('holmCredits', {
+        userId, kind: 'reserved', amountCents: -1, ref: `checkout:${snap.id}`, reason: 'Retained fixture', at: Date.now() - 26 * HOUR,
+      });
+      return ctx.db.insert('holmCredits', { userId, kind: 'reserved', amountCents: -1, ref: 'project:missing', reason: 'Stale fixture', at: 0 });
+    });
+    await t.mutation(internal.holmCredit.settleStaleHolds, {});
+    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+    expect((await t.run(ctx => ctx.db.get(staleId)))?.kind).toBe('released');
+    expect(await t.run(ctx => ctx.db.query('holmCredits').withIndex('by_kind', q => q.eq('kind', 'reserved')).collect())).toHaveLength(200);
+  } finally { vi.useRealTimers(); }
 });

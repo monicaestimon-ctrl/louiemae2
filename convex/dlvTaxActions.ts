@@ -78,7 +78,8 @@ export const estimate = action({
           maxNetworkRetries: 0,
         });
         // Each pass can move only to a higher delivery tier. Bound external work independently.
-        for (let i = 0; i < 3 && Date.now() - started < 8000; i++) {
+        const taxDeadline = Math.min(Date.now() + 5000, started + 13000);
+        for (let i = 0; i < 3 && Date.now() < taxDeadline; i++) {
           const work = await ctx.runQuery(internal.dlvTax.work, {
             estimateId: result.estimateId,
             ...(result.guestCapability ? { guestCapability: result.guestCapability } : {}),
@@ -115,7 +116,7 @@ export const estimate = action({
                 },
               },
               {
-                timeout: Math.max(1, Math.min(3000, 8000 - (Date.now() - started))),
+                timeout: Math.max(1, Math.min(3000, taxDeadline - Date.now())),
                 idempotencyKey: `delivery-tax:${work.baseKey}:${work.deliveryMinor}:${Math.floor(Date.now() / 300000)}`,
               }
             );

@@ -2,10 +2,10 @@ import { approvedAshcroftOffer } from './catAshcroftOffer';
 import { legacySupplierCostMinor } from '../lib/legacySupplierCost';
 import { CommerceError, isCommerceError } from '../lib/errors';
 import { ashcroftQuantity } from '../lib/ashcroftInventory';
-import { latestFeed } from './ashcroftInventory';
-import { currentInventory, availableAfterCommitments } from './ordInventory';
+import { ashcroftAvailable, ashcroftAvailableFromFeed, latestFeed } from './ashcroftInventory';
+import { currentInventory, availableAfterCommitments, availableAshcroftSkuAfterCommitments } from './ordInventory';
+import { applyLegacyInventoryEvent, holdLegacyAshcroftUnits, inventoryEvent, unitsBySku } from './legacyAshcroftInventory';
 import { MAX_ORDER_QUANTITY, publicQuantityRules } from '../lib/orderQuantity';
-import { ashcroftAvailable } from './ashcroftInventory';
 import { v } from 'convex/values';
 import { viewer } from './holmAccess';
 import { reserveCredit } from './holmCredit';
@@ -101,7 +101,10 @@ export const cartReview = query({
         } else {
           const sku = listing?.fulfillment?.find(v => v.id === args.variantId)?.sku;
           const available = ashcroftQuantity(evidence?.feed ?? null, sku, now);
-          maximum = available === null ? 0 : Math.min(20, available);
+          if (sku && available !== null) {
+            try { maximum = Math.min(20, await availableAshcroftSkuAfterCommitments(ctx, sku, available, now)); }
+            catch (error) { if (!isCommerceError(error)) throw error; }
+          }
         }
       } else {
         const variantId = ctx.db.normalizeId('catVariants', args.variantId);
@@ -134,6 +137,8 @@ export const createSnapshot = internalMutation({
     // partner link never counts.
     const me = await viewer(ctx);
     if (!items.length || items.length > 30) throw new Error('Choose between 1 and 30 items.');
+    const now = Date.now();
+    const feed = await latestFeed(ctx);
     const lines = [];
     const seen = new Set<string>();
     let shipping = 0;
@@ -155,7 +160,7 @@ export const createSnapshot = internalMutation({
       const option = listing.snapshot.variants.find((x) => x.id === item.variantId);
       const supplier = listing.fulfillment?.find((x) => x.id === item.variantId);
       const rate = retailDelivery(listing.snapshot.category, listing.snapshot.name);
-      if (!option || !supplier?.sku || !(await ashcroftAvailable(ctx, supplier.sku, listing.snapshot.description, item.quantity)) || !rate)
+      if (!option || !supplier?.sku || !ashcroftAvailableFromFeed(feed, supplier.sku, listing.snapshot.description, item.quantity, now) || !rate)
         throw new Error('This item is Coming Soon.');
       if (legacySupplierCostMinor(supplier.cost, product.draft.currency, product.draft.usdRate) === null)
         throw new CommerceError('COST_REVIEW_REQUIRED');
@@ -182,6 +187,14 @@ export const createSnapshot = internalMutation({
         fulfillmentProvider: 'ashcroft' as const,
       });
     }
+    const basket = unitsBySku(lines);
+    for (const [sku, units] of basket) {
+      // Before the first feed, preserve the legacy eligibility check with a single
+      // outstanding checkout per SKU. A dated feed supplies the actual quantity.
+      const sourceUnits = ashcroftQuantity(feed, sku, now) ?? units;
+      if (units > await availableAshcroftSkuAfterCommitments(ctx, sku, sourceUnits, now))
+        throw new CommerceError('STOCK_UNAVAILABLE', 'Ashcroft supplier quantity is committed to other checkouts or paid orders');
+    }
     const subtotal = Math.round(lines.reduce((sum, l) => sum + l.price * l.quantity * 100, 0));
     // A partner link this visitor followed in the last 30 days. The buyer's email isn't known
     // yet, so self-referral is checked again when the payment completes.
@@ -190,16 +203,21 @@ export const createSnapshot = internalMutation({
       items: lines,
       subtotal,
       shipping,
-      createdAt: Date.now(),
+      createdAt: now,
       ...(attr && visitorId
         ? { partner: { partnerId: attr.partnerId, refCode: attr.refCode, visitorId, channel: attr.channel, ...(attr.board ? { board: attr.board } : {}) } }
         : {}),
     });
+    await holdLegacyAshcroftUnits(ctx, id, basket, now, feed?._id);
     // Credit comes off merchandise only, never delivery or tax.
     const creditCents = me && useCredit ? await reserveCredit(ctx, me.userId, subtotal, `checkout:${id}`) : 0;
     if (creditCents > 0) await ctx.db.patch(id, { creditCents, creditUserId: me!.userId });
     return { id, items: lines, subtotal, shipping, creditCents };
   },
+});
+export const updateInventory = internalMutation({
+  args: { id: v.id('retailCheckouts'), event: inventoryEvent },
+  handler: (ctx, { id, event }) => applyLegacyInventoryEvent(ctx, id, event),
 });
 export const snapshot = internalQuery({
   args: { id: v.id('retailCheckouts') },

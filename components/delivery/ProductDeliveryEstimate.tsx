@@ -37,7 +37,7 @@ export default function ProductDeliveryEstimate({
   selectedPacks?: number;
   disabledMessage?: string;
 }) {
-  const availability = useRecoverableQuery(api.dlvEstimates.enabled, variantId ? { productId } : 'skip');
+  const availability = useRecoverableQuery(api.dlvEstimates.enabled, variantId ? { productId, channel } : 'skip');
   const enabled = availability.data;
   const profileQuery = useRecoverableQuery(
     api.dlvEstimates.productProfile,

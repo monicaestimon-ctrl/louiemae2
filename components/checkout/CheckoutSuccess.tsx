@@ -66,7 +66,11 @@ function Receipt() {
             ? 'Refund recorded'
             : unavailable
               ? 'Order access needed'
-              : 'Checking your order'}
+              : receipt?.state === 'not_completed'
+                ? 'Checkout not completed'
+                : receipt?.state === 'review_required'
+                  ? 'Payment needs review'
+                  : 'Checking your order'}
       </h1>
       <div aria-live="polite" role="status" className="space-y-4">
         {unavailable ? (

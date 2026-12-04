@@ -82,9 +82,13 @@ export const v2Tables = {
     attempts: v.number(),
     error: v.optional(v.string()),
     processedAt: v.optional(v.number()),
+    // Set only for projected payment reversals (refunds and blocking dispute events), so order
+    // creation can see a reversal that arrived before the order existed.
+    paymentIntentId: v.optional(v.string()),
   })
     .index('by_event', ['eventId'])
-    .index('by_status_received', ['status', 'receivedAt']),
+    .index('by_status_received', ['status', 'receivedAt'])
+    .index('by_payment_intent', ['paymentIntentId', 'receivedAt']),
 
   sysLocks: defineTable({
     name: v.string(),
@@ -625,6 +629,7 @@ export const v2Tables = {
 
   ordCheckoutIntents: defineTable({
     guestCapabilityHash: v.optional(v.string()),
+    guestRetryCapabilityHashes: v.optional(v.array(v.string())),
     serviceTerms: v.optional(deliveryTerms),
     deliveryTaxMinor:v.optional(v.number()),
     taxCalculationRef:v.optional(v.string()),
@@ -830,7 +835,7 @@ export const v2Tables = {
     intentId: v.optional(v.id('ordCheckoutIntents')),
     paymentIntentId: v.optional(v.string()),
     stripeSessionId: v.optional(v.string()),
-    reason: v.union(v.literal('intent_expired'), v.literal('stock_failed'), v.literal('total_mismatch'), v.literal('policy_changed')),
+    reason: v.union(v.literal('intent_expired'), v.literal('stock_failed'), v.literal('total_mismatch'), v.literal('policy_changed'), v.literal('payment_reversed')),
     evidence: v.any(),
     status: v.union(v.literal('open'), v.literal('resolved')),
     resolution: v.optional(v.string()),

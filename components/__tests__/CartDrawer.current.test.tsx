@@ -209,6 +209,18 @@ it('ignores a synthetic legacy checkout response after stock withdrawal', async 
   expect(screen.getByRole('button', { name: 'Proceed to Checkout' })).toBeDisabled();
 });
 
+it('shows a recoverable message when checkout returns a non-JSON gateway error', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, json: async () => { throw new SyntaxError('Unexpected token <'); } }));
+  vi.stubEnv('VITE_CONVEX_URL', 'https://synthetic.convex.cloud');
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  render(<App />);
+  fireEvent.click(screen.getByText('Open cart'));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Proceed to Checkout' })));
+  expect(screen.getByText('Checkout failed')).toBeInTheDocument();
+  expect(screen.queryByText(/Unexpected token/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Proceed to Checkout' })).toBeEnabled();
+});
+
 it('retries independently while another subscriber retains the failed request', () => {
   source.failAttemptZero = true;
   function OtherSubscriber() {

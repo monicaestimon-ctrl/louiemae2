@@ -48,6 +48,8 @@ describe('verified checkout return', () => {
       mock.result = { state };
       view.rerender(<CheckoutSuccess />);
       expect(screen.queryByText('Order confirmed')).not.toBeInTheDocument();
+      if (state === 'not_completed') expect(screen.getByRole('heading', { name: 'Checkout not completed' })).toBeInTheDocument();
+      if (state === 'review_required') expect(screen.getByRole('heading', { name: 'Payment needs review' })).toBeInTheDocument();
       expect(mock.clear).not.toHaveBeenCalled();
     }
     expect(mock.query).toHaveBeenCalledWith({

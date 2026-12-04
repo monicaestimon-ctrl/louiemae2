@@ -28,5 +28,6 @@ export async function ownsOrder(
   // New intents freeze the authorization digest; historical intents retain their estimate scope.
   const hash =
     intent.guestCapabilityHash ?? (await ctx.db.get(intent.estimateId))?.guestCapabilityHash;
-  return !!hash && (await digest(token)) === hash;
+  const presented = await digest(token);
+  return (!!hash && presented === hash) || (intent.guestRetryCapabilityHashes ?? []).includes(presented);
 }

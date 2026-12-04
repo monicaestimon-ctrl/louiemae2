@@ -13,6 +13,11 @@ import { requireDeliveryRole } from './dlvAccess';
 import { audit } from './sysCore';
 import { latestFeed } from './ashcroftInventory';
 import { ashcroftQuantity } from '../lib/ashcroftInventory';
+import {
+  legacyAshcroftCommittedUnits,
+  legacySupplierAcknowledgement,
+  reconcileLegacyAshcroftHold,
+} from './legacyAshcroftInventory';
 
 type Ctx = QueryCtx | MutationCtx;
 const unavailable = (message: string): never => {
@@ -54,16 +59,38 @@ async function legacyPaidAshcroftMatches(ctx: Ctx, cv: Doc<'catVariants'>, row: 
 
 /** Feed refresh alone never proves a paid allocation is included in the supplier count. */
 export async function availableAshcroftAfterCommitments(ctx: Ctx, cv: Doc<'catVariants'>, sourceUnits: number, now: number, excludeIntent?: Id<'ordCheckoutIntents'>, reviewedRecovery = false) {
+  return availableAshcroftSkuAfterCommitments(ctx, cv.supplierSku, sourceUnits, now, {
+    supplierId: cv.supplierId, excludeIntent, reviewedRecovery,
+  });
+}
+
+/** Both checkout mutations read this SKU's holds before writing to their respective tables. */
+export async function availableAshcroftSkuAfterCommitments(
+  ctx: Ctx,
+  sku: string,
+  sourceUnits: number,
+  now: number,
+  options?: { supplierId: Id<'catSuppliers'>; excludeIntent?: Id<'ordCheckoutIntents'>; reviewedRecovery?: boolean },
+) {
   if (!Number.isSafeInteger(sourceUnits) || sourceUnits < 0) unavailable('Invalid Ashcroft supplier count');
-  let committed = 0;
-  for (const row of await commitments(ctx, cv._id, now)) {
-    if (row.intentId === excludeIntent) continue;
-    if (row.inventoryBasis !== 'ashcroft_selling_unit' || row.supplierSku !== cv.supplierSku
-      || !row.ashcroftFeedId || !Number.isSafeInteger(row.packs) || row.packs < 1)
-      if (!reviewedRecovery || !await legacyPaidAshcroftMatches(ctx, cv, row))
+  let committed = await legacyAshcroftCommittedUnits(ctx, sku);
+  const supplierId = options?.supplierId ?? (await ctx.db.query('catSuppliers')
+    .withIndex('by_code', q => q.eq('code', 'ashcroft')).unique())?._id;
+  if (!supplierId) return Math.max(0, sourceUnits - committed);
+  const variants = await ctx.db.query('catVariants')
+    .withIndex('by_identity', q => q.eq('supplierId', supplierId).eq('supplierSku', sku))
+    .take(21);
+  if (variants.length > 20) unavailable('Ashcroft SKU identities require review');
+  for (const variant of variants) {
+    for (const row of await commitments(ctx, variant._id, now)) {
+      if (row.intentId === options?.excludeIntent) continue;
+      const sellingUnits = row.inventoryBasis === 'ashcroft_selling_unit' && row.supplierSku === sku
+        && row.ashcroftFeedId && Number.isSafeInteger(row.packs) && row.packs > 0;
+      if (!sellingUnits && (!options?.reviewedRecovery || !await legacyPaidAshcroftMatches(ctx, variant, row)))
         unavailable('An existing Ashcroft commitment needs its selling-unit basis reconciled');
-    committed += row.packs;
-    if (!Number.isSafeInteger(committed)) unavailable('Ashcroft commitments require review');
+      committed += row.packs;
+      if (!Number.isSafeInteger(committed)) unavailable('Ashcroft commitments require review');
+    }
   }
   return Math.max(0, sourceUnits - committed);
 }
@@ -234,25 +261,38 @@ export async function retainPaidCommitments(ctx: MutationCtx, intentId: Id<'ordC
 }
 
 export const pending = query({
-  args: { variantId: v.id('catVariants') },
+  args: { variantId: v.optional(v.id('catVariants')), legacySku: v.optional(v.string()) },
   handler: async (ctx, a) => {
     const actor = await requireDeliveryRole(ctx, 'operations');
-    const cv = await ctx.db.get(a.variantId);
-    if (!cv) throw new CommerceError('INVALID_INPUT');
-    const rows = await ctx.db
+    if (!!a.variantId === !!a.legacySku || (a.legacySku && (!a.legacySku.trim() || a.legacySku.length > 100)))
+      throw new CommerceError('INVALID_INPUT', 'Select a variant or enter an Ashcroft SKU');
+    const cv = a.variantId ? await ctx.db.get(a.variantId) : null;
+    if (a.variantId && !cv) throw new CommerceError('INVALID_INPUT');
+    const sku = cv?.supplierSku ?? a.legacySku!.trim();
+    const rows = cv ? await ctx.db
       .query('ordInventoryReservations')
       .withIndex('by_variant_status', (q) => q.eq('variantId', cv._id).eq('status', 'consumed'))
-      .take(51);
-    const supplierCode = (await ctx.db.get(cv.supplierId))?.code ?? 'unknown';
+      .take(51) : [];
+    const supplierCode = cv ? (await ctx.db.get(cv.supplierId))?.code ?? 'unknown' : 'ashcroft';
     const feed = supplierCode === 'ashcroft' ? await latestFeed(ctx) : null;
+    const legacyRows = supplierCode === 'ashcroft' ? await ctx.db.query('legacyAshcroftInventoryHolds')
+      .withIndex('by_sku_status', q => q.eq('sku', sku).eq('status', 'consumed')).take(51) : [];
     return {
       canReconcile: actor.approver,
-      currentRevisionId: cv.currentStockRevisionId ?? null,
+      currentRevisionId: cv?.currentStockRevisionId ?? null,
       supplierCode,
       currentAshcroftFeedId: feed?._id ?? null,
       ashcroftSource: feed ? { source: feed.source, observedAt: feed.observedAt, validUntil: feed.validUntil,
-        quantity: feed.rows.find(r => r.sku === cv.supplierSku)?.quantity ?? null } : null,
+        quantity: feed.rows.find(r => r.sku === sku)?.quantity ?? null } : null,
       hasMore: rows.length > 50,
+      legacyHasMore: legacyRows.length > 50,
+      legacyRows: await Promise.all(legacyRows.slice(0, 50).map(async (r) => {
+        const checkout = await ctx.db.get(r.retailCheckoutId);
+        return {
+          id: r._id, retailCheckoutId: r.retailCheckoutId, units: r.units, sku: r.sku,
+          paymentReference: checkout?.stripeSessionId?.slice(-12).toUpperCase() ?? null,
+        };
+      })),
       rows: rows.slice(0, 50).map((r) => ({
         id: r._id,
         intentId: r.intentId,
@@ -268,7 +308,9 @@ export const pending = query({
 
 export const reconcile = mutation({
   args: {
-    reservationId: v.id('ordInventoryReservations'),
+    reservationId: v.optional(v.id('ordInventoryReservations')),
+    legacyHoldId: v.optional(v.id('legacyAshcroftInventoryHolds')),
+    legacyAcknowledgement: v.optional(legacySupplierAcknowledgement),
     expectedRevisionId: v.optional(v.id('catStockRevisions')),
     expectedAshcroftFeedId: v.optional(v.id('ashcroftInventoryFeeds')),
     evidence: v.string(),
@@ -278,6 +320,10 @@ export const reconcile = mutation({
   },
   handler: async (ctx, a) => {
     const actor = await requireDeliveryRole(ctx, 'approver');
+    const { reservationId, legacyHoldId, legacyAcknowledgement } = a;
+    const targetId = legacyHoldId ?? reservationId;
+    if (!targetId || (reservationId && legacyHoldId) || (!legacyHoldId && legacyAcknowledgement))
+      throw new CommerceError('INVALID_INPUT', 'Select one supplier allocation to reconcile');
     if (
       !a.confirmed ||
       a.evidence.trim().length < 3 ||
@@ -297,11 +343,22 @@ export const reconcile = mutation({
       .withIndex('by_key', (q) => q.eq('key', key))
       .first();
     if (prior) {
-      if (prior.scope !== hash || prior.resultRef !== a.reservationId)
+      if (prior.scope !== hash || prior.resultRef !== targetId)
         throw new CommerceError('INVALID_INPUT', 'Retry differs from the saved reconciliation');
-      return a.reservationId;
+      return targetId;
     }
-    const row = await ctx.db.get(a.reservationId);
+    if (legacyHoldId) {
+      if (a.expectedRevisionId || !a.expectedAshcroftFeedId || !legacyAcknowledgement)
+        throw new CommerceError('INVALID_INPUT', 'Select the current Ashcroft feed and record dated supplier acknowledgement');
+      await reconcileLegacyAshcroftHold(ctx, {
+        holdId: legacyHoldId, expectedFeedId: a.expectedAshcroftFeedId,
+        acknowledgement: legacyAcknowledgement, evidence: a.evidence.trim(), note: a.note.trim(),
+        actor: actor.email, requestId: key,
+      });
+      await ctx.db.insert('sysIdempotencyKeys', { key, scope: hash, resultRef: legacyHoldId, createdAt: Date.now() });
+      return legacyHoldId;
+    }
+    const row = reservationId ? await ctx.db.get(reservationId) : null;
     const cv = row ? await ctx.db.get(row.variantId) : null;
     const intent = row ? await ctx.db.get(row.intentId) : null;
     if (

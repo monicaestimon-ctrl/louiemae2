@@ -2,6 +2,8 @@ import { v } from "convex/values";
 import { mutation, query, internalMutation } from "./_generated/server";
 
 import { requireCjAdminIdentity } from "./cjAdminAccess";
+import { reversalsFor, reversalSummary } from './ordReversalEvidence';
+import { openReview } from './sysCore';
 
 // Create a new order
 export const createOrder = internalMutation({
@@ -44,6 +46,20 @@ export const createOrder = internalMutation({
     handler: async (ctx, args) => {
         const existing = await ctx.db.query("orders").withIndex("by_session", q => q.eq("stripeSessionId", args.stripeSessionId)).unique();
         if (existing) return existing._id;
+        // Share the transactional reversal guard with v2. An HTTP preflight alone
+        // would still race a refund arriving between that read and this write.
+        const reversals = await reversalsFor(ctx, args.stripePaymentIntentId);
+        if (reversals.length) {
+            const prior = await ctx.db.query('ordPaidExceptions').withIndex('by_session', q => q.eq('stripeSessionId', args.stripeSessionId)).first();
+            if (!prior) {
+                const id = await ctx.db.insert('ordPaidExceptions', { paymentIntentId: args.stripePaymentIntentId,
+                    stripeSessionId: args.stripeSessionId, reason: 'payment_reversed', status: 'open',
+                    evidence: { legacy: true, reversals: reversalSummary(reversals) }, createdAt: Date.now() });
+                await openReview(ctx, 'payment_reversed_before_order', 'ordPaidExceptions', id,
+                    'Legacy payment reversed before order creation. No fulfillment was started. Finance must reconcile the original Stripe session, inventory and credit holds; do not charge or fulfill automatically.');
+            }
+            return null;
+        }
         const now = new Date().toISOString();
 
         // Check if any items have CJ product mapping

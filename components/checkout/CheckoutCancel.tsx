@@ -1,7 +1,9 @@
 import React from 'react';
+import { useCart } from '../../contexts/CartContext';
 import { XCircle, ArrowRight, ShoppingBag } from 'lucide-react';
 
 export const CheckoutCancel: React.FC = () => {
+    const { openCart } = useCart();
     return (
         <div className="min-h-screen bg-cream pt-32 pb-20 px-6">
             <div className="max-w-2xl mx-auto text-center">
@@ -35,7 +37,7 @@ export const CheckoutCancel: React.FC = () => {
                 {/* Actions */}
                 <div className="flex flex-col sm:flex-row gap-4 justify-center">
                     <button
-                        onClick={() => window.location.hash = '#shop'}
+                        onClick={openCart}
                         className="inline-flex items-center justify-center gap-2 bg-earth text-cream px-8 py-4 text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-colors"
                     >
                         <ShoppingBag className="w-4 h-4" />
