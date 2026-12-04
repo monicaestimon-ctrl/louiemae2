@@ -83,4 +83,3 @@ Existing supplier monitor receipt at outputs/supplier-inventory-monitor/2026-12-
 ## Customer policy decision recorded December 4
 
 Owner approved 15-day returns from delivery and full refund/replacement for damage reported within 48 hours of delivery; Louie Mae absorbs supplier differences. See launch-policy-and-payment-evidence-20261204.md for activation requirements. The decision is settled; production configuration and authenticated workflow acceptance remain required.
-
