@@ -56,6 +56,7 @@ try {
         axe: [],
       };
       report.results.push(result);
+      let documents;
       try {
         await page.setViewport({
           width: device.width,
@@ -82,7 +83,7 @@ try {
           } else void request.continue().catch(() => {});
         });
         const url = new URL(route.path, origin).href;
-        const documents = captureDocuments(page, url, expectedCommit);
+        documents = captureDocuments(page, url, expectedCommit);
         result.stage = 'navigation';
         const response = await page.goto(url, { waitUntil: 'networkidle2', timeout: 45000 });
         result.status = response?.status() ?? null;
@@ -103,13 +104,17 @@ try {
         result.sameUrl = page.url() === url;
         await writeFile(`${directory}/${route.id}-${device.name}.png`, screenshot);
         result.stage = 'complete';
-        documents.dispose();
       } catch (error) {
-        const reason = result.stage === 'readiness' && error?.name === 'TimeoutError'
-          ? await readinessTimeoutReason(page, route)
-          : 'verification-failed';
+        let reason = 'verification-failed';
+        if (result.stage === 'readiness' && error?.name === 'TimeoutError' && documents) {
+          try {
+            result.documentIdentity = await documents.verify();
+            reason = await readinessTimeoutReason(page, route);
+          } catch { /* A stale or redirected document cannot identify this route's failure. */ }
+        }
         result.errors.push(reason);
       } finally {
+        documents?.dispose();
         await context.close();
       }
       await writeFile(`${directory}/report.json`, JSON.stringify(report, null, 2));

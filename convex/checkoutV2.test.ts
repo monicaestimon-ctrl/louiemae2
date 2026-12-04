@@ -1832,6 +1832,32 @@ describe('returns and quotes (S20, S22)', () => {
     expect(await s.t.run(ctx => ctx.db.query('ordReturns').collect())).toHaveLength(0);
   });
 
+  it('attributes goodwill to its delivery without consuming another shipment or enforcing its deadline', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s)]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-goodwill-attributed', acceptedCostMinor: 10000 });
+    const shipments = [];
+    for (const suffix of ['first', 'second']) {
+      shipments.push(await s.admin.mutation(api.ordFulfillment.recordShipment, {
+        supplierOrderId: child._id, requestKey: `goodwill-attributed-${suffix}`,
+        items: [{ allocationId: child.items[0].allocationId, pieces: 1 }],
+      }));
+    }
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: shipments[0] });
+    vi.setSystemTime(NOW + 31 * dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: shipments[1] });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const select = (id: Id<'ordShipments'>) => [{ shipmentItemId: detail.shipments.find(row => row._id === id)!.items[0].shipmentItemId, pieces: 1 }];
+    const args = { orderLineId: detail.items[0].orderLineId, pieces: 1, reason: 'Goodwill for first delivery', goodwill: true };
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ ...select(shipments[0])[0], pieces: 2 }] })).rejects.toThrow(/quantities matching/);
+    const first = await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: select(shipments[0]) });
+    expect(await s.t.run(ctx => ctx.db.get(first.id))).toMatchObject({ deliveryItems: select(shipments[0]), goodwill: true });
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: select(shipments[0]) })).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.request, { ...args, goodwill: false, deliveryItems: select(shipments[1]) });
+  });
+
   it('keeps the legacy paid window and counts unattributed returns and goodwill against delivered pieces', async () => {
     const s = await setup();
     await paidOrder(s, [zuoLine(s, 2)]);

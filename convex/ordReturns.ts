@@ -40,7 +40,7 @@ async function checkDeliveryItems(
   prior: Doc<'ordReturns'>[],
   deliveryItems: DeliveryItems,
   now: number,
-  windowMs: number,
+  windowMs: number | null,
 ) {
   const returnedByItem = new Map<Id<'ordShipmentItems'>, number>();
   let unattributed = 0;
@@ -64,7 +64,7 @@ async function checkDeliveryItems(
         !Number.isSafeInteger(item.pieces) || item.pieces < 1 || item.pieces > allocation.pieces) {
       throw new CommerceError('INVALID_INPUT', 'Delivery of the selected shipment item has not been verified', 'Delivery must be verified for these items before a return can be requested.');
     }
-    if (now - deliveredAt > windowMs) throw outsideWindow();
+    if (windowMs !== null && now - deliveredAt > windowMs) throw outsideWindow();
 
     // Any prior unassigned return could have used pieces from this shipment item.
     const alreadyReturned = (returnedByItem.get(item._id) ?? 0) + unattributed;
@@ -100,13 +100,13 @@ export const request = mutation({
     if (returned + a.pieces > line.pieces) throw new CommerceError('INVALID_INPUT', 'More pieces than were ordered');
     const refund = refundSplit(line, a.pieces, policy, a.goodwill, returned);
     const deliveryItems = a.deliveryItems;
-    if (useDelivery) {
+    if (useDelivery || (a.goodwill && deliveryItems !== undefined)) {
       if (!deliveryItems?.length || new Set(deliveryItems.map(item => item.shipmentItemId)).size !== deliveryItems.length ||
           deliveryItems.some(item => !Number.isSafeInteger(item.pieces) || item.pieces < 1) ||
           deliveryItems.reduce((total, item) => total + item.pieces, 0) !== a.pieces) {
         throw new CommerceError('INVALID_INPUT', 'Select distinct shipment items with quantities matching the requested return');
       }
-      await checkDeliveryItems(ctx, line, prior, deliveryItems, now, windowMs);
+      await checkDeliveryItems(ctx, line, prior, deliveryItems, now, a.goodwill ? null : windowMs);
     } else if (deliveryItems !== undefined) {
       throw new CommerceError('INVALID_INPUT', 'Shipment items can only be selected for a delivery-based return');
     }
