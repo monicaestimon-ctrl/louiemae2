@@ -21,6 +21,7 @@ import { parseCjSourcingWebhookEvidence } from "../lib/cjSourcingWebhook";
 import { getStripeWebhookVerificationError, shouldAllowUnsignedStripeWebhook } from "../lib/stripeWebhook";
 import { customerMessage, isCommerceError } from "../lib/errors";
 import { acceptsPlatformPayment } from '../lib/paymentMode';
+import { checkoutRedirects } from '../lib/checkoutRedirects';
 
 const http = httpRouter();
 http.route({ path: '/quality/config', method: 'GET', handler: qualityConfig });
@@ -113,6 +114,9 @@ http.route({
             );
         }
 
+        let redirects;
+        try { redirects = checkoutRedirects(process.env.CHECKOUT_SITE_URL); }
+        catch { return new Response(JSON.stringify({ error: 'Payments are not configured.' }), { status: 503, headers: { 'Content-Type': 'application/json', ...corsHeaders } }); }
         const stripe = new Stripe(stripeSecretKey);
 
         try {
@@ -149,8 +153,7 @@ http.route({
                     mode: 'payment', payment_method_types: ['card'],
                     ...(discounts ? { discounts } : {}),
                     line_items: snapshot.items.map(i => ({ price_data: { currency: 'usd', product_data: { name: i.name, images: i.image ? [i.image] : [] }, unit_amount: Math.round(i.price * 100) }, quantity: i.quantity })),
-                    success_url: 'https://www.louiemae.com/#checkout/success?session_id={CHECKOUT_SESSION_ID}',
-                    cancel_url: 'https://www.louiemae.com/#checkout/cancel',
+                    ...redirects,
                     billing_address_collection: 'required', phone_number_collection: { enabled: true },
                     shipping_address_collection: { allowed_countries: ['US'] },
                     automatic_tax: { enabled: true },
@@ -195,6 +198,9 @@ http.route({
         if (process.env.RETAIL_ZUO_CHECKOUT_ENABLED !== 'true' && process.env.TRADE_CHECKOUT_V2_ENABLED !== 'true') return json({ code: 'FEATURE_DISABLED', error: "This isn't available yet." }, 403);
         const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
         if (!stripeSecretKey) return json({ error: 'Payments are not configured.' }, 500);
+        let redirects;
+        try { redirects = checkoutRedirects(process.env.CHECKOUT_SITE_URL); }
+        catch { return json({ error: 'Payments are not configured.' }, 503); }
         let body: any;
         try {
             body = await readDeliveryJson(request);
@@ -234,8 +240,7 @@ http.route({
                 ...(result.email ? { customer_email: result.email } : {}),
                 metadata: { intentId: result.intentId },
                 expires_at: Math.floor(result.expiresAt / 1000),
-                success_url: 'https://www.louiemae.com/#checkout/success?session_id={CHECKOUT_SESSION_ID}',
-                cancel_url: 'https://www.louiemae.com/#checkout/cancel',
+                ...redirects,
             }, { idempotencyKey: `v2-checkout-session:${result.intentId}` });
             if (session.amount_total !== result.totalMinor) {
                 await stripe.checkout.sessions.expire(session.id);
