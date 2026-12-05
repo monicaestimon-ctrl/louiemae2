@@ -27,7 +27,7 @@ Owner decision, December 4, 2026: "we will offer 15-day return and full refund/r
 
 Preserve the existing customer promise: returns within 15 days of delivery, and a full refund or replacement for damage reported within 48 hours of delivery. The 48 hours is the reporting window, not a refund-processing deadline. Louie Mae absorbs differences between this promise and supplier reimbursement, including supplier restocking fees; do not pass Zuo's 30% fee through to customers. Supplier authorization and packaging requirements guide Louie Mae's recovery process and must not silently narrow the approved customer promise.
 
-Activation requirements: use a 15-day delivery-based policy and no customer restocking deduction, retain delivery and damage-report timestamps, and verify a full damaged-item refund/replacement workflow. The existing optional damageClaimDays field alone does not enforce the reporting window. Supplier recovery and customer remedy must be tracked separately. Ordinary return freight and original outbound-shipping refund treatment must follow the published customer terms; this decision does not invent additional exclusions or fee rules. Production policy activation and authenticated acceptance remain open.
+Activation requirements: use a 15-day delivery-based policy and no customer restocking deduction, retain delivery and damage-report timestamps, and verify a full damaged-item refund/replacement workflow. The existing optional damageClaimDays field alone does not enforce the reporting window. Supplier recovery and customer remedy must be tracked separately. The owner subsequently confirmed that customers pay return shipping for ordinary furniture returns. Original outbound-shipping refund treatment remains unanswered; do not infer it from who pays return freight. The full refund/replacement damage remedy is unchanged. Production policy activation and authenticated acceptance remain open.
 
 ## Stripe test-mode verification
 
@@ -47,3 +47,7 @@ Before executing:
 8. Record commit, environment, configuration versions, redacted session/payment/refund identifiers, observed outcomes and dispatch count. Label provider calls, webhook transport, backend assertions and browser journeys separately.
 
 Outstanding access: Zoho mailbox sign-in for fresh Ashcroft report, authenticated store admin for source-bound Zuo stock acceptance, and isolated Stripe test credentials. Private sign-in cards expired unanswered during this continuation; no credential was obtained or used.
+
+## Launch operations ownership
+
+The owner volunteered as primary owner for the support inbox, daily supplier inventory refresh, and payment/fulfillment alerts. No backup was named. Authentication, delivery/reply verification, and execution receipts are still required; naming an owner does not establish completed acceptance.

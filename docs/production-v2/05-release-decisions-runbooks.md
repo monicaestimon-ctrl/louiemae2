@@ -57,13 +57,13 @@ Fill in the owner name before gate 4. Each runbook covers: trigger, first respon
 | Cost or MAP conflict | `COST_CONFLICT` or `MAP_POLICY_REVIEW` hold opened on a live variant | Unpublish the affected variant through S15. Paid orders go on. Review in the S35 cost queue. | _TBD_ |
 | Broken image | Media verification fails or a derivative 404s | Listing back to draft. Never a blank published card. | _TBD_ |
 | Carrier outage | The live quote adapter fails | Fall back only to a still-valid supported estimate. Otherwise the order is quote-required. | _TBD_ |
-| Paid but unavailable item | `ordPaidExceptions` `stock_failed` | Contact the customer and offer a choice. Never substitute or cancel silently. | _TBD_ |
-| Damage claim | Customer report | Collect evidence within the supplier claim deadline (S22 policy) | _TBD_ |
+| Paid but unavailable item | `ordPaidExceptions` `stock_failed` | Contact the customer and offer a choice. Never substitute or cancel silently. | Business owner (confirmed December 4) |
+| Damage claim | Customer report | Preserve delivery and first customer report timestamps; honor the full refund/replacement promise for damage reported within 48 hours of delivery, then pursue supplier recovery separately. | Business owner (confirmed December 4) |
 | Attribution complaint | Partner disputes a missing credit | Investigate from `prgReferralClicks` and the attribution snapshot (S35). Any correction is a ledger adjustment with a reason. | _TBD_ |
 | Disputed order | `charge.dispute.created` | Commission held (S29). Evidence submitted. Restored once if the dispute is won. | _TBD_ |
 | Credit reversal | Refund after an award | Reverse unspent credit, or create a visible offset (S31) | _TBD_ |
 | Uncertain payout | A transfer attempt is `uncertain` | Reconcile with Stripe before any retry (S30). Never pay twice. | _TBD_ |
-| Payment or webhook outage | `sysPaymentEvents` backlog over 15 minutes | Obligations are kept and retried durably. If needed, turn off new checkout and referrals without stopping service for orders already paid. | _TBD_ |
+| Payment or webhook outage | `sysPaymentEvents` backlog over 15 minutes | Obligations are kept and retried durably. If needed, turn off new checkout and referrals without stopping service for orders already paid. | Business owner (confirmed December 4) |
 
 ## 5. Definition of done (v2 PDF §25)
 
@@ -74,3 +74,5 @@ Every enabled customer and partner path works on the recorded production revisio
 `DELIVERY_MONITORING_ENABLED` controls delivery alerts independently of supplier/CJ monitoring. Unset inherits `BACKGROUND_MONITORING_ENABLED` for compatibility. Explicit `true` enables delivery monitoring only when `deliveryMonitoringPolicy/delivery-monitoring` has an active approved version. Explicit `false` pauses delivery alerts without stopping catalog freshness, observation retention, payment recovery or other monitoring. Other explicit values fail closed.
 
 The staff monitoring report and scheduled alert evaluation use the same switch. Keep the global background switch unchanged when activating delivery alerts. Before activation, review the active monitoring targets and operations notification destination. To roll back delivery alerts, set the delivery switch to `false`; recorded observations and paid-order handling remain intact. This switch does not enable checkout, carrier rates, supplier jobs or catalog publication.
+
+Launch primary owner: the business owner confirmed responsibility for the support inbox, daily supplier inventory refresh, and payment/fulfillment alerts on December 4. Backup remains unassigned. This does not assign ownership of disabled partner programs or establish alert delivery.
