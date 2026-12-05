@@ -164,6 +164,9 @@ export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
                                 <p className="font-sans text-earth/80 text-sm leading-relaxed">
                                     We want you to love every piece you receive. If something isn't quite right, we accept returns within <strong>15 days of delivery</strong>.
                                 </p>
+                                <p className="font-sans text-earth/80 text-sm leading-relaxed">
+                                    Customers pay return shipping for ordinary furniture returns. We refund the original delivery charge. For furniture that arrives damaged, contact us within 48 hours of delivery with photos for a replacement or a full refund.
+                                </p>
                                 <div className="space-y-3">
                                     <p className="font-sans text-earth text-xs font-medium uppercase tracking-wider">To be eligible for a return:</p>
                                     <ul className="space-y-2">
