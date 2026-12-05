@@ -4,18 +4,18 @@ import React, { useState, useEffect } from 'react';
 import { FadeIn } from './FadeIn';
 import {
     Truck, RotateCcw, HelpCircle, Mail, Shield, ChevronDown,
-    Clock, Package, AlertCircle, Heart, Send, CheckCircle
+    Clock, Package, AlertCircle, Heart
 } from 'lucide-react';
 
 // --- FAQ Data ---
 const FAQ_ITEMS = [
     {
         q: 'How long does shipping take?',
-        a: 'Furniture orders use Economy delivery. Timing depends on stock, processing, destination, and carrier scheduling. We will share tracking and delivery updates once your order ships.'
+        a: 'Delivery service and timing depend on the item, stock, processing, destination, and carrier scheduling. We will share tracking and delivery updates once your order ships.'
     },
     {
         q: 'Do you offer free shipping?',
-        a: 'Delivery is charged per item: lighting $19; benches, dining chairs, and stools $29; ottomans $39; accent chairs $49; dining tables and sofas $79; sectionals $99. Each product shows its delivery fee, and your cart shows the combined charge before payment.'
+        a: 'Delivery charges depend on the items, destination, and service. Review the delivery charge at checkout or on your final quote before payment. Some orders require a delivery quote.'
     },
     {
         q: 'What is your return policy?',
@@ -65,9 +65,6 @@ interface SupportPageProps {
 
 export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
     const [openFaq, setOpenFaq] = useState<number | null>(null);
-    const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' });
-    const [contactStatus, setContactStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
-
     const prevSectionRef = React.useRef<string | undefined>(undefined);
 
     // Scroll to the correct section whenever the section prop changes
@@ -83,17 +80,6 @@ export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
             });
         }
     }, [section]);
-
-    const handleContactSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!contactForm.email || !contactForm.message) return;
-        setContactStatus('sending');
-        // Simulate sending (in production, connect to a backend/email service)
-        setTimeout(() => {
-            setContactStatus('sent');
-            setContactForm({ name: '', email: '', subject: '', message: '' });
-        }, 1500);
-    };
 
     const scrollToSection = (id: string) => {
         const el = document.getElementById(`support-${id}`);
@@ -151,7 +137,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
                             </h3>
                             <div className="bg-white/60 rounded-2xl border border-earth/5 p-6 md:p-8 space-y-4">
                                 <p className="font-sans text-earth/80 text-sm leading-relaxed">
-                                    Our furniture collection ships with <strong>Economy delivery</strong>. Each piece shows its delivery fee, and delivery is added per item in your cart before payment.
+                                    Delivery service and charges depend on your items and destination. Review the delivery charge at checkout or on your final quote before payment. Some orders require a delivery quote.
                                 </p>
                                 <p className="font-sans text-earth/80 text-sm leading-relaxed">
                                     Timing depends on availability, order processing, destination, and carrier scheduling. Contact us before ordering if you need a specific arrival date or special delivery arrangements.
@@ -281,78 +267,21 @@ export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
                                 </div>
                             </div>
 
-                            {/* Contact Form */}
-                            {contactStatus === 'sent' ? (
-                                <div className="text-center py-12">
-                                    <CheckCircle className="w-12 h-12 text-green-600/70 mx-auto mb-4" />
-                                    <h3 className="font-serif text-2xl text-earth mb-2">Message Sent!</h3>
-                                    <p className="font-sans text-muted-earth text-sm mb-6">Thank you for reaching out. We'll get back to you as soon as possible.</p>
-                                    <button
-                                        onClick={() => setContactStatus('idle')}
-                                        className="text-[10px] uppercase tracking-widest text-bronze hover:text-earth transition-colors border-b border-bronze/30 pb-1"
-                                    >
-                                        Send Another Message
-                                    </button>
-                                </div>
-                            ) : (
-                                <form onSubmit={handleContactSubmit} className="space-y-5">
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                                        <div>
-                                            <label htmlFor="support-name" className="block text-[10px] uppercase tracking-widest text-muted-earth mb-2">Your Name</label>
-                                            <input id="support-name" autoComplete="name"
-                                                type="text"
-                                                value={contactForm.name}
-                                                onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
-                                                className="placeholder-readable w-full bg-cream/50 p-3 border border-earth/10 rounded-lg font-sans text-sm text-earth focus:outline-none focus:border-bronze/40 transition-colors"
-                                                placeholder="First & last name"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label htmlFor="support-email" className="block text-[10px] uppercase tracking-widest text-muted-earth mb-2">Email *</label>
-                                            <input id="support-email" autoComplete="email"
-                                                type="email"
-                                                required
-                                                value={contactForm.email}
-                                                onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })}
-                                                className="placeholder-readable w-full bg-cream/50 p-3 border border-earth/10 rounded-lg font-sans text-sm text-earth focus:outline-none focus:border-bronze/40 transition-colors"
-                                                placeholder="your@email.com"
-                                            />
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <label htmlFor="support-subject" className="block text-[10px] uppercase tracking-widest text-muted-earth mb-2">Subject</label>
-                                            <input id="support-subject"
-                                            type="text"
-                                            value={contactForm.subject}
-                                            onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })}
-                                            className="placeholder-readable w-full bg-cream/50 p-3 border border-earth/10 rounded-lg font-sans text-sm text-earth focus:outline-none focus:border-bronze/40 transition-colors"
-                                            placeholder="How can we help?"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label htmlFor="support-message" className="block text-[10px] uppercase tracking-widest text-muted-earth mb-2">Message *</label>
-                                            <textarea id="support-message"
-                                            required
-                                            rows={5}
-                                            value={contactForm.message}
-                                            onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
-                                            className="placeholder-readable w-full bg-cream/50 p-3 border border-earth/10 rounded-lg font-sans text-sm text-earth focus:outline-none focus:border-bronze/40 transition-colors resize-none"
-                                            placeholder="Tell us what's on your mind..."
-                                        />
-                                    </div>
-                                    <button
-                                        type="submit"
-                                        disabled={contactStatus === 'sending'}
-                                        className="w-full bg-earth text-cream py-4 rounded-lg text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-colors flex items-center justify-center gap-2 disabled:opacity-70"
-                                    >
-                                        {contactStatus === 'sending' ? (
-                                            'Sending...'
-                                        ) : (
-                                            <><Send className="w-3.5 h-3.5" /> Send Message</>
-                                        )}
-                                    </button>
-                                </form>
-                            )}
+                            <div className="space-y-4">
+                                <h3 className="font-serif text-2xl text-earth">Email our support team</h3>
+                                <p className="font-sans text-muted-earth text-sm leading-relaxed">
+                                    Include your order number and how we can help. For damage, email us within 48 hours of delivery and attach photos. We offer a replacement or a full refund.
+                                </p>
+                                <a
+                                    href="mailto:withlove@louiemae.com"
+                                    className="w-full bg-earth text-cream focus-visible:!outline-earth py-4 rounded-lg text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-colors flex items-center justify-center gap-2"
+                                >
+                                    <Mail className="w-3.5 h-3.5" aria-hidden="true" /> Open your email app
+                                </a>
+                                <p className="font-sans text-muted-earth text-xs leading-relaxed">
+                                    Send your message from your email app. If it does not open, copy withlove@louiemae.com into your preferred email service.
+                                </p>
+                            </div>
                         </div>
                     </FadeIn>
                 </section>
@@ -377,7 +306,7 @@ export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
                         </div>
 
                         <div className="bg-white/60 rounded-2xl border border-earth/5 p-6 md:p-8 space-y-8">
-                            <p className="font-sans text-muted-earth text-xs italic">Last updated: February 2026</p>
+                            <p className="font-sans text-muted-earth text-sm">See our <a href="/privacy" className="underline text-earth">full privacy policy</a> for information about your data and rights.</p>
 
                             <section className="space-y-3" aria-label="Optional performance measurements">
                                 <h3 className="font-serif text-xl text-earth">Optional performance measurements</h3>
@@ -385,51 +314,6 @@ export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
                                 <PerformancePreferences className="min-h-11 border border-earth/30 rounded-full px-5 py-2 text-earth" />
                                 <p><a href="/privacy" className="underline text-earth">Read the full privacy policy</a></p>
                             </section>
-
-                            {/* Policy Sections */}
-                            {[
-                                {
-                                    title: 'Information We Collect',
-                                    content: 'When you visit louiemae.com or make a purchase, we may collect information you provide directly, including your name, email address, shipping address, phone number, and payment information. We also automatically collect certain information about your device and browsing activity, such as your IP address, browser type, pages visited, and referring URL.'
-                                },
-                                {
-                                    title: 'How We Use Your Information',
-                                    content: 'We use the information we collect to process and fulfill your orders, communicate with you about your purchases, send you marketing communications (with your consent), improve our website and customer experience, prevent fraud and protect our business, and comply with legal obligations.'
-                                },
-                                {
-                                    title: 'Information Sharing',
-                                    content: 'We do not sell, trade, or rent your personal information to third parties. We may share your information with trusted service providers who assist us in operating our website, processing payments, and fulfilling orders — but only to the extent necessary for them to perform these services. We may also disclose information if required by law or to protect our rights.'
-                                },
-                                {
-                                    title: 'Payment Security',
-                                    content: 'All payment transactions are processed through secure, PCI-compliant payment gateways. We do not store your full credit card information on our servers. Your payment data is encrypted using industry-standard SSL (Secure Socket Layer) technology during transmission.'
-                                },
-                                {
-                                    title: 'Cookies & Tracking',
-                                    content: 'We use cookies and similar tracking technologies to enhance your browsing experience, analyze site traffic, and understand how visitors interact with our website. You can control cookie preferences through your browser settings. Disabling cookies may affect some features of our site.'
-                                },
-                                {
-                                    title: 'Your Rights',
-                                    content: 'You have the right to access, update, or delete your personal information at any time. You may opt out of marketing communications by clicking the "unsubscribe" link in any email or by contacting us directly. If you are a California resident, you may have additional rights under the CCPA, including the right to know what personal information we collect and the right to request its deletion.'
-                                },
-                                {
-                                    title: 'Data Retention',
-                                    content: 'We retain your personal information for as long as necessary to fulfill the purposes outlined in this policy, unless a longer retention period is required by law. Order and transaction data is retained for accounting and legal compliance purposes.'
-                                },
-                                {
-                                    title: 'Children\'s Privacy',
-                                    content: 'Our website is not intended for children under the age of 13. We do not knowingly collect personal information from children under 13. If we become aware that we have collected such information, we will take steps to delete it promptly.'
-                                },
-                                {
-                                    title: 'Changes to This Policy',
-                                    content: 'We may update this Privacy Policy from time to time to reflect changes in our practices or applicable laws. Any changes will be posted on this page with an updated "Last updated" date. We encourage you to review this policy periodically.'
-                                },
-                            ].map((s, idx) => (
-                                <div key={idx}>
-                                    <h3 className="font-serif text-lg text-earth mb-2">{s.title}</h3>
-                                    <p className="font-sans text-muted-earth text-sm leading-relaxed">{s.content}</p>
-                                </div>
-                            ))}
 
                             <div className="border-t border-earth/10 pt-6">
                                 <h3 className="font-serif text-lg text-earth mb-2">Questions?</h3>
