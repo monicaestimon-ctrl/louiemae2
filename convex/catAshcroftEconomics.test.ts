@@ -12,6 +12,7 @@ import { blankCommerceDraft } from '../lib/commerce';
 import { CONFIG_SEED } from '../lib/config/seed';
 import { ensureAshcroftIdentity } from './catAshcroft';
 import { computeScenarios, qualifyApprovedPrice } from './catEconomics';
+import { ashcroftScenarios } from './catAshcroftEconomics';
 import { recordScenarios } from './catPricing';
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
 const NOW = Date.UTC(2026, 10, 23);
@@ -76,6 +77,81 @@ async function publicationSetup() {
 }
 
 describe('Ashcroft supplier-specific qualification', () => {
+  it('records owner estimates separately from supplier evidence and retains existing holds and prices', async () => {
+    const s = await setup();
+    const before = (await s.t.run(ctx => ctx.db.get(s.variantId)))!;
+    const computeAt = (now: number) => s.t.run(async ctx => ashcroftScenarios(ctx, (await ctx.db.get(s.variantId))!, { now }));
+    const baseline = await computeAt(NOW);
+    const listing = await s.t.run(ctx => ctx.db.get(s.listingId));
+    const estimate = { state: 'owner_estimate' as const, minor: 0, approvalRef: 'Owner memo A' };
+    const args = {
+      variantId: s.variantId, expectedRevisionId: s.costId, requestKey: 'estimated-expenses',
+      wholesaleUsd: '300', wholesaleUnitBasis: 'selling_unit' as const, verified: true, observedAt: NOW - 1000, supplierRefresh: true,
+      evidence: 'Dealer SKU capture', note: 'Reviewed additional expenses',
+      duties: estimate, inbound: { ...estimate, minor: 350, approvalRef: 'Owner memo B' }, fees: { state: 'unknown' as const },
+      map: { state: 'explicit_sku' as const, minor: 40000, basis: 'pack' as const },
+    };
+    process.env.DELIVERY_ADMIN_ROLES = JSON.stringify({ 'owner@example.com': ['finance'] });
+    await expect(s.admin.mutation(api.catEvidence.recordCost, args)).rejects.toThrow(/approver/);
+    process.env.DELIVERY_ADMIN_ROLES = JSON.stringify({ 'owner@example.com': ['approver'] });
+    for (const bad of [{ minor: -1 }, { minor: 0.5 }, { minor: 100_000_001 }, { minor: Number.MAX_SAFE_INTEGER + 1 },
+      { approvalRef: '  ' }, { approvalRef: 'x'.repeat(1001) }]) {
+      await expect(s.admin.mutation(api.catEvidence.recordCost, { ...args, duties: { ...estimate, ...bad } })).rejects.toThrow(/Owner estimates require|approval reference/);
+    }
+    const id = await s.admin.mutation(api.catEvidence.recordCost, args);
+    const approved = { state: 'owner_estimate', approvalRef: estimate.approvalRef, approvedBy: 'owner@example.com', approvedAt: NOW };
+    expect(await s.admin.mutation(api.catEvidence.recordCost, args)).toBe(id);
+    await expect(s.admin.mutation(api.catEvidence.recordCost, { ...args, duties: { ...estimate, approvalRef: 'New basis' } })).rejects.toThrow(/Retry differs/);
+    const cost = (await s.t.run(ctx => ctx.db.get(id)))!;
+    expect(cost).toMatchObject({ dutiesMinor: 0, dutiesConfirmedZero: false, dutiesEstimate: approved,
+      inboundFreightMinor: 350, inboundConfirmedZero: false, inboundEstimate: { ...approved, approvalRef: 'Owner memo B' },
+      supplierFeesMinor: null, feesConfirmedZero: false, verifiedAt: args.observedAt });
+    expect(cost.feesEstimate).toBeUndefined();
+    const observations = await s.t.run(ctx => Promise.all(cost.observationIds.map(o => ctx.db.get(o))));
+    expect(observations).toEqual([
+      expect.objectContaining({ field: 'wholesale', observedAt: args.observedAt, confidence: 'confirmed', sourceFile: args.evidence }),
+      expect.objectContaining({ field: 'map', observedAt: args.observedAt, confidence: 'confirmed' }),
+      expect.objectContaining({ field: 'cost_expenses', observedAt: NOW, confidence: 'unverified', extractedValue: expect.stringContaining('owner_estimate') }),
+    ]);
+    const updated = (await s.t.run(ctx => ctx.db.get(s.variantId)))!;
+    expect(updated.holds).toEqual(expect.arrayContaining([...before.holds, 'MANUAL']));
+    expect(updated.retailPriceRevisionId).toBe(before.retailPriceRevisionId);
+    expect(updated.tradePriceRevisionId).toBe(before.tradePriceRevisionId);
+    expect(await s.t.run(ctx => ctx.db.get(s.listingId))).toEqual(listing);
+    const exported = (await s.admin.query(api.dlvAdmin.records, { paginationOpts: { cursor: null, numItems: 5 } })).page[0];
+    expect(exported.expensesPerPack).toMatchObject({ duties: { state: 'owner_estimate', confirmedZero: false, resolvedMinor: 0, estimate: approved },
+      inboundFreight: { state: 'owner_estimate', resolvedMinor: 350 }, supplierFees: { state: 'unknown', resolvedMinor: null } });
+    expect(exported.economics.status).toBe('review_required');
+    vi.setSystemTime(NOW + 1000);
+    const revised = await s.admin.mutation(api.catEvidence.recordCost, { ...args, supplierRefresh: false, observedAt: NOW + 1000, expectedRevisionId: id, requestKey: 'estimate-revision',
+      inbound: { ...args.inbound, minor: 100_000_000 }, fees: { state: 'confirmed_zero' } });
+    expect(await s.t.run(ctx => ctx.db.get(revised))).toMatchObject({ verifiedAt: args.observedAt, dutiesEstimate: approved,
+      inboundFreightMinor: 100_000_000, inboundEstimate: { approvedAt: NOW + 1000 } });
+    expect(await s.t.run(ctx => ctx.db.get(id))).toMatchObject({ inboundFreightMinor: 350, inboundEstimate: { approvedAt: NOW } });
+    expect(await s.t.run(ctx => ctx.db.query('catCostRevisions').collect())).toHaveLength(3);
+    const qualified = await computeAt(NOW + 1000);
+    expect(qualified.basePackMinor).toBe(baseline.basePackMinor + 100_000_000);
+    expect(qualified.validUntil).toBe(baseline.validUntil);
+    await expect(computeAt(NOW + 366 * 86_400_000)).rejects.toThrow(/COST_STALE/);
+    const revisedCost = (await s.t.run(ctx => ctx.db.get(revised)))!;
+    expect(revisedCost.observationIds.slice(0, 2)).toEqual(cost.observationIds.slice(0, 2));
+    process.env.DELIVERY_ADMIN_ROLES = JSON.stringify({ 'owner@example.com': ['finance'] });
+    const carry = { ...args, supplierRefresh: false, expectedRevisionId: revised, requestKey: 'finance-carry', observedAt: NOW + 1000,
+      inbound: { ...args.inbound, minor: 100_000_000 }, fees: { state: 'confirmed_zero' as const } };
+    await expect(s.admin.mutation(api.catEvidence.recordCost, { ...carry, duties: { state: 'confirmed_zero' } })).rejects.toThrow(/supplier expense evidence/);
+    await expect(s.admin.mutation(api.catEvidence.recordCost, { ...carry, inbound: { state: 'amount', minor: 100_000_000 } })).rejects.toThrow(/supplier expense evidence/);
+    await expect(s.admin.mutation(api.catEvidence.recordCost, { ...carry, duties: { ...estimate, minor: 1 } })).rejects.toThrow(/approver/);
+    const carried = await s.admin.mutation(api.catEvidence.recordCost, carry);
+    expect(await s.t.run(ctx => ctx.db.get(carried))).toMatchObject({ dutiesEstimate: approved, verifiedAt: args.observedAt });
+    const confirmed = await s.admin.mutation(api.catEvidence.recordCost, { ...carry, expectedRevisionId: carried, requestKey: 'supplier-confirmation',
+      duties: { state: 'confirmed_zero' }, inbound: { state: 'amount', minor: 100_000_000 },
+      supplierExpenseEvidence: { duties: 'Supplier duty statement dated today', inbound: 'Supplier invoice freight line' } });
+    const confirmedCost = (await s.t.run(ctx => ctx.db.get(confirmed)))!;
+    expect(confirmedCost.dutiesEstimate).toBeUndefined();
+    expect(confirmedCost.verifiedAt).toBe(args.observedAt);
+    const confirmedObservations = await s.t.run(ctx => Promise.all(confirmedCost.observationIds.map(o => ctx.db.get(o))));
+    expect(confirmedObservations.find(o => o?.field === 'cost_expenses')?.extractedValue).toContain('Supplier duty statement');
+  });
   it('publishes final Ashcroft prices once, preserves legacy IDs and funds independent retail/trade delivery', async () => {
     const { s, cv, source, original } = await publicationSetup();
     await s.admin.mutation(api.catPublication.verifyCanonicalIdentity, { productId: cv.productId, variantIds: [cv._id] });

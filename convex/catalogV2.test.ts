@@ -186,6 +186,8 @@ describe('cost evidence authoring', () => {
   });
   it('rejects invalid source dates, ambiguous zeros and unauthorized exemptions', async () => {
     const { t, admin, args } = await fixture();
+    await expect(admin.mutation(api.catEvidence.recordCost, { ...args,
+      fees: { state: 'owner_estimate', minor: 0, approvalRef: 'Owner memo' } })).rejects.toThrow(/Ashcroft/);
     for (const over of [
       { observedAt: Date.now() + 100000 }, { evidence: ' ' }, { wholesaleUsd: null },
       { fees: { state: 'amount' as const, minor: 0 } },

@@ -12,6 +12,16 @@ This operation does not approve supplier costs, assign margin policies, change p
 
 Validation before activation: production-authenticated dry run, configuration parser validation and focused ESLint. Production approval must be followed by readback and then product-specific economics/checkout acceptance; a successful configuration write is not launch completion.
 
+## Working estimates on individual cost revisions
+
+Individual Ashcroft cost revisions can record a working estimate for duties, inbound freight or other supplier fees per selling unit. An approver chooses **Owner estimate**, enters the amount (including zero) and cites the owner's approval for that component. The revision retains the approving actor, time and reference. Later revisions that carry forward the same amount and reference retain that approval. An estimate of zero is distinct from a documented supplier zero. Leave unreviewed components unknown.
+
+Use the dealer capture's actual observation time for wholesale and MAP. Estimate approval has its own timestamp and does not extend wholesale freshness. Finance exports identify estimated components and their approval details. Recording the revision opens manual requalification review. Pricing, publication and checkout retain their existing approval gates.
+
+Finance users may carry forward unchanged estimates; changing an estimate's amount or approval reference requires an approver. Replacing an estimate with a known charge or documented zero requires a dedicated supplier confirmation reference for that component. That reference is retained in the expense observation. Estimate-only edits reuse supplier observations and verification time, even if the submitted date is newer. Select the explicit supplier refresh checkbox only after reviewing wholesale and MAP evidence again; it uses the supplied source reference and actual capture time.
+
+Owner-estimate council review (one round): Sol 7/10, changes requested; Opus 8.5/10, approved with a carry-forward finding. The focused corrections preserve supplier freshness, require supplier evidence for estimate-to-confirmed transitions, and allow finance carry-forward. Regression tests cover these paths. Only two providers were available. These results are code review, not production launch sign-off.
+
 ## November 27 activation receipt
 
 The production record was proposed, approved and read back successfully. No product prices, publication or checkout flags were changed by this operation. The private receipt is `ashcroft-expense-config-activation.json` in the production-access audit output directory.
