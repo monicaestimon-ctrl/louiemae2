@@ -35,3 +35,7 @@ Observed through the shared browser on December 4, at desktop width 1280 and sel
 Observed before the latest small shared-tax correction: root/Convex/staff types, build, client-secret scan, catalog-writer and append-only guards, tracked repository-secret scan, API source boundary, metadata runtime and product runtime passed. Full lint excluding the unrelated nested `sites` repository passed with zero errors and 554 existing warnings. Five health diagnostic tests passed. Recheck changed behavior and final types before release.
 
 The default recursive local test command initially picked up unrelated nested repositories; that run was stopped. A scoped full run on `d9ec6761` completed: 354 files and 2,530 tests passed, one test skipped. At final code revision 1c9fc681, the complete suite passed 354 files / 2,534 tests with one skip; final root and backend types, production build and client-secret scan also passed. Twelve health/identity/policy tests passed. Interrupted runs are not counted as proof. A clean checkout is used for final release verification. Private logs and supplier receipts remain outside Git.
+
+## December 5 scope correction
+
+Earlier refund/replacement workflow acceptance requirements are superseded by the owner's explicit deferral of those execution tests. Follow [manual customer remedies](manual-customer-remedies.md); stock/policy activation, isolated purchase/cancel/retry/receipt checks, and support-inbox verification remain open until proven. No remedy test is claimed.
