@@ -28,7 +28,7 @@ Use an isolated Vercel preview and isolated Convex deployment with Stripe test k
 
 Set the test redirect origin only on the isolated backend, never on production. Changing it during an open checkout also changes Stripe's idempotent request parameters and can break retries. The existing development deployment contains supplier tokens, sourcing jobs, and orders; use a fresh isolated deployment rather than assuming that environment is safe for acceptance.
 
-Acceptance must prove cancel/retry, successful return to the same storefront origin, guest receipt/cart clearing, one order and one inventory commitment, webhook replay without duplication, and a reconciled test refund. Provider mocks are not this acceptance. No real purchase, supplier order, or customer email is authorized by the test plan.
+Acceptance must prove cancel/retry, successful return to the same storefront origin, guest receipt/cart clearing, one order and one inventory commitment, webhook replay without duplication, and correct payment state. The owner subsequently deferred refund/replacement testing for launch; use the [manual remedy procedure](manual-customer-remedies.md) and retain the explicit untested status. Provider mocks are not this acceptance. No real purchase, supplier order, or customer email is authorized by the test plan.
 
 ## Ownership and remaining gates
 

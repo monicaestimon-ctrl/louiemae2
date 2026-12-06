@@ -30,7 +30,7 @@ Keep currently disabled creator enrollment, referrals, commissions, credit and p
 | 0–4 hours, parallel | Diagnose HOLM readiness failure against real deployed page and health selector; fix actual failure or demonstrated test mismatch. Preserve privacy and authentication gates. | Mobile/desktop HOLM health passes with intended content and useful failure diagnostics; no unconditional HTTP-only replacement. |
 | 3–7 hours | Complete selected Ashcroft/Zuo offer qualification, funded retail/trade prices, delivery controls and source-specific return/damage policies. Reuse approved terms and existing owner decisions; do not invent legal terms or unsupported supplier promises. | Each launch SKU has an evidence-backed price, available quantity, delivery/quote path and customer return/support promise; approved return workflow can operate. |
 | 4–10 hours | Exercise guest retail, returning customer, verified trade and staff flows: variants, quantities, cart persistence, ZIP/address/service changes, estimates/tax, quote recovery and unavailable paths. Repair defects with focused proof. | Real browser-to-backend journeys pass on mobile/desktop; denied users cannot read private prices or use trade checkout; no placeholder/empty-page acceptance. |
-| 7–13 hours | Run authorized isolated Stripe test-mode purchase/refund lifecycle. Test webhook replay, success/cancel/retry/receipt and stock/credit bookkeeping. Reconcile pre-rollout live open-session exposure by read-only Stripe evidence. | Test payment creates exactly one correct order and expected supplier tasks, refund reconciles correctly, no duplicate obligations; no live money or supplier dispatch. Existing live holds never cleared by timer alone. |
+| 7–13 hours | Run authorized isolated Stripe test-mode purchase lifecycle; refund/replacement testing deferred by owner December 5. Test webhook replay, success/cancel/retry/receipt and stock/credit bookkeeping. Reconcile pre-rollout live open-session exposure by read-only Stripe evidence. | Test payment creates exactly one correct order and expected supplier tasks, manual remedy runbook documented, no duplicate purchase obligations; no live money or supplier dispatch. Existing live holds never cleared by timer alone. |
 | 8–15 hours | Close essential security/operations gaps: privileged finance reauthentication where exposed, tested privacy/retention procedure, notification configuration and named operational ownership. Draft remaining operator/program terms from verified details; keep unavailable programs off. | Required controls match launch scope; no invented legal identity; notification/alert evidence distinguishes provider acceptance from delivery. |
 | 12–20 hours | Focused regression, types/lint/build/guards, review changed behavior, ready PR, CI, merge and backend/frontend identity verification. Use existing checks; no repeated full suites absent changes/failures. | Reviewed commit passes CI and deploys; source/config receipts reference the actual revision. |
 | 16–24 hours | Complete current-release route/interaction/performance evidence, manual keyboard/AT review, alerts and compatible rollback rehearsal; monitor rollout and document exact launch scope. | Final release record names products, channels, devices/personas, payment proof, monitor owner, rollback target and remaining scoped exclusions. Missing evidence remains explicit, never silently waived. |
@@ -57,7 +57,7 @@ Windows overlap deliberately; elapsed time never substitutes for a passing gate.
 - [ ] HOLM health defect diagnosed/fixed and rerun green.
 - [ ] Return/support/service policies valid for launch cohort.
 - [ ] Retail and approved-trade end-to-end acceptance completed.
-- [ ] Stripe test-mode purchase/refund acceptance completed without dispatch.
+- [ ] Stripe test-mode purchase/cancel/retry/receipt acceptance completed without dispatch; refund/replacement execution testing deferred by owner December 5.
 - [ ] Required security/privacy/notification gaps closed for enabled scope.
 - [ ] Changed code reviewed, CI green, merged and deployment verified.
 - [ ] Current quality, monitoring and rollback release evidence completed.
@@ -83,3 +83,7 @@ Existing supplier monitor receipt at outputs/supplier-inventory-monitor/2026-12-
 ## Customer policy decision recorded December 4
 
 Owner approved 15-day returns from delivery and full refund/replacement for damage reported within 48 hours of delivery; Louie Mae absorbs supplier differences. See launch-policy-and-payment-evidence-20261204.md for activation requirements. The decision is settled; production configuration and authenticated workflow acceptance remain required.
+
+## December 5 remedy-testing exception
+
+The owner explicitly deferred refund/replacement execution testing for launch in favor of the [documented manual procedure](manual-customer-remedies.md). This supersedes earlier remedy-testing gates, not the purchase, policy activation, stock, inbox, or remaining launch checks. Do not claim the deferred workflows passed.

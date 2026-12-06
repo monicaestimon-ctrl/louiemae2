@@ -1,0 +1,76 @@
+# Manual customer refunds and replacements
+
+Owner: Louie Mae owner (primary support, supplier coordination and payment/fulfillment alerts). Backup: not yet assigned. Customer contact: withlove@louiemae.com. Keep this operating record internal; customer messages must not expose supplier costs or private payment evidence.
+
+## Scope and verification status
+
+The owner explicitly deferred refund and replacement testing for launch and requested documented manual procedures instead. This is a documented exception, not a successful refund/replacement test. Purchase/cancel/retry/receipt testing, stock and policy activation, and support inbox verification remain required. Do not place supplier orders or move real money merely to rehearse these procedures.
+
+This procedure is based on the approved customer policy, verified Zuo dealer documents summarized in [policy evidence](launch-policy-and-payment-evidence-20261204.md), and the current application APIs. Ashcroft dealer return terms still require current supplier evidence. Never apply Zuo dealer terms to another supplier.
+
+## Customer promise and who pays
+
+| Case | Customer remedy | Customer cost | Louie Mae responsibility |
+| --- | --- | --- | --- |
+| Ordinary furniture return requested within 15 days of delivery | Refund eligible returned items and their original delivery allocation; reconcile tax and original credit tender | Customer pays return shipping; no restocking fee | Supplier restocking charges and differences in supplier recovery |
+| Damage reported within 48 hours of delivery | Full refund or replacement for the affected items | No replacement merchandise or delivery charge; no damage-return freight or restocking charge | Arrange any necessary return/collection and pay supplier/freight differences |
+
+The 48 hours is a reporting deadline, not a promise to finish processing within 48 hours. Do not introduce repair as a substitute remedy. For partial or split deliveries, apply the window and refund allocation to the affected items, not unrelated items or undelivered shipments. Do not refund the entire order's delivery charge repeatedly across partial claims. Ordinary non-furniture return freight treatment needs a recorded decision; do not infer it from the furniture rule.
+
+## One private case per affected quantity
+
+Create a case ID before taking financial or supplier action. Maintain a private case log with:
+
+- Order number/ID, original payment reference, customer contact, supplier order/PO, SKU, variant, shipment-item IDs, pieces and selling-pack conversion.
+- Actual carrier delivery date/time and timezone with proof-of-delivery reference; first customer report received date/time with original message reference; staff entry time separately.
+- Issue description, photographs of damage/product/carton/labels as available, and packaging disposition. Request evidence politely; supplier evidence requirements must not silently narrow the customer promise.
+- Eligibility decision, selected remedy, customer agreement, staff/approver identity and timestamps. One active remedy per quantity; check prior cases, refunds, replacements and disputes before proceeding.
+- Customer refund calculation or zero-charge replacement authorization; supplier RMA/claim, exact return destination and instructions, freight payer, supplier confirmation and recovery amount.
+- Refund IDs/status or replacement PO, carrier, tracking URL/number, dispatch/delivery dates, customer notices, next follow-up and final reconciliation.
+
+Use restricted storage. Reference evidence in audit notes; do not store card data, credentials or unnecessary identity documents. Retain records under the approved retention policy; its final schedule remains an operating dependency.
+
+## Intake and eligibility
+
+1. Acknowledge the customer's report from the support inbox. Confirm affected items and whether they prefer refund or replacement for damage. Do not claim a refund or shipment has occurred yet.
+2. Check carrier proof and original report timestamps. Staff entry time does not determine whether the customer reported on time. Record each shipment separately.
+3. Verify that the exact `returns-<supplierCode>-<commissionCategory>` policy is approved and delivery-based. For furniture confirm `windowDays:15`, `windowBasis:'delivered_at'`, `restockingBps:0`, `refundOriginalDelivery:true`, `customerPaysReturnFreight:true`, and `requiresAuthorization:true`. If configuration or evidence is missing, escalate to the owner; do not reject the customer because staff setup is incomplete.
+4. When delivery is actually proven, record it before adding a blocking shipment damage issue. Never mark an undelivered shipment delivered to force a return through. Preserve actual carrier time in the private case because the current delivery button stores staff entry time. If an earlier active issue blocks delivery recording, preserve its evidence, record a customer-safe `resolved` update, confirm proven delivery, then record the damage issue as appropriate. This administrative sequence must not erase the unresolved customer claim.
+5. Record the issue with a customer-safe message and private evidence references. The active issue can later change; preserve the durable case/audit record. `damageClaimDays` does not enforce the window. A timely case entered late may require an approver's audited, attributed goodwill request using the exact delivered items and quantities.
+
+## Supplier handoff and return transport
+
+1. Contact the supplier through the verified dealer contact or portal for that supplier/order. Record the request and follow-up date. Neither Zuo's EDI contact nor inventory@zuomod.com is automatically a returns authorization contact. Louie Mae submits the dealer request; the customer contacts Louie Mae.
+2. Obtain written authorization/RMA, exact return destination, carrier/label or pickup instructions, packaging requirements, and any inspection requirement before instructing the customer to ship. Never guess a warehouse address. Zuo's dealer evidence describes unopened product in original packaging, a return request within 30 days, authorization marked on the return label or box, retained parts/hardware, a 30% restocking fee and generally dealer/customer-paid freight; these are recovery terms, not permission to deduct that fee from the customer.
+3. For ordinary furniture returns, the customer pays the carrier directly to the supplier-authorized destination, with tracking retained. If that arrangement is impractical, escalate to the owner for a documented alternative before shipment. Never deduct return freight from the calculated cash refund; the customer-paid flag does not collect freight or create a refund deduction. For damage, arrange Louie Mae-paid return or collection when required. Do not request disposal until the supplier/owner confirms it in writing and the customer has instructions.
+4. Save tracking, collection and delivery proof. If the supplier denies recovery or delays approval, escalate internally and honor Louie Mae's approved remedy. Do not make a customer's refund contingent on receiving a supplier credit.
+
+## Refund execution
+
+1. Use the authenticated staff endpoints: `ordFulfillment.shipmentDetail` supplies shipment-item/order-line IDs; `ordReturns.forOrder` checks prior returns; there is currently no admin returns panel. Finance calls `ordReturns.request` for ordinary returns; an approver calls it for goodwill. Record the returned local return ID and calculated refund in the private case. With `requiresAuthorization:true`, an approver must transition `requested` to `authorized` before any cash is issued; `requested -> refunded` is invalid. Reuse this same record when resuming. Finance can record `received` with condition evidence after return receipt. Ordinary-return refund timing awaits the owner's decision; until recorded, the owner must approve timing case by case, and staff must not promise a dispatch/receipt-based deadline. Check the calculated cash, credit, merchandise, tax and delivery components against original paid amounts and previous remedies. For every damage refund, including a failed replacement converted to refund after day 15, confirm zero restocking and inclusion of original delivery and its tax. If the normal policy/window cannot produce that remedy, an approver uses attributed goodwill with the exact delivered quantities and an audit explanation. An approved policy is still required. Supplier fees are booked as Louie Mae costs, not customer deductions.
+2. Finance checks the original Stripe account/payment, prior successful or pending refunds, disputes and remaining refundable balance. Cash refunds go against the original payment; do not refund credit tender again as cash. Credit restoration may happen automatically through the payment webhook; never add manual credit merely because the return record includes `creditRestored`. Compare actual credit-ledger events and balance with that approved allocation after webhook processing. Escalate any mismatch or zero-cash/fully-credit case, which may produce no Stripe refund event, through the authorized ledger correction workflow; do not grant credit twice or mark unverified credit restored. Escalate any mismatch before executing.
+3. Issue only the approved cash amount through the authorized Stripe interface. Record a unique case reference and the returned refund ID. On timeout or uncertainty, inspect that payment's refunds before retrying; do not create a second refund blindly.
+4. Keep pending/failed refunds open. Only after Stripe confirms success should the approver transition the local return to `refunded`, retaining the provider reference in the private case. The local transition records accounting state; it does not send money and does not itself verify Stripe evidence.
+5. Verify the payment webhook/reconciliation record and any tax-refund review. Check credit reinstatement, commission obligations and referral-award reviews where applicable, especially on partial returns: webhook proration may run before line-level local refund recording. Record the exact tax treatment and escalate discrepancies. Complete any external tax adjustment through the authorized tax-reporting workflow and retain its reference; a successful cash refund alone does not close tax or commission reconciliation. If Stripe succeeded but local recording failed, repair the local record using the existing refund ID—do not pay again.
+6. Notify the customer of the confirmed amount and original payment method. State processor timing only from current provider guidance; do not promise an invented bank-posting deadline. Track supplier credit separately until reconciled, including any Louie Mae shortfall.
+
+## Zero-charge replacement execution
+
+1. Obtain customer agreement to the exact replacement and address. Check fresh supplier availability, whole-pack requirements, lead time, shipping service, and written supplier recovery authorization or a quoted new-order cost before committing. Supplier recovery approval is separate from Louie Mae approval to buy a replacement: if recovery is denied, the owner may authorize a paid supplier order at Louie Mae's expense while the customer still pays $0. No unapproved substitute or promised dispatch date.
+2. Owner/approver authorizes the replacement as a Louie Mae expense with customer charge **$0**, including outbound delivery and any required damage collection. Do not create a paid customer checkout, payment link, invoice or new card charge. Any supplier payment is a separately authorized business expense.
+3. Use a unique replacement reference linked to the original order, case and affected quantities. Do not create an `ordReturns` monetary-refund record for a replacement unless switching to the refund remedy. The application does not prevent a later refund of an already-replaced piece; the private case review is mandatory. Submit one manual supplier order through the verified dealer route. Before retrying an uncertain submission, search the supplier portal and obtain confirmation to prevent duplicate dispatch.
+4. Record supplier acknowledgment/PO, cost, quantity, warehouse and expected dispatch. The application currently does not create replacement allocations, reserve replacement inventory or book replacement shipments. Coordinate allocation with the supplier and document it; if shared inventory commitments cannot be represented safely, stop the affected SKU's new sales through an authorized hold and reconcile before release. A generic issue note is not a stock reservation.
+5. On actual dispatch, capture each package's carrier, tracking number and verified tracking URL. Link all tracking to the replacement case and original order without overwriting the original delivery evidence. Do not call `ordFulfillment.recordShipment` against the original delivered allocation; it rejects re-shipment. Retain replacement tracking in the private case and manual customer notice until a supported replacement allocation workflow exists. Send a customer update confirming replacement at no charge and the real tracking details.
+6. Monitor exceptions and delivery proof. If replacement is unavailable or materially delayed, offer the full-refund remedy and record the customer's choice. Before switching, cancel/confirm non-dispatch of the replacement and reconcile any committed stock/costs. If already dispatched, owner review is required to avoid duplicate remedies.
+
+## Closure and daily review
+
+The owner reviews open cases and promised follow-ups daily. Close customer resolution only after the successful refund and notice, or replacement delivery and notice, are recorded. Record a customer-safe `resolved` shipment-issue update once the customer remedy is complete so the original order no longer shows an active damage issue. Preserve the audit history. Supplier recovery can remain open separately. Zuo's stated dealer credit within seven business days after return delivery/inspection is a recovery reference, not a customer bank-posting promise. Check that no affected quantity received duplicate refund/replacement, costs are booked, return stock is not automatically resold as new, and customer/supplier tracking and financial records agree. Escalate unresolved supplier disputes, failed refunds, stale stock and missed follow-ups to the owner; coverage during owner absence remains an open staffing requirement.
+
+## Customer message templates
+
+**Acknowledgment:** "Thank you for reporting this. Your case is [case reference] for [items]. We recorded your report received on [date/time]. We are reviewing [refund/replacement] and will update you by [staff-confirmed follow-up]. Please retain the item and packaging while we confirm any collection instructions."
+
+**Replacement dispatch:** "Your replacement for [items] has shipped at no charge, including delivery. Carrier: [carrier]. Tracking: [verified link/number]. Your original order reference is [order]. Please contact withlove@louiemae.com if you need help."
+
+**Successful refund:** "We have issued a refund of [confirmed amount] to your original payment method for [items and included delivery]. [If applicable: verified original store credit restoration: [amount].] Posting time depends on your payment provider. Your case reference is [case]."
