@@ -19,7 +19,7 @@ const FAQ_ITEMS = [
     },
     {
         q: 'What is your return policy?',
-        a: 'We accept returns within 15 days of delivery. Items must be unworn, unwashed, and in their original condition with tags attached. Please visit the Shipping & Returns section above for full details.'
+        a: 'We accept returns within 15 days of delivery in original condition and packaging. Clothing must also be unworn and unwashed with tags attached. Refunds go to your original payment method once the returned item arrives and we confirm its condition. Please visit the Shipping & Returns section above for full details.'
     },
     {
         q: 'How do I know what size to order?',
@@ -165,15 +165,15 @@ export const SupportPage: React.FC<SupportPageProps> = ({ section }) => {
                                     We want you to love every piece you receive. If something isn't quite right, we accept returns within <strong>15 days of delivery</strong>.
                                 </p>
                                 <p className="font-sans text-earth/80 text-sm leading-relaxed">
-                                    Customers pay return shipping for ordinary furniture returns. Louie Mae covers return shipping for ordinary home décor and clothing returns. We refund the original delivery charge. For furniture that arrives damaged, contact us within 48 hours of delivery with photos for a replacement or a full refund.
+                                    Customers pay return shipping for ordinary furniture returns. Louie Mae covers return shipping for ordinary home décor and clothing returns. We refund the original delivery charge. Refunds are issued to your original payment method once the returned item arrives and we confirm its condition. For furniture that arrives damaged, contact us within 48 hours of delivery with photos for a replacement or a full refund.
                                 </p>
                                 <div className="space-y-3">
                                     <p className="font-sans text-earth text-xs font-medium uppercase tracking-wider">To be eligible for a return:</p>
                                     <ul className="space-y-2">
                                         {[
-                                            'Items must be unworn, unwashed, and in their original condition',
-                                            'All original tags must be attached',
-                                            'Items must be returned in their original packaging',
+                                            'Items must be in their original condition and packaging',
+                                            'Clothing must be unworn and unwashed, with all original tags attached',
+                                            'Furniture must be unused, undamaged by use, and packed for safe carrier pickup',
                                             'Return must be initiated within 15 days of delivery date',
                                         ].map((item, i) => (
                                             <li key={i} className="flex items-start gap-2 text-sm text-muted-earth">

@@ -642,7 +642,7 @@ const AppContent = () => {
               </div>
             </div>
             <div className="border-t border-white/10 pt-8 flex justify-between items-center text-xs text-cream/40 uppercase tracking-[0.2em] font-medium">
-              <span>© 2026 Louie Mae Collective.</span>
+              <span>© 2026 House of Louie Mae LLC.</span>
               <button
                 onClick={() => handleNavigation('#admin')}
                 className="hover:text-bronze transition-colors flex items-center gap-1.5 border border-white/5 px-4 py-2 rounded-full hover:bg-white/5"

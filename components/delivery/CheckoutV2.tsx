@@ -17,6 +17,7 @@ import DeliveryAccessFields from './DeliveryAccessFields';
 import DeliveryQuoteRequest from './DeliveryQuoteRequest';
 import { checkoutDraftOwner } from '../../lib/delivery/checkoutDraft';
 import type { CheckoutDraftRef } from '../../lib/delivery/checkoutDraft';
+import { CheckoutPolicyNotice } from '../checkout/CheckoutPolicyNotice';
 
 const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
 const STATES =
@@ -516,6 +517,7 @@ export function DeliveryCheckout({
         )}
       </div>
 
+      {est && !stale && est.status === 'ok' && est.totalMinor !== null && <CheckoutPolicyNotice className="mt-3" />}
       {est && !stale && est.status === 'ok' && est.totalMinor !== null && (
         <button
           aria-label={busy ? 'Starting checkout…' : undefined}

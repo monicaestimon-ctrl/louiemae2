@@ -14,6 +14,7 @@ import CheckoutV2 from '../delivery/CheckoutV2';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { usePendingTimeout } from '../../contexts/usePendingTimeout';
 import { checkoutDraftOwner, type CheckoutDraft } from '../../lib/delivery/checkoutDraft';
+import { CheckoutPolicyNotice } from '../checkout/CheckoutPolicyNotice';
 const CREDIT_QUERY = { credit: { query: api.holmCredit.myCredit, args: {} } };
 const NO_QUERIES = {};
 
@@ -287,6 +288,7 @@ export const CartDrawer: React.FC = () => {
                             </div>
                         )}
 
+                        <CheckoutPolicyNotice className="mb-3" />
                         {/* Checkout Button */}
                         <button
                             className="w-full bg-earth text-cream py-4 text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
