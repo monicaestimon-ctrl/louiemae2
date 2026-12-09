@@ -66,7 +66,7 @@ export async function ensureAshcroftIdentity(ctx: MutationCtx, identity: Identit
   return (await ctx.db.get(id))!;
 }
 
-async function source(ctx: Ctx, productId: Identity['productId'], variantId: string) {
+export async function publishedAshcroftSource(ctx: Ctx, productId: Identity['productId'], variantId: string) {
   const product = await ctx.db.get(productId);
   const retail = await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', productId).eq('channel', 'retail')).unique();
   const house = await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', productId).eq('channel', 'house')).unique();
@@ -101,7 +101,7 @@ export const preview = internalQuery({
       }
       for (const option of listing.snapshot.variants) {
         try {
-          const { identity, fingerprint } = await source(ctx, listing.productId, option.id);
+          const { identity, fingerprint } = await publishedAshcroftSource(ctx, listing.productId, option.id);
           const existing = await existingIdentity(ctx, identity);
           rows.push({ ...identity, fingerprint, status: existing ? 'existing' as const : 'ready' as const, variantRecordId: existing?._id ?? null });
         } catch (e) {
@@ -120,7 +120,7 @@ export const commit = internalMutation({
       throw new CommerceError('INVALID_INPUT', 'Commit 1–20 distinct reviewed identities');
     const result = [];
     for (const row of a.rows) {
-      const current = await source(ctx, row.productId, row.variantId);
+      const current = await publishedAshcroftSource(ctx, row.productId, row.variantId);
       if (current.fingerprint !== row.fingerprint) throw new CommerceError('INVALID_INPUT', 'Source changed; preview and review again');
       const variant = await ensureAshcroftIdentity(ctx, current.identity, 'deployment-admin:ashcroft-identities');
       result.push({ productId: row.productId, variantId: row.variantId, variantRecordId: variant._id });

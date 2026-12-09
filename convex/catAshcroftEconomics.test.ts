@@ -231,7 +231,10 @@ describe('Ashcroft supplier-specific qualification', () => {
       if (state === 'option-key') await ctx.db.patch(s.variantId, { optionKey: 'OTHER' });
       if (state === 'pack-id') await ctx.db.patch(s.variantId, { packId: '2' });
       if (state === 'zuo-policy') await ctx.db.patch(s.variantId, { marginPolicyKey: 'zuo-standard-20' });
-      if (state === 'proposed-settings') await ctx.db.patch(s.assumptionId, { status: 'proposed' });
+      if (state === 'proposed-settings') {
+        const assumptions = await ctx.db.query('sysConfig').withIndex('by_kind_key_version', (q) => q.eq('kind', 'pricingAssumptions').eq('key', 'ashcroft-pricing-assumptions')).take(5);
+        for (const row of assumptions) await ctx.db.patch(row._id, { status: 'proposed' });
+      }
     });
     await expect(s.compute()).rejects.toThrow();
   });
