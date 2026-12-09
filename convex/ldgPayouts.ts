@@ -14,9 +14,9 @@ import { notify } from './sysNotify';
 import { CommerceError } from '../lib/errors';
 import { formatUsd } from '../lib/money';
 import { zonedInstant } from '../lib/tiers';
-import type { PayoutSchedule } from '../lib/config';
+import type { PayoutReadinessPolicy, PayoutSchedule } from '../lib/config';
 
-type Readiness = { requireStripeTransfersActive: boolean; requireW9ForManual: boolean; requireTaxApprovedForAutomatic: boolean };
+type Readiness = PayoutReadinessPolicy;
 
 /** Cutoff instant for a period: the configured day and time in the schedule's zone (DST-exact). */
 export function cutoffFor(period: string, s: PayoutSchedule) {
@@ -25,7 +25,7 @@ export function cutoffFor(period: string, s: PayoutSchedule) {
   return zonedInstant(s.tz, y, m, s.cutoffDay, hh, mm, ss ?? 0, 999);
 }
 
-function ready(b: Doc<'prgBeneficiaries'>, r: Readiness, method: 'stripe' | 'manual') {
+export function ready(b: Doc<'prgBeneficiaries'>, r: Readiness, method: 'stripe' | 'manual') {
   if (method === 'stripe') {
     if (r.requireStripeTransfersActive && (b.payoutReadiness !== 'ready' || !b.payoutAccountRef)) return 'payout account not ready';
     if (r.requireTaxApprovedForAutomatic && b.taxReadiness !== 'approved') return 'tax details not approved';
@@ -211,8 +211,9 @@ export const observeBankPayout = internalMutation({
     const row = { ...a, observedAt: Date.now() };
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert('ldgBankPayouts', row);
-    if (a.status === 'failed') {
-      await openReview(ctx, 'bank_payout_failed', 'ldgBankPayouts', a.stripePayoutId, `Connected account ${a.accountId}: ${a.failureCode ?? 'failed'}`);
+    if (a.status === 'failed' || a.status === 'canceled') {
+      const who = a.accountId === 'platform' ? 'Platform Stripe account' : `Connected account ${a.accountId}`;
+      await openReview(ctx, 'bank_payout_failed', 'ldgBankPayouts', a.stripePayoutId, `${who}: ${a.failureCode ?? a.status}`);
       await bumpMetric(ctx, 'payout.bank_failed');
     }
   },

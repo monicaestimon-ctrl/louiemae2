@@ -43,7 +43,8 @@ async function approveConfig(s: Awaited<ReturnType<typeof setup>>, key: string, 
   if (value !== undefined) await s.admin.mutation(api.sysConfig.propose, { kind: key === 'attribution' ? 'attributionPolicy' : key === 'tier-policy' ? 'tierPolicy' : 'commissionSchedule', key, value, note: 'test' });
   const { records } = await s.admin.query(api.sysConfig.list, { status: 'proposed' });
   const rec = records.filter((r) => r.key === key).sort((a, b) => b.version - a.version)[0];
-  await s.admin.mutation(api.sysConfig.approve, { id: rec._id });
+  // Attribution and tier policy are approved in the seed (owner decision, December 8 2026).
+  if (rec) await s.admin.mutation(api.sysConfig.approve, { id: rec._id });
 }
 
 async function enrollCreator(s: Awaited<ReturnType<typeof setup>>, as: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>['user']>>['as']) {
@@ -250,12 +251,13 @@ describe('retail links and attribution (S26, S27, REF01â€“REF03)', () => {
 });
 
 describe('tiers v2 (S28, REF04)', () => {
-  it('waits for the tier policy decision, then computes tiers from obligations without rewriting earned rates', async () => {
+  it('computes tiers from obligations without rewriting earned rates', async () => {
     const s = await setup();
     const u = await s.user('ava@studio.com');
     await enrollCreator(s, u.as);
     const ben = (await s.t.run((ctx) => ctx.db.query('prgBeneficiaries').first()))!;
-    expect(await s.t.run((ctx) => recompute(ctx, ben._id, 'event', 'w0'))).toBeNull(); // D-06 pending
+    // The tier policy is approved in the seed (D-06), so recomputation runs from the first event.
+    expect(await s.t.run((ctx) => recompute(ctx, ben._id, 'event', 'w0'))).toMatchObject({ tier: 'base' });
     await approveConfig(s, 'tier-policy');
     const now = Date.now();
     const earn = (basis: number, rate: number) =>

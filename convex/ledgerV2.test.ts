@@ -40,7 +40,9 @@ async function setup() {
   await t.mutation(internal.sysConfig.seed, {});
   const approve = async (key: string) => {
     const { records } = await admin.query(api.sysConfig.list, { status: 'proposed' });
-    await admin.mutation(api.sysConfig.approve, { id: records.find((r) => r.key === key)!._id });
+    // Records the owner has already approved in the seed (payout schedule, readiness) need no step.
+    const record = records.find((r) => r.key === key);
+    if (record) await admin.mutation(api.sysConfig.approve, { id: record._id });
   };
   return { t, admin, admin2, approve };
 }

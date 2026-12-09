@@ -15,6 +15,7 @@ export type NotifyInput = {
   text: string;
   payload?: unknown;
 };
+export const OPERATOR_ALERT_EMAIL = 'withlove@louiemae.com';
 const MAX_ATTEMPTS = 5,
   LEASE_MS = 120000,
   SAFE_RETRY_MS = 23 * 3600000;
@@ -78,13 +79,15 @@ export const claim = internalMutation({
       await holdNotification(ctx, n, 'Retry limit or safe provider idempotency window reached');
       return null;
     }
-    const to = n.to === 'owner' ? process.env.FURNITURE_QUOTE_EMAIL : n.to;
+    const configuredOwner = process.env.FURNITURE_QUOTE_EMAIL?.trim();
+    const to = n.to === 'owner' ? configuredOwner || OPERATOR_ALERT_EMAIL : n.to;
+    const replyTo = configuredOwner || (n.to === 'owner' ? OPERATOR_ALERT_EMAIL : undefined);
     const envelope = n.envelope ?? {
-      from: process.env.FURNITURE_EMAIL_FROM || 'Louie Mae <withlove@louiemae.com>',
+      from: process.env.FURNITURE_EMAIL_FROM || `Louie Mae <${OPERATOR_ALERT_EMAIL}>`,
       to: to ?? '',
       subject: n.subject,
       text: `${n.text}\n\nLouie Mae · louiemae.com`,
-      ...(process.env.FURNITURE_QUOTE_EMAIL ? { replyTo: process.env.FURNITURE_QUOTE_EMAIL } : {}),
+      ...(replyTo ? { replyTo } : {}),
     };
     if (!envelope.to || !process.env.RESEND_API_KEY) {
       await holdNotification(ctx, n, 'Notification recipient or provider configuration is missing');

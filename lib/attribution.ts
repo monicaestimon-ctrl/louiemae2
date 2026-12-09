@@ -31,3 +31,31 @@ export async function visitorKeyHash(visitorKey: string): Promise<string> {
 
 /** Applied rate per line: the higher of the click-time protected rate and the current eligible rate. */
 export const appliedRate = (protectedBps: number | null, currentBps: number) => Math.max(protectedBps ?? 0, currentBps);
+
+/**
+ * The referring site as an origin only (`https://www.instagram.com`): never a path, query string,
+ * fragment or credentials. Anything that is not a plain http(s) address yields undefined.
+ */
+export function referrerOriginOf(value: string | null | undefined): string | undefined {
+  if (!value || value.length > 2048) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    return url.origin.slice(0, 200);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The landing page as a path only: the query string is dropped (it can carry tracking ids or
+ * personal data) and only a hash route such as `#collection/furniture` is kept, never its query.
+ */
+export function landingPathOf(value: string | null | undefined): string | undefined {
+  if (!value || !value.startsWith('/') || value.startsWith('//')) return undefined;
+  const hashAt = value.indexOf('#');
+  const beforeHash = hashAt === -1 ? value : value.slice(0, hashAt);
+  const hash = hashAt === -1 ? '' : value.slice(hashAt).split('?')[0];
+  const path = beforeHash.split('?')[0];
+  return (path + hash).slice(0, 200) || undefined;
+}

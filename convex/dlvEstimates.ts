@@ -43,7 +43,12 @@ export type PublicDeliveryEstimate = {
   expiresAt: number;
   splitKnown: boolean;
   reasons: string[];
-  shipmentGroups: { label: string; items: { name: string; packs: number }[] }[];
+  shipmentGroups: {
+    label: string;
+    serviceLabel: string;
+    chargeMinor: number | null;
+    items: { name: string; packs: number }[];
+  }[];
 };
 
 /** Whether either delivery estimate workflow is available. */
@@ -239,6 +244,8 @@ export const compute = indexedInternalMutation({
         reasons: status === 'ok' ? [] : [QUOTE_CTA],
         shipmentGroups: out.groups.map((g, i) => ({
           label: `Shipment ${i + 1}`,
+          serviceLabel: out.groupServiceLabels?.[g.groupKey] ?? out.serviceTerms.label,
+          chargeMinor: status === 'ok' && g.chargeMinor !== undefined ? g.chargeMinor : null,
           items: out.lines
             .filter((l) =>
               g.groupKey === 'ashcroft'

@@ -573,6 +573,7 @@ export function groupFreight(
 
 export type EstimateOutcome = {
   serviceTerms: DeliveryTerms;
+  groupServiceLabels?: Record<string, string>;
   lineTaxes?: { key: string; taxMinor: number }[];
   deliveryTaxMinor?: number;
   taxCalculationRef?: string;
@@ -713,10 +714,16 @@ export async function computeEstimate(
       service: input.service,
       destination: input.destination,
     });
-  if (zuo.length && ash.length) {
-    const mixed = await activeConfig(ctx, 'deliveryRule', 'mixed-zuo-ashcroft');
-    configVersions['mixed-zuo-ashcroft'] = mixed.version;
-    configs.push(mixed);
+  const mixedRule =
+    zuo.length && ash.length
+      ? await deliveryConfig<{ engine?: string; display?: string }>('deliveryRule', 'mixed-zuo-ashcroft')
+      : null;
+  const mixedPolicyReady =
+    !mixedRule ||
+    (mixedRule.value?.engine === 'sum_groups' && mixedRule.value?.display === 'single_line_with_groups');
+  if (mixedRule) {
+    configVersions['mixed-zuo-ashcroft'] = mixedRule.version;
+    configs.push(mixedRule);
   }
   // Ashcroft keeps its existing per-item formula, independently of Zuo's ladder.
   // Bind the approved rule to the estimate so policy changes invalidate checkout.
@@ -795,6 +802,7 @@ export async function computeEstimate(
     });
   const destReasons = quoteOnlyReasons(input.destination.zip, input.destination.address);
   if (!ashcroftPolicyReady) destReasons.push('Supplier delivery policy needs approval');
+  if (!mixedPolicyReady) destReasons.push('Mixed-cart delivery rule needs approval');
   if (!servicePolicy || servicePolicy.value.code !== input.service)
     destReasons.push('Delivery service terms need approval');
   if (ash.length && !servicePolicy?.value.modes.per_item)
@@ -819,11 +827,15 @@ export async function computeEstimate(
     const fundingReasons = ashcroftFundingReasons(tax);
     if (fundingReasons.length) return { serviceTerms: serviceTerms(groupsOut.map(g => g.classification), servicePolicy?.value), status: 'quote_required', lines, merchandiseMinor, creditMinor, groups: groupsOut, reasons: fundingReasons, sourceVersionsHash: await versions(), configVersions };
     if (tax) configs.push(tax);
+    const groupServiceLabels = Object.fromEntries(
+      groupsOut.map((g) => [g.groupKey, serviceTerms([g.classification], servicePolicy?.value).label])
+    );
     return {
       serviceTerms: serviceTerms(
         groupsOut.map((g) => g.classification),
         servicePolicy?.value
       ),
+      groupServiceLabels,
       status: 'ok',
       ...(taxBaseKey ? { taxBaseKey } : {}),
       ...(tax
@@ -1045,6 +1057,7 @@ export async function computeEstimate(
     ladderCfg.effectiveTo ?? Infinity,
     zuoRule.effectiveTo ?? Infinity,
     ashcroftRule?.effectiveTo ?? Infinity,
+    mixedRule?.effectiveTo ?? Infinity,
     carrierValidUntil,
     freightCfg?.effectiveTo ?? Infinity,
     freightCfg?.value.rule.effectiveTo ?? Infinity,
@@ -1054,11 +1067,15 @@ export async function computeEstimate(
     taxPolicy?.effectiveTo ?? Infinity,
     verified?.expiresAt ?? Infinity
   );
+  const groupServiceLabels = Object.fromEntries(
+    groupsOut.map((g) => [g.groupKey, serviceTerms([g.classification], servicePolicy?.value).label])
+  );
   return {
     serviceTerms: serviceTerms(
       groupsOut.map((g) => g.classification),
       servicePolicy?.value
     ),
+    groupServiceLabels,
     status: 'ok',
     validUntil,
     ...(taxBaseKey ? { taxBaseKey } : {}),

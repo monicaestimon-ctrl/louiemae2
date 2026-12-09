@@ -13,7 +13,7 @@ import { orgRole } from './prgCore';
 import { currentTerms } from './prgMemberships';
 import { flag } from '../lib/flags';
 import { CommerceError } from '../lib/errors';
-import { ATTRIBUTION_WINDOW_MS, appliedRate, looksLikeBot, opaqueId, visitorKeyHash, winningClick } from '../lib/attribution';
+import { ATTRIBUTION_WINDOW_MS, appliedRate, landingPathOf, looksLikeBot, opaqueId, referrerOriginOf, visitorKeyHash, winningClick } from '../lib/attribution';
 import { rateFor } from '../lib/tiers';
 import type { AttributionPolicy, CommissionCategory, CommissionSchedule, TierKey } from '../lib/config';
 import { parseConfig } from '../lib/config';
@@ -52,7 +52,7 @@ async function isSelf(ctx: Ctx, b: Doc<'prgBeneficiaries'>, userId: Id<'users'> 
 /** Records one click. Returns its opaque id and whether it can win attribution. */
 export async function recordClickCore(
   ctx: MutationCtx,
-  a: { linkId?: string; refCode?: string; visitorKey: string; userAgent: string; referrerHost?: string; consent: 'granted' | 'denied' | 'unknown' }
+  a: { linkId?: string; refCode?: string; visitorKey: string; userAgent: string; referrerHost?: string; referrerOrigin?: string; landingPath?: string; gpc?: boolean; consent: 'granted' | 'denied' | 'unknown' }
 ) {
   if (!/^[\w-]{16,64}$/.test(a.visitorKey)) throw new CommerceError('INVALID_INPUT', 'Bad visitor key');
   if (!(await rateLimit(ctx, `click:${a.visitorKey}`, 30, 30))) return { clickId: null, eligible: false };
@@ -66,11 +66,15 @@ export async function recordClickCore(
   const me = await viewer(ctx);
   const policy = await attributionPolicy(ctx);
   const reasons: string[] = [];
+  // D-13: Global Privacy Control is an opt-out, whatever consent the browser reported.
+  const consent = a.gpc ? 'denied' : a.consent;
+  const referrerOrigin = referrerOriginOf(a.referrerOrigin);
+  const referrerHost = a.referrerHost ?? (referrerOrigin ? new URL(referrerOrigin).hostname : undefined);
   if (looksLikeBot(a.userAgent)) reasons.push('bot');
   if (beneficiary.status !== 'active') reasons.push('beneficiary_inactive');
   if (await isSelf(ctx, beneficiary, me?.userId)) reasons.push('self');
-  if (a.referrerHost && /(^|\.)louiemae\.com$/i.test(a.referrerHost) && !a.linkId) reasons.push('internal');
-  if (a.consent === 'denied' || (a.consent === 'unknown' && !policy?.consentUnknownAllowsStorage)) reasons.push('consent');
+  if (referrerHost && /(^|\.)louiemae\.com$/i.test(referrerHost) && !a.linkId) reasons.push('internal');
+  if (consent === 'denied' || (consent === 'unknown' && !policy?.consentUnknownAllowsStorage)) reasons.push(a.gpc ? 'gpc' : 'consent');
   const sched = await schedule(ctx);
   let product: Doc<'prgReferralClicks'>['rateSnapshot']['product'];
   if (link?.destination.kind === 'variant' && link.destination.productId) {
@@ -83,6 +87,10 @@ export async function recordClickCore(
   }
   const now = Date.now();
   const clickId = opaqueId(12);
+  // A link knows its own destination; a ?ref= visit reports the page it landed on (path only).
+  const landingPath = link
+    ? link.destination.kind === 'variant' && link.destination.productId ? `/products/${link.destination.productId}` : landingPathOf(link.destination.path ?? '/')
+    : landingPathOf(a.landingPath);
   const terms = await currentTerms(ctx, 'referral');
   await ctx.db.insert('prgReferralClicks', {
     clickId,
@@ -92,9 +100,11 @@ export async function recordClickCore(
     membershipSource: link?.membershipSource ?? 'creator',
     visitorKeyHash: await visitorKeyHash(a.visitorKey),
     ...(me ? { userId: me.userId } : {}),
-    consent: a.consent,
+    consent,
     eligible: reasons.length === 0,
     ...(reasons.length ? { ineligibleReason: reasons.join(',') } : {}),
+    ...(landingPath ? { landingPath } : {}),
+    ...(referrerOrigin ? { referrerOrigin } : {}),
     ...(terms ? { termsVersion: terms.version } : {}),
     rateSnapshot: { tierKey: beneficiary.tierKey, scheduleVersion: sched.version, ...(product ? { product } : {}) },
     at: now,
@@ -105,7 +115,7 @@ export async function recordClickCore(
 }
 
 export const recordClick = mutation({
-  args: { linkId: v.optional(v.string()), refCode: v.optional(v.string()), visitorKey: v.string(), userAgent: v.string(), referrerHost: v.optional(v.string()), consent: v.union(v.literal('granted'), v.literal('denied'), v.literal('unknown')) },
+  args: { linkId: v.optional(v.string()), refCode: v.optional(v.string()), visitorKey: v.string(), userAgent: v.string(), referrerHost: v.optional(v.string()), referrerOrigin: v.optional(v.string()), landingPath: v.optional(v.string()), gpc: v.optional(v.boolean()), consent: v.union(v.literal('granted'), v.literal('denied'), v.literal('unknown')) },
   handler: async (ctx, a) => {
     if (!flag('ATTRIBUTION_V2_ENABLED')) return { clickId: null, eligible: false };
     return recordClickCore(ctx, a);

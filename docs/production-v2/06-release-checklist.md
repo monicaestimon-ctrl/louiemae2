@@ -23,12 +23,12 @@ Check each current registry record before changing it. Seeded defaults start as 
 | D-01 MAP floors | Assign a per-SKU policy for each of the 135 MAP-based candidates (Admin → Catalog). Until then they stay held. | Those SKUs only |
 | D-02 Zuo policies | Record documented MAP, trade, coupon, private-label and media policies (`catPolicies.savePolicy`) | Coupons, attribution text, media rights |
 | D-06 / D-07 tiers | `tierPolicy/tier-policy`. The downgrade stays quarterly (the November 3 rule) unless a new version says `immediate`. | v2 tiers |
-| D-13 consent | `attributionPolicy/attribution`. Set `consentUnknownAllowsStorage` to whatever legal decides first. | Attribution v2 |
-| D-09 / D-10 payouts | `payoutSchedule/payout-schedule`, `payoutReadinessPolicy/payout-readiness` | Payout runs |
+| D-13 consent | Approved in the seed (`attributionPolicy/attribution` v3, December 8, 2026). Run `sysConfig:seed` once to load it. | Attribution v2 |
+| D-09 / D-10 payouts | Approved in the seed (`payoutSchedule/payout-schedule` v3, `payoutReadinessPolicy/payout-readiness` v2, December 8, 2026). Loaded by `sysConfig:seed`. | Payout runs |
 | D-05 credit | `creditPolicy/business-credit` | Credit v2 |
 | D-04 project discounts | `projectDiscountPolicy/project-discount` | Trade checkout v2 project tiers |
 | D-17 adjustments | `ledgerPolicy/ledger-adjustment-threshold`. Until it's approved, every adjustment needs two admins. | Ledger adjustments |
-| D-14 operator details | Propose `operatorDetails/operator` (legal name, support email and address, jurisdiction, privacy URL, effective date). Then approve it, then **Publish creator, referral, trade and privacy terms** under Partners & payouts. | Program terms and enrollment |
+| D-14 operator details | Approved in the seed (`operatorDetails/operator` v1, from `lib/operator.ts`). Review the generated terms text, then **Publish creator, referral, trade and privacy terms** under Partners & payouts. To change the address, edit `lib/operator.ts`, `public/privacy.html` and `public/terms.html` (a test keeps them in step) and seed a new version. | Program terms and enrollment |
 
 ## Step 2. Catalog (gate 1)
 

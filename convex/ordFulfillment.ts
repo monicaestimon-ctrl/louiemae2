@@ -107,13 +107,22 @@ export async function createOrderFromIntent(ctx: MutationCtx, intent: Doc<'ordCh
         .filter(Boolean)
         .join('\n')
     : '';
+  const groupSummary = splitKnown
+    ? `\nShipment breakdown:\n${[...groups.values()]
+        .map((idx, groupIndex) => {
+          const groupDelivery = idx.reduce((sum, i) => sum + (lines[i].deliveryAllocMinor ?? deliveryShares[i]), 0);
+          const names = idx.map((i) => `${lines[i].name} × ${lines[i].packs}`).join(', ');
+          return `• Shipment group ${groupIndex + 1}: ${formatUsd(groupDelivery)} (${names})`;
+        })
+        .join('\n')}`
+    : '';
   await notify(ctx, {
     dedupeKey: `order-confirmation:${orderId}`,
     audience: 'customer',
     template: 'order_confirmation',
     to: p.email,
     subject: `Your Louie Mae order ${orderNumber(intent._id)}`,
-    text: `Thank you for your order.\n\n${itemsText}\n\nDelivery: ${formatUsd(intent.deliveryMinor)}\nTax: ${formatUsd(intent.taxMinor)}\nTotal: ${formatUsd(intent.totalMinor)}\n\n${intent.serviceTerms ? [intent.serviceTerms.label, ...intent.serviceTerms.details].join('\n') : ''}\n\n${splitDisclosure(splitKnown)}\n\nDelivery destination:\n${destinationText}`,
+    text: `Thank you for your order.\n\n${itemsText}\n\nDelivery: ${formatUsd(intent.deliveryMinor)}${groupSummary}\nTax: ${formatUsd(intent.taxMinor)}\nTotal: ${formatUsd(intent.totalMinor)}\n\n${intent.serviceTerms ? [intent.serviceTerms.label, ...intent.serviceTerms.details].join('\n') : ''}\n\n${splitDisclosure(splitKnown)}\n\nDelivery destination:\n${destinationText}`,
   });
   return orderId;
 }
@@ -414,9 +423,12 @@ export async function customerOrder(ctx: QueryCtx, order: Doc<'ordOrders'>) {
       children.map(async (c, i) => {
         const allocs = await ctx.db.query('ordAllocations').withIndex('by_supplier_order', (q) => q.eq('supplierOrderId', c._id)).collect();
         const ships = await ctx.db.query('ordShipments').withIndex('by_supplier_order', (q) => q.eq('supplierOrderId', c._id)).collect();
+        const groupLines = await Promise.all(allocs.map((al) => ctx.db.get(al.orderLineId)));
+        const deliveryMinor = groupLines.reduce((sum, line) => sum + (line?.deliveryAllocMinor ?? 0), 0);
         return {
           label: `Shipment group ${i + 1}`,
-          items: await Promise.all(allocs.map(async (al) => ({ name: (await ctx.db.get(al.orderLineId))?.name ?? '', pieces: al.pieces, status: al.status }))),
+          deliveryMinor,
+          items: allocs.map((al, idx) => ({ name: groupLines[idx]?.name ?? '', pieces: al.pieces, status: al.status })),
           tracking: await Promise.all(ships.map(async (s) => ({ status: s.status, trackingUrl: s.trackingUrl ?? null, carrier: s.carrier ?? null, estimatedWindow: s.estimatedWindow ?? null, issue: s.activeIssue ?? null, update: s.customerUpdate ?? null,
             items: await Promise.all((await ctx.db.query('ordShipmentItems').withIndex('by_shipment', q => q.eq('shipmentId', s._id)).collect()).map(async item => {
               const al = allocs.find(a => a._id === item.allocationId), line = al ? await ctx.db.get(al.orderLineId) : null;

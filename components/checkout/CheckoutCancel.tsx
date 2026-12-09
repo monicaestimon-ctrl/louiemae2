@@ -28,8 +28,8 @@ export const CheckoutCancel: React.FC = () => {
                     </p>
                     <p className="text-sm text-earth/60">
                         If you experienced any issues, please contact us at{' '}
-                        <a href="mailto:hello@louiemae.com" className="text-bronze hover:underline">
-                            hello@louiemae.com
+                        <a href="mailto:withlove@louiemae.com" className="text-bronze hover:underline">
+                            withlove@louiemae.com
                         </a>
                     </p>
                 </div>

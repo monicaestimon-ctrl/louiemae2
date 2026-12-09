@@ -4,12 +4,22 @@
 // and the reverse. The server keeps the real 30-day window (holmClicks); this copy only
 // remembers which code to send.
 import { ATTRIBUTION_DAYS, REF_CODE } from './partnerAttributionPolicy';
+import { clickContext, referralConsent, referralStorageAllowed } from './referralPrivacy';
 
 export const ATTRIBUTION_MS = ATTRIBUTION_DAYS * 864e5;
 const SITE = 'https://www.louiemae.com';
 
 export type StoredRef = { code: string; ch: string; at: number };
-export type ClickArgs = { refCode: string; channel: string; target: string; visitorId: string };
+export type ClickArgs = {
+  refCode: string;
+  channel: string;
+  target: string;
+  visitorId: string;
+  /** Opt-out and Global Privacy Control are reported so the server never counts the click. */
+  consent?: 'granted' | 'denied' | 'unknown';
+  referrerOrigin?: string;
+  landingPath?: string;
+};
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -20,6 +30,8 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 function write(key: string, value: unknown) {
+  // D-13: nothing is stored for a visitor who opted out or sends Global Privacy Control.
+  if (!referralStorageAllowed()) return;
   try {
     localStorage.setItem('hol:' + key, JSON.stringify(value));
   } catch {
@@ -29,15 +41,19 @@ function write(key: string, value: unknown) {
 
 /** A random id for this browser, kept so the server can match a later order to the click. */
 export function existingVisitorId(): string | null {
+  if (!referralStorageAllowed()) return null;
   const value = read<unknown>('visitor', null);
   return typeof value === 'string' && /^[\w-]{16,64}$/.test(value) ? value : null;
 }
 
+let pageVisitor: string | null = null;
 export function visitorId(): string {
   let v = existingVisitorId();
   if (!v) {
-    v = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-    write('visitor', v);
+    // Without storage (opt-out or GPC) the id lives only in this page's memory.
+    v = pageVisitor ?? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    if (referralStorageAllowed()) write('visitor', v);
+    else pageVisitor = v;
   }
   return v;
 }
@@ -49,6 +65,7 @@ export function normalizeCode(raw: string | null | undefined): string {
 
 /** The partner code this browser arrived with in the last 30 days, if any. */
 export function activeRef(now = Date.now()): StoredRef | null {
+  if (!referralStorageAllowed()) return null;
   const r = read<StoredRef | null>('ref', null);
   return r && normalizeCode(r.code) && now - r.at < ATTRIBUTION_MS ? r : null;
 }
@@ -99,7 +116,15 @@ export async function captureRefFromUrl(
   const ch = (rawCh || 'link').toLowerCase().slice(0, 20);
   let confirmed = false;
   try {
-    confirmed = (await record({ refCode: code, channel: ch, target: target.slice(0, 120), visitorId: visitorId() })) === true;
+    confirmed =
+      (await record({
+        refCode: code,
+        channel: ch,
+        target: target.slice(0, 120),
+        visitorId: visitorId(),
+        consent: referralConsent(),
+        ...clickContext(document.referrer, target.replace(/^site:/, '')),
+      })) === true;
   } catch {
     return null;
   }
