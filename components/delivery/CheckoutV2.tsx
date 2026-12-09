@@ -38,6 +38,12 @@ type Est = {
   timingCaveat: string;
   serviceName: string;
   serviceDetails: string[];
+  shipmentGroups?: {
+    label: string;
+    serviceLabel?: string;
+    chargeMinor?: number | null;
+    items: { name: string; packs: number }[];
+  }[];
 };
 
 /**
@@ -437,6 +443,31 @@ export function DeliveryCheckout({
               <span>{est.serviceName}</span>
               <span>{money(est.deliveryChargeMinor ?? 0)}</span>
             </div>
+            {est.shipmentGroups && est.shipmentGroups.length > 1 && (
+              <ul
+                aria-label="Delivery breakdown by shipment"
+                className="pl-3 space-y-1 text-[11px] text-earth/80"
+              >
+                {est.shipmentGroups.map((group) => (
+                  <li key={group.label}>
+                    <div className="delivery-total-row">
+                      <span>
+                        {group.label}
+                        {group.serviceLabel ? ` · ${group.serviceLabel}` : ''}
+                      </span>
+                      {typeof group.chargeMinor === 'number' && (
+                        <span>{money(group.chargeMinor)}</span>
+                      )}
+                    </div>
+                    {group.items.length > 0 && (
+                      <span className="block text-[10px] text-earth/70">
+                        {group.items.map((item) => `${item.name} × ${item.packs}`).join(', ')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="delivery-total-row">
               <span>Estimated tax</span>
               <span>{money(est.taxMinor ?? 0)}</span>
