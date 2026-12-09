@@ -94,6 +94,20 @@ const verifyIncomingCjWebhook = async (ctx: any, request: Request, rawBody: stri
     return { ok: true as const };
 };
 
+const recordStripeAlert = async (
+    ctx: ActionCtx,
+    kind: 'checkout_error' | 'payment_webhook_error',
+    key: string,
+    title: string,
+    detail: string
+) => {
+    try {
+        await ctx.runMutation(internal.sysAlerts.recordOperationalError, { kind, key, title, detail });
+    } catch {
+        // Alerting must never mask or fail the primary HTTP response.
+    }
+};
+
 // Create Stripe checkout session
 http.route({
     path: "/stripe/checkout",
@@ -173,6 +187,7 @@ http.route({
             }
         } catch (error: any) {
             console.error("Stripe checkout error:", error);
+            await recordStripeAlert(ctx, 'checkout_error', 'stripe_checkout', 'Legacy Stripe checkout session failed', String(error?.message || 'Checkout failed'));
             return new Response(
                 JSON.stringify({ error: error.message || "Checkout failed" }),
                 {
@@ -245,12 +260,14 @@ http.route({
             if (session.amount_total !== result.totalMinor) {
                 await stripe.checkout.sessions.expire(session.id);
                 await ctx.runMutation(internal.ordCheckout.fail, { intentId: result.intentId });
+                await recordStripeAlert(ctx, 'checkout_error', 'v2_total_mismatch', 'v2 checkout session total mismatch', `Stripe session ${session.id} total differed from frozen intent ${result.intentId}`);
                 return json({ code: 'PAYMENT_RECONCILIATION_REQUIRED', error: 'Checkout could not start.' }, 500);
             }
             await ctx.runMutation(internal.ordCheckout.attachSession, { intentId: result.intentId, sessionId: session.id });
             return json({ url: session.url, sessionId: session.id, intentId: result.intentId }, 200);
         } catch {
             console.error('v2 checkout session failed', result.intentId);
+            await recordStripeAlert(ctx, 'checkout_error', 'v2_session_failed', 'v2 Stripe checkout session creation failed', `Stripe checkout session creation failed for intent ${result.intentId}`);
             // A timeout can follow successful session creation. Retain the intent and its
             // reservations so the same idempotency key can reconcile the uncertain outcome.
             return json({ error: 'Payment setup is still being confirmed. Retry this same checkout.' }, 502);
@@ -298,6 +315,7 @@ http.route({
             const verificationError = getStripeWebhookVerificationError(webhookSecret, signature, process.env);
             if (verificationError) {
                 console.error(`Stripe webhook rejected: ${verificationError}`);
+                await recordStripeAlert(ctx, 'payment_webhook_error', 'signature_config', 'Stripe webhook verification rejected', verificationError);
                 return new Response(verificationError, { status: 400 });
             }
 
@@ -318,6 +336,7 @@ http.route({
             }
         } catch (err: any) {
             console.error("Webhook signature verification failed:", err.message);
+            await recordStripeAlert(ctx, 'payment_webhook_error', 'signature_invalid', 'Stripe webhook signature verification failed', String(err?.message || 'Invalid signature'));
             return new Response(`Webhook Error: ${err.message}`, { status: 400 });
         }
 
@@ -462,13 +481,19 @@ http.route({
             const pi = typeof d.payment_intent === 'string' ? d.payment_intent : d.payment_intent?.id;
             if (pi && (d.status === 'won' || d.status === 'lost')) await ctx.runMutation(internal.ldgCommissions.onPaymentEvent, { paymentIntentId: pi, kind: d.status === 'won' ? 'dispute_won' : 'dispute_lost', disputeId: d.id });
         }
-        // v2 payouts: bank arrival on connected accounts is observed separately from the transfer.
-        if (event.type.startsWith('payout.') && event.account) {
+        // v2 payouts: observe connected-account bank arrival and platform Stripe payout failures.
+        if (event.type.startsWith('payout.')) {
             if (!webhookSecret || !signature) return new Response('Signed payment webhook required', { status: 400 });
             const p = event.data.object as Stripe.Payout;
             const status = (['pending', 'in_transit', 'paid', 'failed', 'canceled'] as const).find((x) => x === p.status);
-            if (status) await ctx.runMutation(internal.ldgPayouts.observeBankPayout, { accountId: event.account, stripePayoutId: p.id, amountMinor: p.amount, status, ...(p.arrival_date ? { arrivalDate: p.arrival_date * 1000 } : {}), ...(p.failure_code ? { failureCode: p.failure_code } : {}) });
-            return new Response(JSON.stringify({ received: true }), { status: 200 });
+            if (event.account && status) {
+                await ctx.runMutation(internal.ldgPayouts.observeBankPayout, { accountId: event.account, stripePayoutId: p.id, amountMinor: p.amount, status, ...(p.arrival_date ? { arrivalDate: p.arrival_date * 1000 } : {}), ...(p.failure_code ? { failureCode: p.failure_code } : {}) });
+                return new Response(JSON.stringify({ received: true }), { status: 200 });
+            }
+            if (!event.account && (status === 'failed' || status === 'canceled') && acceptsPlatformPayment(event.livemode, undefined)) {
+                await ctx.runMutation(internal.ldgPayouts.observeBankPayout, { accountId: 'platform', stripePayoutId: p.id, amountMinor: p.amount, status, ...(p.arrival_date ? { arrivalDate: p.arrival_date * 1000 } : {}), ...(p.failure_code ? { failureCode: p.failure_code } : {}) });
+                return new Response(JSON.stringify({ received: true }), { status: 200 });
+            }
         }
         if (event.type === 'transfer.reversed') {
             if (!webhookSecret || !signature) return new Response('Signed payment webhook required', { status: 400 });
@@ -507,6 +532,7 @@ http.route({
                 if (!saved || session.currency !== 'usd' || session.amount_subtotal !== saved.subtotal || session.shipping_cost?.amount_subtotal !== saved.shipping ||
                     (session.total_details?.amount_discount ?? 0) !== credit ||
                     session.amount_total !== saved.subtotal - credit + saved.shipping + (session.total_details?.amount_tax || 0)) {
+                    await recordStripeAlert(ctx, 'payment_webhook_error', 'legacy_total_mismatch', 'Stripe checkout webhook totals mismatch', `Session ${session.id} totals did not reconcile with retail checkout snapshot ${session.metadata.retailCheckoutId}`);
                     return new Response('Payment totals require reconciliation', { status: 400 });
                 }
                 itemsData = saved.items;

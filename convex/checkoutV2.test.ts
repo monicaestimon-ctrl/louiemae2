@@ -907,6 +907,26 @@ describe('delivery estimates (S17, S18)', () => {
     expect(r.status).toBe('ok');
     expect(r.deliveryChargeMinor).toBe(4_999 + 2_900); // Zuo ladder + Ashcroft per-item bench fee
     expect(r.splitKnown).toBe(true);
+    expect(r.shipmentGroups).toHaveLength(2);
+    expect(r.shipmentGroups.map((g) => g.chargeMinor).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([2_900, 4_999]);
+    expect(r.shipmentGroups.map((g) => g.serviceLabel).sort()).toEqual(['Parcel delivery', 'Supplier standard delivery']);
+    expect(JSON.stringify(r.shipmentGroups)).not.toMatch(/zuo|ashcroft/i);
+    // An unsupported mixed-rule engine fails closed to quote_required.
+    await s2.t.run(async (ctx) => {
+      const row = await ctx.db
+        .query('sysConfig')
+        .withIndex('by_kind_key_version', (q) => q.eq('kind', 'deliveryRule').eq('key', 'mixed-zuo-ashcroft'))
+        .first();
+      await ctx.db.patch(row!._id, { value: { engine: 'unsupported', display: 'single_line_with_groups' } });
+    });
+    const invalidMixed = await estimateViaGateway(s2.t, {
+      lines: [zuoLine(s2), { productId: s2.ashId, variantId: 'b1', packs: 1 }],
+      channel: 'retail',
+      zip: '95206',
+      visitorKey: 'visitor-1234567890',
+    });
+    expect(invalidMixed.status).toBe('quote_required');
+    expect(invalidMixed.deliveryChargeMinor).toBeNull();
   });
 });
 

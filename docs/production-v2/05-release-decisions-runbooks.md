@@ -76,3 +76,33 @@ Every enabled customer and partner path works on the recorded production revisio
 The staff monitoring report and scheduled alert evaluation use the same switch. Keep the global background switch unchanged when activating delivery alerts. Before activation, review the active monitoring targets and operations notification destination. To roll back delivery alerts, set the delivery switch to `false`; recorded observations and paid-order handling remain intact. This switch does not enable checkout, carrier rates, supplier jobs or catalog publication.
 
 Launch primary owner: the business owner confirmed responsibility for the support inbox, daily supplier inventory refresh, and payment/fulfillment alerts on December 4. Backup remains unassigned. This does not assign ownership of disabled partner programs or establish alert delivery.
+
+## 6. Rollback rehearsal (S40)
+
+Run this rehearsal on an isolated or staging deployment before launch, and use the same steps for an emergency production rollback. Rolling back turns flags off in the Convex deployment environment (`false` or unset); never drop tables, delete orders, or disable webhook recovery. Existing paid orders, dealer fulfillment queues, tracking updates, receipts, and ledger obligations continue working (OPS01).
+
+### Turning each launch flag off (reverse rollout order)
+
+| Flag | Set to | Immediate safe fallback | Preserved while off |
+| --- | --- | --- | --- |
+| `PAYOUT_EXECUTION_ENABLED` | `false` | Stops v2 automated payout runs (never leave both `PAYOUT_EXECUTION_ENABLED` and `PARTNER_PAYOUTS_ENABLED` `true` at once). | Cleared obligations, reconciliation, manual payouts. |
+| `CREDIT_V2_ENABLED` | `false` | Hides v2 store-credit redemption at checkout and pauses new v2 credit issuance/clearing. | Existing credit balances, history, and already-held checkout reservations. |
+| `RETAIL_LINK_GENERATION_V2_ENABLED`, `COMMISSION_ACCRUAL_V2_ENABLED` | `false` | Turns off new retail referral link generation first, then new v2 commission accrual. | Existing earned obligations and accepted attribution snapshots on paid orders. |
+| `TRADE_CHECKOUT_V2_ENABLED`, `HOLM_TRADE_ONLY_ENABLED` | `false` | House project checkout falls back to the manual quote/contact message; `POST /v2/checkout` rejects trade intents. | Approved trade memberships, saved boards, and existing House orders. |
+| `CREATOR_ENROLLMENT_V2_ENABLED`, `ATTRIBUTION_V2_ENABLED` | `false` | Stops new v2 creator self-enrollment and v2 click attribution. | Existing memberships and historical attribution records. |
+| `RETAIL_ZUO_CHECKOUT_ENABLED` | `false` | Hides v2 Zuo listings from the public retail storefront and rejects new Zuo/mixed retail v2 checkouts (`403 FEATURE_DISABLED` when trade checkout is also off). | Existing Ashcroft retail catalog and legacy checkout, plus paid Zuo/mixed orders and dealer queues. |
+| `DELIVERY_AUTOMATION_ENABLED` | `false` | Disables automated v2 delivery estimates (`dlvEstimates:enabled` returns `false`, `dlvEstimates:compute` returns `FEATURE_DISABLED`); UI falls back to quote/contact copy. | Existing accepted manual quotes, paid orders, and delivery observations. |
+| `CATALOG_PUBLICATION_V2_ENABLED` | `false` | Blocks publishing additional v2 catalog items. | Already-published Ashcroft listings and historical catalog evidence. |
+| `DELIVERY_MONITORING_ENABLED` | `false` | Pauses delivery telemetry alerts without affecting catalog freshness or payment alerts. | Observations, payment webhook alerts, and stock expiry alerts. |
+
+### Read-only fallback verification
+
+After toggling the target flags off, verify the fallback state read-only (no mutations, no Stripe calls):
+
+```bash
+node scripts/v2/verify-rollback-fallback.mjs --convex-url https://<deployment>.convex.cloud
+```
+
+- For a partial rollback (e.g., turning off only retail Zuo checkout and delivery automation), pass `--expect-off zuoCheckout,delivery`.
+- To also confirm `POST /v2/checkout` returns `403 FEATURE_DISABLED` (only executed after `v2Admin:publicFlags` confirms both `zuoCheckout` and `tradeCheckout` are `false`), add `--check-v2-endpoint`.
+- Confirm the script exits `0` with `"passed": true`, then verify read-only that an existing paid order receipt and staff dealer queue still load. Record the deployment URL, commit SHA, timestamp, and JSON output in [evidence-log.md](evidence-log.md).

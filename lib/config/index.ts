@@ -212,6 +212,10 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
         !['order', 'shipment'].includes(String(o.supplierFeeScope))
       )
         bad(kind, 'supplierFeeScope invalid');
+      if (o.engine === 'sum_groups' && o.display !== 'single_line_with_groups')
+        bad(kind, 'mixed sum_groups delivery rule requires display single_line_with_groups');
+      if (o.display !== undefined && o.display !== 'single_line_with_groups')
+        bad(kind, 'unsupported delivery display mode');
       return o;
     }
     case 'pricingAssumptions': {

@@ -211,8 +211,9 @@ export const observeBankPayout = internalMutation({
     const row = { ...a, observedAt: Date.now() };
     if (existing) await ctx.db.patch(existing._id, row);
     else await ctx.db.insert('ldgBankPayouts', row);
-    if (a.status === 'failed') {
-      await openReview(ctx, 'bank_payout_failed', 'ldgBankPayouts', a.stripePayoutId, `Connected account ${a.accountId}: ${a.failureCode ?? 'failed'}`);
+    if (a.status === 'failed' || a.status === 'canceled') {
+      const who = a.accountId === 'platform' ? 'Platform Stripe account' : `Connected account ${a.accountId}`;
+      await openReview(ctx, 'bank_payout_failed', 'ldgBankPayouts', a.stripePayoutId, `${who}: ${a.failureCode ?? a.status}`);
       await bumpMetric(ctx, 'payout.bank_failed');
     }
   },

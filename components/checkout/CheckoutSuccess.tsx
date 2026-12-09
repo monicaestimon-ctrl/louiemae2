@@ -154,6 +154,9 @@ function Receipt() {
                 {order.shipments.map((group) => (
                   <section key={group.label} className="border-t pt-3">
                     <h3>{group.label}</h3>
+                    {order.shipments.length > 1 && typeof group.deliveryMinor === 'number' && (
+                      <p>Delivery share: {money(group.deliveryMinor)}</p>
+                    )}
                     {group.items.map((item, i) => (
                       <p key={i}>
                         {item.name} · {item.pieces} pieces · {item.status.replaceAll('_', ' ')}
