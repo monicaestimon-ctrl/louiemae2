@@ -320,7 +320,7 @@ export const seed = internalMutation({
         value: s.value,
         note: s.note,
         ...(s.decision ? { decision: s.decision } : {}),
-        ...(s.status === 'approved' ? { approvedBy: 'v2 specification', approvedAt: now } : {}),
+        ...(s.status === 'approved' ? { approvedBy: s.approvedBy ?? 'v2 specification', approvedAt: now } : {}),
         createdAt: now,
         createdBy: 'seed',
         effectiveFrom: 0,

@@ -34,6 +34,7 @@ import { LazyCartDrawer } from './components/cart/LazyCartDrawer';
 import { useConvex, useMutation } from 'convex/react';
 import { api } from './convex/_generated/api';
 import { captureRefFromUrl, visitorId } from './lib/partnerLink';
+import { clickContext, gpcEnabled, referralConsent } from './lib/referralPrivacy';
 import { safeRedirect } from './lib/enrollment';
 import { LazyDeliveryQuoteAccess } from './components/delivery/LazyDeliveryQuoteAccess';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -119,27 +120,18 @@ const AppContent = () => {
     const m = window.location.pathname.match(/^\/r\/([a-z0-9]{8,24})$/);
     if (!m) return;
     const linkId = m[1];
-    let referrerHost: string | undefined;
-    try {
-      referrerHost = document.referrer ? new URL(document.referrer).hostname : undefined;
-    } catch {
-      referrerHost = undefined;
-    }
-    const consent = (() => {
-      try {
-        const c = localStorage.getItem('lm:consent');
-        return c === 'granted' || c === 'denied' ? c : 'unknown';
-      } catch {
-        return 'unknown';
-      }
-    })() as 'granted' | 'denied' | 'unknown';
+    // Origin of the referring site only, never its path or query string.
+    const { referrerOrigin } = clickContext(document.referrer, undefined);
+    // D-13: an opt-out or Global Privacy Control stores nothing; the click is still recorded, ineligible.
+    const consent = referralConsent();
     void (async () => {
       try {
         await recordReferralClick({
           linkId,
           visitorKey: visitorId(),
           userAgent: navigator.userAgent,
-          ...(referrerHost ? { referrerHost } : {}),
+          ...(referrerOrigin ? { referrerOrigin } : {}),
+          ...(gpcEnabled() ? { gpc: true } : {}),
           consent,
         });
       } catch {

@@ -3,6 +3,7 @@ import { useMutation } from 'convex/react';
 import type { Id } from '../convex/_generated/dataModel';
 import { api } from '../convex/_generated/api';
 import { existingVisitorId } from '../lib/partnerLink';
+import { referralConsent } from '../lib/referralPrivacy';
 
 /** Join an existing eligible browser visit to the authenticated account. Never
  * creates a visitor ID, blocks shopping, or retries a rejected request in a loop. */
@@ -23,7 +24,7 @@ export function useReferralAssociation(authenticated: boolean) {
         // restarting the prefix. Every page rechecks server identity and consent.
         for (let page = 0; page < 20 && !stopped; page++) {
           const visitorKey = existingVisitorId();
-          const stored = localStorage.getItem('lm:consent');
+          const stored = referralConsent();
           if (!visitorKey || stored === 'denied') { continuation = {}; setStatus('idle'); return; }
           if (boundVisitor !== visitorKey) { continuation = {}; boundVisitor = visitorKey; }
           const consent = stored === 'granted' ? 'granted' : 'unknown';

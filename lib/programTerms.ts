@@ -63,6 +63,7 @@ export function programTerms(i: TermsInputs): { ready: true; sections: TermsSect
         items: [
           `An order counts when it is paid on louiemae.com within ${days} days (${days} × 24 hours) of an eligible click on your link. If someone clicked more than one partner's link, the most recent eligible click counts. Visiting the site directly does not replace your click.`,
           'Every eligible piece in that order counts, not only the piece you linked. Each piece qualifies on its own.',
+          'Not every product earns commission. Some products are excluded, for example where the margin does not allow it or the category is still under review. Excluded products show no commission in the link builder, and no link is offered for them.',
           'The rate shown when the eligible click happened is protected for that window: if rates go down, you keep the higher one; if they go up, you get the higher one.',
           'Trade-priced purchases, orders you place for yourself or your own business, cancelled or fraudulent orders and ineligible pieces earn nothing. A trade member’s independent retail client can count.',
           'Commission is calculated on merchandise actually paid after discounts and store credit, excluding tax, delivery and other charges.',
@@ -73,7 +74,7 @@ export function programTerms(i: TermsInputs): { ready: true; sections: TermsSect
         title: 'Clearing, refunds and disputes',
         items: [
           `Commission is pending for ${i.clearingDays} days after payment, then clears.`,
-          'A refund reduces commission on the refunded merchandise. A dispute holds it; if the dispute is decided in our favour it comes back once.',
+          'A refund or chargeback reverses the commission on the merchandise it covers. A payment dispute holds the commission while it is open; if the dispute is lost the commission on that order is reversed, and if it is decided in our favour it comes back once.',
           'If a refund or dispute happens after you were paid, the amount comes off future earnings. We never take money back from your bank account.',
         ],
       },
@@ -81,8 +82,9 @@ export function programTerms(i: TermsInputs): { ready: true; sections: TermsSect
         title: 'Payouts',
         items: [
           `Cleared commission of ${usd(p.minimumMinor)} or more is sent on the ${p.day}th of each month at ${p.localTime} ${p.tz.replace('_', ' ')} time, for commission cleared by ${p.cutoffLocalTime} on the ${p.cutoffDay}th. Smaller balances carry over.`,
+          'To be paid you connect a Stripe Express account. Stripe verifies your identity and collects your bank and tax details, and issues any tax forms (such as a 1099) it is required to issue. Payouts are sent only to an Express account whose transfers are active; until then your commission waits and carries over.',
           '“Sent” means transferred to your connected Stripe account. Stripe then pays your bank on its own schedule; weekends and bank holidays can add time, so we cannot promise same-day arrival.',
-          'Stripe collects your tax details and bank account. We do not see or store bank details.',
+          'We do not see or store your bank details. You are responsible for the taxes on what you earn.',
         ],
       },
       {
@@ -96,14 +98,26 @@ export function programTerms(i: TermsInputs): { ready: true; sections: TermsSect
       {
         title: 'Disclosure',
         items: [
-          'Label every post, Story or video that includes your link, for example “#ad — I earn a commission if you buy through my link”. Put it where people see it before they click.',
+          'Label every post, Story or video that includes your link with a clear, easy-to-see affiliate disclosure, for example “#ad — I earn a commission if you buy through my link”, as the FTC’s endorsement rules require. Put it where people see it before they click, and use it in the same language as the post.',
           'There are no promised free products and no guaranteed earnings. We do not own the content you create. Gifting and paid usage rights need a separate written agreement.',
         ],
       },
       {
+        title: 'Ending the program',
+        items: [
+          'You can stop at any time by closing your account. We can pause or end your participation, and remove links, if you break these terms, fail to disclose that you earn commission, make misleading claims, refer yourself, or if we suspect fraud or abuse.',
+          'On ending, commission already earned and cleared is still paid under these terms, less any refunds or chargebacks. Commission from orders placed after the end date is not earned.',
+          'We can change rates, tiers or these terms for future orders. We will post the change, and you accept the new version before it applies to you.',
+        ],
+      },
+      {
+        title: 'Governing law',
+        items: [`These terms are governed by the laws of the State of ${op.jurisdiction}, without regard to its conflict-of-laws rules. Questions: ${op.supportEmail}.`],
+      },
+      {
         title: 'Privacy, tracking and your account',
         items: [
-          'When someone opens your link we record the click on our servers (a random visitor id, the time and your link), and, where cookie consent allows, store a first-party identifier in their browser. We do not track people across other sites.',
+          `When someone opens your link we record the click on our servers: your link, the time, the page they landed on and the site they came from (the site’s address only, never its full URL, search words or an IP address). We store a first-party referral identifier in their browser for ${days} days so a later order can be credited to you. We use no third-party trackers and do not follow people across other sites. If a visitor has opted out, or their browser sends Global Privacy Control, we store nothing in their browser and the click earns no commission.`,
           'Our payment and payout provider is Stripe. Partners never receive customers’ names, emails or addresses.',
           'You can close your account at any time. Earned, cleared commission is still paid under these terms. We keep financial records as long as tax and accounting law requires, and delete or anonymize other personal data.',
         ],

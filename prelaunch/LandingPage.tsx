@@ -107,13 +107,13 @@ export function LandingPage() {
         </div>
       </section>
     </main>
-    <footer className="lm-footer"><a href="/" className="lm-wordmark lm-brand-lockup" aria-label="Louie Mae home"><HouseIcon /><Wordmark /></a><p>Rooted in faith. Gathered around family.</p><div><span>© {new Date().getFullYear()} Louie Mae</span><a href="mailto:hello@louiemae.com">Say hello</a><button className="lm-text-button" onClick={() => privacy.current?.showModal()}>Privacy</button></div></footer>
+    <footer className="lm-footer"><a href="/" className="lm-wordmark lm-brand-lockup" aria-label="Louie Mae home"><HouseIcon /><Wordmark /></a><p>Rooted in faith. Gathered around family.</p><div><span>© {new Date().getFullYear()} Louie Mae</span><a href="mailto:withlove@louiemae.com">Say hello</a><button className="lm-text-button" onClick={() => privacy.current?.showModal()}>Privacy</button></div></footer>
     <dialog className="lm-privacy" ref={privacy} aria-labelledby="privacy-title" onClick={e => { if (e.target === e.currentTarget) privacy.current?.close(); }}>
       <button className="lm-dialog-close" onClick={() => privacy.current?.close()} aria-label="Close privacy notice">×</button>
       <p className="lm-eyebrow">Louie Mae</p><h2 id="privacy-title">Your privacy matters.</h2>
       <p>When you join, we save your email address, signup date, and agreement to receive Louie Mae launch news and occasional updates. We use this information to manage the waitlist and contact you about Louie Mae.</p>
       <p>Our hosting and database providers process this information for us. We also keep a hashed network identifier briefly to help prevent automated abuse. We don’t sell your email address.</p>
-      <p>To unsubscribe or request removal of your information, email <a href="mailto:hello@louiemae.com?subject=Waitlist%20unsubscribe">hello@louiemae.com</a> from the address you used to sign up.</p>
+      <p>To unsubscribe or request removal of your information, email <a href="mailto:withlove@louiemae.com?subject=Waitlist%20unsubscribe">withlove@louiemae.com</a> from the address you used to sign up.</p>
       <button className="lm-button" onClick={() => privacy.current?.close()}>Back to Louie Mae</button>
     </dialog>
   </div>;
