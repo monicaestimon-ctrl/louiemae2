@@ -9,7 +9,7 @@
 //     [--check-v2-endpoint]
 //     [--site-url https://<deployment>.convex.site]
 
-import { fileURLToPath } from 'node:url';
+import { URL, fileURLToPath } from 'node:url';
 
 export const DEFAULT_OFF_FLAGS = [
   'zuoCheckout',
