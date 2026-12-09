@@ -74,7 +74,9 @@ beforeEach(() => {
     .mockResolvedValue({ id: 'cs_mock', url: 'https://checkout.stripe.com/test' });
   stripe.event.mockReset();
 });
-afterEach(() => vi.unstubAllEnvs());
+// Operator alerts schedule emails; hold scheduled functions on fake timers so none run after a test ends.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 describe('Ashcroft retail checkout', () => {
   it('uses the imported supplier quantity in storefront and checkout instead of static availability', async () => {
     const t = convexTest(schema, modules);
@@ -282,12 +284,18 @@ describe('Ashcroft retail checkout', () => {
     expect(orders[0].cjStatus).toBeUndefined();
   });
   it('releases inventory after a definitive Stripe session rejection', async () => {
+    vi.useFakeTimers();
+    try {
     const t = convexTest(schema, modules);
     const { id } = await fixture(t);
     stripe.create.mockRejectedValueOnce(Object.assign(new Error('Invalid request'), { type: 'StripeInvalidRequestError', statusCode: 400 }));
     expect((await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }])).status).toBe(500);
     expect(await t.run(ctx => ctx.db.query('legacyAshcroftInventoryHolds').collect())).toMatchObject([{ status: 'released' }]);
     expect((await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }])).status).toBe(200);
+    // The failed session raises an operator alert; drain its scheduled email inside the test.
+    expect(await t.run(ctx => ctx.db.query('sysReviewItems').filter(q => q.eq(q.field('entityTable'), 'operational_error')).collect())).toHaveLength(1);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    } finally { vi.useRealTimers(); }
   });
   it('routes payment after a released reservation to review on every delivery', async () => {
     const t = convexTest(schema, modules);
@@ -348,6 +356,8 @@ describe('Ashcroft retail checkout', () => {
     expect(await t.run(ctx => ctx.db.query('orders').collect())).toHaveLength(0);
   });
   it('retains inventory after ambiguous session creation and releases it only on signed expiry', async () => {
+    vi.useFakeTimers();
+    try {
     const t = convexTest(schema, modules); const { id } = await fixture(t);
     stripe.create.mockRejectedValueOnce(new Error('Synthetic connection timeout'));
     expect((await checkout(t, [{ productId: id, variantId: 'tan', quantity: 1 }])).status).toBe(500);
@@ -360,6 +370,8 @@ describe('Ashcroft retail checkout', () => {
     stripe.event.mockResolvedValue(event);
     expect((await t.fetch('/stripe/webhook', { method: 'POST', headers: { 'stripe-signature': 'mock' }, body: '{}' })).status).toBe(200);
     expect((await t.run(ctx => ctx.db.query('legacyAshcroftInventoryHolds').first()))?.status).toBe('released');
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    } finally { vi.useRealTimers(); }
   });
 });
 
