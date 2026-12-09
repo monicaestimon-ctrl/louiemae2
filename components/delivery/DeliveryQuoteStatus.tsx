@@ -9,6 +9,7 @@ import { useAuthToken } from '@convex-dev/auth/react';
 import { usePendingTimeout } from '../../contexts/usePendingTimeout';
 const money = (n: number) => `$${(n / 100).toFixed(2)}`;
 import { quoteAccessFromUrl, type QuoteAccess } from '../../lib/delivery/quoteAccess';
+import { CheckoutPolicyNotice } from '../checkout/CheckoutPolicyNotice';
 export type { QuoteAccess } from '../../lib/delivery/quoteAccess';
 
 export default function DeliveryQuoteStatus({ request }: { request: QuoteAccess }) {
@@ -146,6 +147,7 @@ export default function DeliveryQuoteStatus({ request }: { request: QuoteAccess 
           Continue to payment for {money(q.totalMinor)}
         </button>
       )}
+      {q && <CheckoutPolicyNotice className="mt-2" />}
       {status && !['accepted', 'converted', 'cancelled', 'declined'].includes(status.status) && (
         <button
           type="button"
