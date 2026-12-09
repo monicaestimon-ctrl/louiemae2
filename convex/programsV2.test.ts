@@ -135,7 +135,8 @@ async function linkFixture(s: Awaited<ReturnType<typeof setup>>) {
       { kind: 'pricingAssumptions' as const, key: 'ashcroft-pricing-assumptions', value: { supplierCode: 'ashcroft', wholesaleUnitBasis: 'selling_unit', supplierPaymentReserveBps: 300, processingBps: 300, returnsBps: 200, overheadBps: 500, handlingPerSellingUnitMinor: 0, fixedProcessingPerSellingUnitMinor: 30, fundedTradeDiscountBps: 0 } },
       { kind: 'marginPolicy' as const, key: 'ashcroft-referral-fixture', value: { targetBps: 2000 } },
     ]) {
-      if (!await ctx.db.query('sysConfig').withIndex('by_kind_key_version', q => q.eq('kind', cfg.kind).eq('key', cfg.key)).first())
+      const existing = await ctx.db.query('sysConfig').withIndex('by_kind_key_version', q => q.eq('kind', cfg.kind).eq('key', cfg.key)).take(5);
+      if (!existing.some(row => row.status === 'approved'))
         await ctx.db.insert('sysConfig', { ...cfg, version: 1, status: 'approved', note: 'Isolated funded referral fixture', ...revision });
     }
     const costId = await ctx.db.insert('catCostRevisions', { variantId, wholesaleMinor: 10000, wholesaleUnitBasis: 'selling_unit', currency: 'USD',

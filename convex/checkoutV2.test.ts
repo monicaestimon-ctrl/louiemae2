@@ -481,7 +481,9 @@ async function approvedAshcroftSetup() {
       value: { supplierCode: 'ashcroft', wholesaleUnitBasis: 'selling_unit', supplierPaymentReserveBps: 300, processingBps: 300, returnsBps: 200, overheadBps: 500,
         handlingPerSellingUnitMinor: 0, fixedProcessingPerSellingUnitMinor: 30, fundedTradeDiscountBps: 0 }, note: 'Synthetic fixture only', ...revision });
     await ctx.db.insert('sysConfig', { kind: 'marginPolicy', key: 'ashcroft-fixture', version: 1, status: 'approved', value: { targetBps: 2000 }, note: 'Synthetic fixture only', ...revision });
-    const schedule = (await ctx.db.query('sysConfig').withIndex('by_kind_key_version', q => q.eq('kind', 'tradeDiscountSchedule').eq('key', 'trade-discount')).order('desc').first())!;
+    const schedules = await ctx.db.query('sysConfig').withIndex('by_kind_key_version', q => q.eq('kind', 'tradeDiscountSchedule').eq('key', 'trade-discount')).order('desc').take(5);
+    const schedule = schedules.find(row => row.status === 'approved');
+    if (!schedule) throw new Error('Fixture trade schedule missing');
     await ctx.db.patch(schedule._id, { value: { ...schedule.value, suppliers: { ...schedule.value.suppliers, ashcroft: { defaultBps: 2500, projectStacking: true } } } });
     const cv = await ensureAshcroftIdentity(ctx, { productId: s.ashId, variantId: 'b1', sku: 'BEN123', name: 'Beckett bench', minimum: 1, increment: 1 }, 'fixture');
     await ctx.db.insert('catProductMeta', { productId: s.ashId, supplierId: cv.supplierId, commissionCategory: 'furniture', navCategory: 'bench', louieMaeName: 'Beckett bench',

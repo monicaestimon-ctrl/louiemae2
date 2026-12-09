@@ -2,6 +2,14 @@
 // earlier owner decision approves the value; everything else is `proposed` and names the
 // decision (05 §1) that approves it. Approving happens in the admin decision register.
 import type { ConfigSeed } from './index';
+import {
+  ASHCROFT_ASSUMPTIONS_KEY,
+  ASHCROFT_ASSUMPTIONS_VERSION,
+  ASHCROFT_CUTOVER_ASSUMPTIONS,
+  ASHCROFT_MARGIN_KEY,
+  ASHCROFT_TRADE_DEFAULT_BPS,
+  ASHCROFT_TRADE_VERSION,
+} from '../economics/ashcroftCutover';
 
 export const CONFIG_SEED: ConfigSeed[] = [
   { kind: 'deliveryMonitoringPolicy', key: 'delivery-monitoring', version: 1, status: 'proposed', value: { minimumAttempts: 20, authorizationFailures: 20, errorRateBps: 1000, matrixP95Ms: 2000, taxP95Ms: 8000, quoteSlaHours: 24, retentionDays: 7 }, note: 'Initial rolling-15-minute monitoring targets; quote SLA is elapsed time since last staff action, not business hours. Review before enabling alerts.', decision: 'D-08' },
@@ -110,4 +118,28 @@ export const CONFIG_SEED: ConfigSeed[] = [
   },
   { kind: 'projectDiscountPolicy', key: 'project-discount', version: 2, status: 'proposed', value: { tiers: [{ minMinor: 1_000_000, bps: 300 }, { minMinor: 2_500_000, bps: 500 }], stack: 'highest_only', basis:'eligible_trade_merchandise' }, note: 'v2 §18 proposed project thresholds.', decision: 'D-04' },
   { kind: 'ledgerPolicy', key: 'ledger-adjustment-threshold', version: 1, status: 'proposed', value: { secondConfirmationAtMinor: 25_000 }, note: 'Manual ledger adjustments of $250 or more need a second confirmation.', decision: 'D-17' },
+  {
+    kind: 'marginPolicy', key: ASHCROFT_MARGIN_KEY, version: 1, status: 'proposed',
+    value: { targetBps: 2000 },
+    note: 'Ashcroft v2 cutover: 20% contribution after the selling-unit expense model, commission and overhead. Not a Zuo policy. Proposed until the owner approves it.',
+    decision: 'ASHCROFT-V2-CUTOVER',
+  },
+  {
+    kind: 'pricingAssumptions', key: ASHCROFT_ASSUMPTIONS_KEY, version: ASHCROFT_ASSUMPTIONS_VERSION, status: 'proposed',
+    value: ASHCROFT_CUTOVER_ASSUMPTIONS,
+    note: 'December 8 2026 Ashcroft cutover. Same provisional rates as the approved Zuo model (3% supplier reserve, 3% processing, 2% returns, 5% overhead) with $0 handling and $0.30 fixed processing per selling unit, and no funded universal trade discount. Version 2 so a deployment that already approved the November 27 record (which copied Zuo $10 piece handling) still receives this proposal. Seed does not replace an existing version. Approve the newest proposed version; do not approve an older one while this is open.',
+    decision: 'ASHCROFT-V2-CUTOVER',
+  },
+  {
+    kind: 'tradeDiscountSchedule', key: 'trade-discount', version: ASHCROFT_TRADE_VERSION, status: 'proposed',
+    value: {
+      general: { maxBps: 2500, requiresSchedule: true },
+      suppliers: {
+        zuo: { defaultBps: 1000, approvedExceptionBps: 500, projectStacking: false },
+        ashcroft: { defaultBps: ASHCROFT_TRADE_DEFAULT_BPS, projectStacking: false },
+      },
+    },
+    note: 'Adds Ashcroft at 1600 bps (16%), the exact retail-to-House relationship on 60 of 95 reviewed products. That rate does not exceed general.maxBps (2500). 29 reviewed products have a deeper live House discount than 2500 bps (up to 7243). Their House prices are left as they are and are not represented by defaultBps. Six more sit between 1600 and 2500. fundedTradeDiscountBps stays 0, so retail is not grossed up to finance the discount. Project stacking is off, matching Zuo.',
+    decision: 'ASHCROFT-V2-CUTOVER',
+  },
 ];
