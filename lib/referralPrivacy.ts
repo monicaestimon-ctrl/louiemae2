@@ -9,7 +9,7 @@ export type ReferralConsent = 'granted' | 'denied' | 'unknown';
 
 type Env = {
   navigator?: object | undefined;
-  localStorage?: Pick<Storage, 'getItem'> | undefined;
+  localStorage?: { getItem(key: string): string | null } | undefined;
 };
 
 const browser = (): Env => ({
