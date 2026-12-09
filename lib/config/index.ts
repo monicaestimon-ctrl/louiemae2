@@ -100,6 +100,14 @@ export type PayoutSchedule = {
   cutoffLocalTime: string;
   minimumMinor: number;
 };
+export type PayoutReadinessPolicy = {
+  /** The connected Stripe account's transfers capability must be active (Express accounts). */
+  requireStripeTransfersActive: boolean;
+  /** Off-platform (manual) payouts need an approved W-9. */
+  requireW9ForManual: boolean;
+  /** Express accounts have their tax details collected by Stripe; keep false unless the owner decides otherwise. */
+  requireTaxApprovedForAutomatic: boolean;
+};
 export type ClearingPolicy = { clearAfterDays: number };
 export type CreditPolicy = {
   awardMinor: number;
@@ -280,6 +288,10 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
       str(kind, o.tz, 'tz');
       int(kind, o.minimumMinor, 'minimumMinor');
       return o as PayoutSchedule;
+    case 'payoutReadinessPolicy':
+      for (const f of ['requireStripeTransfersActive', 'requireW9ForManual', 'requireTaxApprovedForAutomatic'])
+        if (typeof o[f] !== 'boolean') bad(kind, `${f} must be true or false`);
+      return o as PayoutReadinessPolicy;
     case 'clearingPolicy':
       int(kind, o.clearAfterDays, 'clearAfterDays', 0, 365);
       return o as ClearingPolicy;
@@ -503,4 +515,6 @@ export type ConfigSeed = {
   value: unknown;
   note: string;
   decision?: string;
+  /** Who approved a seeded `approved` record. Defaults to the v2 specification. */
+  approvedBy?: string;
 };

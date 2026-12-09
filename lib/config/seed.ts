@@ -2,6 +2,9 @@
 // earlier owner decision approves the value; everything else is `proposed` and names the
 // decision (05 §1) that approves it. Approving happens in the admin decision register.
 import type { ConfigSeed } from './index';
+import { OPERATOR_DETAILS } from '../operator';
+
+const OWNER_DEC_8 = 'Owner decision, December 8 2026';
 
 export const CONFIG_SEED: ConfigSeed[] = [
   { kind: 'deliveryMonitoringPolicy', key: 'delivery-monitoring', version: 1, status: 'proposed', value: { minimumAttempts: 20, authorizationFailures: 20, errorRateBps: 1000, matrixP95Ms: 2000, taxP95Ms: 8000, quoteSlaHours: 24, retentionDays: 7 }, note: 'Initial rolling-15-minute monitoring targets; quote SLA is elapsed time since last staff action, not business hours. Review before enabling alerts.', decision: 'D-08' },
@@ -94,14 +97,14 @@ export const CONFIG_SEED: ConfigSeed[] = [
     note: 'Commission schedule (Nov 3 owner decision and v2 §15). Décor includes all lighting.',
   },
   {
-    kind: 'tierPolicy', key: 'tier-policy', version: 2, status: 'proposed',
+    kind: 'tierPolicy', key: 'tier-policy', version: 3, status: 'approved', approvedBy: OWNER_DEC_8,
     value: { recompute: ['paid', 'refund', 'dispute', 'daily'], dailyLocal: '00:15', tz: 'America/Chicago', windowMonths: 12, windowShape: 'calendar_months', crossingEarns: 'pre_purchase', downgrade: 'quarterly_one_step' },
-    note: 'v2 §15 timing. Downgrade keeps the Nov 3 owner rule (quarterly, one tier) until D-07 decides.', decision: 'D-06/D-07',
+    note: 'Approved with the tier schedule (owner decision, December 8 2026): preceding 12 calendar months, recomputed daily at 00:15 Chicago. Downgrade keeps the November 3 rule (quarterly, one tier at a time).', decision: 'D-06/D-07',
   },
-  { kind: 'attributionPolicy', key: 'attribution', version: 2, status: 'proposed', value: { windowMs: 2_592_000_000, lastClickWins: true, basketScope: true, rateProtection: 'max(protected,current)', consentUnknownAllowsStorage: false }, note: 'v2 §16 proposed window, basket scope and rate protection.', decision: 'D-06/D-13' },
+  { kind: 'attributionPolicy', key: 'attribution', version: 3, status: 'approved', approvedBy: OWNER_DEC_8, value: { windowMs: 2_592_000_000, lastClickWins: true, basketScope: true, rateProtection: 'max(protected,current)', consentUnknownAllowsStorage: true }, note: 'D-13 approved: first-party referral storage only, 30-day last-click window, no third-party trackers. A browser that has not opted out may store the referral; an explicit opt-out or Global Privacy Control (Sec-GPC / navigator.globalPrivacyControl) stores nothing and the click is recorded as ineligible. Disclosed in the privacy policy.', decision: 'D-13' },
   { kind: 'clearingPolicy', key: 'clearing', version: 1, status: 'approved', value: { clearAfterDays: 30 }, note: 'Commission clears 30 days after verified payment (v2 §17).' },
-  { kind: 'payoutSchedule', key: 'payout-schedule', version: 2, status: 'proposed', value: { day: 15, localTime: '09:00', tz: 'America/Chicago', cutoffDay: 14, cutoffLocalTime: '23:59:59', minimumMinor: 5000 }, note: 'v2 §17 proposed monthly run.', decision: 'D-09' },
-  { kind: 'payoutReadinessPolicy', key: 'payout-readiness', version: 1, status: 'proposed', value: { requireStripeTransfersActive: true, requireW9ForManual: true, requireTaxApprovedForAutomatic: true }, note: 'One tax and readiness policy for manual and automatic payouts (v2 §28).', decision: 'D-10' },
+  { kind: 'payoutSchedule', key: 'payout-schedule', version: 3, status: 'approved', approvedBy: OWNER_DEC_8, value: { day: 15, localTime: '09:00', tz: 'America/Chicago', cutoffDay: 14, cutoffLocalTime: '23:59:59', minimumMinor: 5000 }, note: 'D-09 approved: monthly on the 15th at 09:00 America/Chicago for commission cleared by 23:59:59 Chicago time on the 14th; $50 minimum, smaller balances carry over.', decision: 'D-09' },
+  { kind: 'payoutReadinessPolicy', key: 'payout-readiness', version: 2, status: 'approved', approvedBy: OWNER_DEC_8, value: { requireStripeTransfersActive: true, requireW9ForManual: true, requireTaxApprovedForAutomatic: false }, note: 'D-10 approved: creators are paid through Stripe Connect Express. Stripe collects bank and tax details and issues 1099s, so an Express payout needs only an active Stripe transfers capability and no separate W-9 upload. The manual (off-platform) route still requires an approved W-9.', decision: 'D-10' },
   { kind: 'creditPolicy', key: 'business-credit', version: 2, status: 'proposed', value: { awardMinor: 10_000, qualifyingMinMinor: 50_000, awardAfterDays: 30, expires: false, dualReward: 'forbidden' }, note: 'v2 §19 proposed timing and anti-double-reward ($100 / $500 already approved).', decision: 'D-05' },
   {
     kind: 'tradeDiscountSchedule', key: 'trade-discount', version: 2, status: 'approved',
@@ -110,4 +113,5 @@ export const CONFIG_SEED: ConfigSeed[] = [
   },
   { kind: 'projectDiscountPolicy', key: 'project-discount', version: 2, status: 'proposed', value: { tiers: [{ minMinor: 1_000_000, bps: 300 }, { minMinor: 2_500_000, bps: 500 }], stack: 'highest_only', basis:'eligible_trade_merchandise' }, note: 'v2 §18 proposed project thresholds.', decision: 'D-04' },
   { kind: 'ledgerPolicy', key: 'ledger-adjustment-threshold', version: 1, status: 'proposed', value: { secondConfirmationAtMinor: 25_000 }, note: 'Manual ledger adjustments of $250 or more need a second confirmation.', decision: 'D-17' },
+  { kind: 'operatorDetails', key: 'operator', version: 1, status: 'approved', approvedBy: OWNER_DEC_8, value: OPERATOR_DETAILS, note: 'D-14 operator, support address and governing law for the creator terms and privacy disclosure. Defined once in lib/operator.ts. The program terms text is a draft until the owner reviews it and publishes it from Admin.', decision: 'D-14' },
 ];

@@ -1008,6 +1008,10 @@ export const v2Tables = {
     consent: v.union(v.literal('granted'), v.literal('denied'), v.literal('unknown')),
     eligible: v.boolean(),
     ineligibleReason: v.optional(v.string()),
+    // Where the visit landed (path only, no query string) and the referring site (origin only).
+    // Neither a full referrer URL nor an IP address is ever stored.
+    landingPath: v.optional(v.string()),
+    referrerOrigin: v.optional(v.string()),
     termsVersion: v.optional(v.number()),
     rateSnapshot: v.object({
       tierKey,

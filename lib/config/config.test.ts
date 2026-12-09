@@ -85,3 +85,40 @@ describe('flags', () => {
     expect(payoutRoute({ PARTNER_PAYOUTS_ENABLED: 'true', PAYOUT_EXECUTION_ENABLED: 'true' })).toBe('conflict');
   });
 });
+
+describe('owner-approved creator program configuration (December 8 2026)', () => {
+  const latest = (kind: string, key: string) =>
+    CONFIG_SEED.filter((s) => s.kind === kind && s.key === key).sort((a, b) => b.version - a.version)[0];
+
+  it('approves the payout schedule exactly: the 15th at 09:00 Chicago, cutoff the 14th at 23:59:59, $50 minimum (D-09)', () => {
+    const s = latest('payoutSchedule', 'payout-schedule');
+    expect(s.status).toBe('approved');
+    expect(s.value).toEqual({ day: 15, localTime: '09:00', tz: 'America/Chicago', cutoffDay: 14, cutoffLocalTime: '23:59:59', minimumMinor: 5000 });
+  });
+
+  it('approves Stripe Express readiness without a separate W-9 for automatic payouts (D-10)', () => {
+    const r = latest('payoutReadinessPolicy', 'payout-readiness');
+    expect(r.status).toBe('approved');
+    expect(r.value).toEqual({ requireStripeTransfersActive: true, requireW9ForManual: true, requireTaxApprovedForAutomatic: false });
+    expect(() => parseConfig('payoutReadinessPolicy', r.value)).not.toThrow();
+    expect(() => parseConfig('payoutReadinessPolicy', { requireStripeTransfersActive: 'yes' })).toThrow();
+  });
+
+  it('approves first-party, 30-day last-click attribution that stores on unknown consent only (D-13)', () => {
+    const a = latest('attributionPolicy', 'attribution');
+    expect(a.status).toBe('approved');
+    expect(a.value).toMatchObject({ windowMs: 30 * 24 * 60 * 60 * 1000, lastClickWins: true, consentUnknownAllowsStorage: true });
+  });
+
+  it('approves the tier schedule and its 12-month window (D-06)', () => {
+    expect(latest('commissionSchedule', 'commission-schedule').status).toBe('approved');
+    const t = latest('tierPolicy', 'tier-policy');
+    expect(t.status).toBe('approved');
+    expect(t.value).toMatchObject({ windowMonths: 12, downgrade: 'quarterly_one_step' });
+  });
+
+  it('records who approved each seeded owner decision', () => {
+    for (const [kind, key] of [['payoutSchedule', 'payout-schedule'], ['payoutReadinessPolicy', 'payout-readiness'], ['attributionPolicy', 'attribution'], ['operatorDetails', 'operator']] as const)
+      expect(latest(kind, key).approvedBy).toMatch(/December 8 2026/);
+  });
+});
