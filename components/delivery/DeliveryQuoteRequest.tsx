@@ -1,12 +1,16 @@
 import './forms.css';
 import { useDeliveryRequest } from './useDeliveryRequest';
-import React, { useEffect, useId, useRef, useState } from 'react';
-import DeliveryQuoteStatus from './DeliveryQuoteStatus';
+import React, { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { ErrorBoundary } from '../ErrorBoundary';
+import { loadModule } from '../../lib/moduleRecovery';
 import type { Id } from '../../convex/_generated/dataModel';
 import { customerMessage } from '../../lib/errors';
 import type { AddressIn } from '../../lib/delivery/destination';
 import { useFormValidation } from '../forms/useFormValidation';
 import { ValidationSummary } from '../forms/ValidationSummary';
+
+// Status UI loads only after a request is saved, keeping it a dynamic entry.
+const DeliveryQuoteStatus = lazy(() => loadModule(() => import('./DeliveryQuoteStatus')));
 
 type Props = {
   lines: { productId: string; variantId: string; packs: number }[];
@@ -113,7 +117,17 @@ export default function DeliveryQuoteRequest({
         role="region"
         aria-label="Delivery request saved"
       >
-        <DeliveryQuoteStatus request={saved} />
+        <ErrorBoundary
+          fallback={
+            <p role="alert">
+              Your delivery request was saved. Reload the page to view its status.
+            </p>
+          }
+        >
+          <Suspense fallback={<p role="status">Delivery request saved. Loading its status…</p>}>
+            <DeliveryQuoteStatus request={saved} />
+          </Suspense>
+        </ErrorBoundary>
       </div>
     );
   return (
