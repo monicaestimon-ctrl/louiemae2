@@ -41,9 +41,12 @@ export function CatalogProductCard({
   );
   const lastBoard = boards[0];
   const price = mode === 'trade' ? (p.trade ?? p.price) : p.price;
-  // Mark trade pricing only where it actually differs from the retail amount on this card.
+  // Mark the shown amount as the trade price where it beats retail or the listing is trade-only (no retail).
   const tradePriced =
-    mode === 'trade' && p.trade != null && Number.isFinite(p.trade) && p.trade < p.price;
+    mode === 'trade' &&
+    p.trade != null &&
+    Number.isFinite(p.trade) &&
+    (!Number.isFinite(p.price) || p.trade < p.price);
   // A withdrawn source must not reopen a stale picker when it becomes available again.
   if (!available && menu) setMenu(null);
   if (!available)
@@ -153,7 +156,7 @@ export function CatalogProductCard({
         </b>
         <span className="p">
           {Number.isFinite(price) ? formatHolmPrice(price) : 'Price on request'}
-          {tradePriced && <em className="pin-trade">Trade</em>}
+          {tradePriced && <em className="pin-trade">Trade price</em>}
         </span>
       </div>
     </div>

@@ -97,15 +97,19 @@ describe('typed catalog product controls', () => {
     const retail = screen.getByText('$199');
     expect(retail.closest('.pin-meta')).not.toBeNull();
     expect(retail.closest('.pin-ov')).toBeNull();
-    expect(screen.queryByText('Trade')).toBeNull();
+    expect(screen.queryByText('Trade price')).toBeNull();
     props.rerender(<CatalogProductCard {...props} mode="trade" />);
     expect(screen.getByText('$179').closest('.pin-meta')).not.toBeNull();
-    expect(screen.getByText('Trade')).toBeInTheDocument();
+    expect(screen.getByText('Trade price')).toBeInTheDocument();
     props.rerender(<CatalogProductCard {...props} mode="trade" product={{ ...p, trade: undefined }} />);
     expect(screen.getByText('$199')).toBeInTheDocument();
-    expect(screen.queryByText('Trade')).toBeNull();
+    expect(screen.queryByText('Trade price')).toBeNull();
     props.rerender(<CatalogProductCard {...props} product={{ ...p, price: Number.NaN }} />);
     expect(screen.getByText('Price on request')).toBeInTheDocument();
+    // Trade-only listings carry no retail amount: the shown amount is still marked as the trade price.
+    props.rerender(<CatalogProductCard {...props} mode="trade" product={{ ...p, price: Number.NaN }} />);
+    expect(screen.getByText('$179')).toBeInTheDocument();
+    expect(screen.getByText('Trade price')).toBeInTheDocument();
   });
   it('keeps the board picker and every card action reachable as named controls', () => {
     setup();
