@@ -106,14 +106,14 @@ const PIN_BOARDS=[];
 const INSPO_SEED=[];
 
 const TRENDS = [
-  {id:'t1',name:'Cognac channels',up:'',img:2,ids:[2,5,6,17,9,21],copy:'Channel tufting in cognac leather and velvet is showing up across café banquettes and hotel lounges. Designers are pairing it with rattan light and limewash walls.'},
-  {id:'t2',name:'Bouclé in the lobby',up:'',img:7,ids:[7,10,18,19,22],copy:'Ivory and grey bouclé moved from living rooms into lobbies and model homes. It reads soft in photos and warm in daylight.'},
-  {id:'t3',name:'Rattan over the bar',up:'',img:12,ids:[12,8,21,15,24],copy:'Woven pendants hung low over counters and bar tops. Coffee shops are using them to make a narrow room feel tall.'},
+  {id:'t1',name:'Cognac channels',img:2,ids:[2,5,6,17,9,21],copy:'Channel tufting in cognac leather and velvet is showing up across café banquettes and hotel lounges. Designers are pairing it with rattan light and limewash walls.'},
+  {id:'t2',name:'Bouclé in the lobby',img:7,ids:[7,10,18,19,22],copy:'Ivory and grey bouclé moved from living rooms into lobbies and model homes. It reads soft in photos and warm in daylight.'},
+  {id:'t3',name:'Rattan over the bar',img:12,ids:[12,8,21,15,24],copy:'Woven pendants hung low over counters and bar tops. Coffee shops are using them to make a narrow room feel tall.'},
 ];
 
 const BOARD_SEED = [{id:'b1',title:'Saved pieces',secret:true,collab:0,sections:[],pins:[],t:1}];
 
-const TRAY_SEED = {active:'p1',taxExempt:false,projects:[{id:'p1',name:'My first project',target:20,zones:['Main room'],items:[]}]};
+const TRAY_SEED = {active:'p1',projects:[{id:'p1',name:'My first project',target:20,zones:['Main room'],items:[]}]};
 
 
 /* ================= utils ================= */
@@ -163,9 +163,8 @@ function Header({ctx}){
         <span><b style=${{fontWeight:500}}>${SPACES[k].label}</b><small>${SPACES[k].lede.split('.')[0]}</small></span></button>`)}</div>`}
     </div>
     <a className="site-out hide-sm" href="https://www.louiemae.com" title="Louie Mae, our retail site for your home">Louie Mae retail ${I('arrow',{width:14})}</a>
-    <button className="ib hide-sm" title="Studio" aria-label="Studio" onClick=${()=>ctx.go('studio')}>${I('brush')}</button>
     <button className="ib tray-btn" id="trayBtn" title="Project tray" aria-label="Open project tray" onClick=${()=>ctx.setTray(true)}>${I('tray')}${ctx.trayCount>0&&html`<span className="badge">${ctx.trayCount}</span>`}</button>
-    ${ctx.me.signedIn?html`<button className="hide-sm" onClick=${()=>ctx.go('profile')} aria-label="Your profile"><span className="avatar">${(ctx.me.businessName||ctx.me.displayName||'?')[0].toUpperCase()}</span></button>`:html`<button className="btn btn-line btn-sm hide-sm" onClick=${()=>ctx.go('welcome')}>Sign in</button>`}
+    ${ctx.me.signedIn?html`<button type="button" className="top-avatar hide-sm" onClick=${()=>ctx.go('profile')} aria-label="Your profile" title="Your profile"><span className="avatar">${(ctx.me.businessName||ctx.me.displayName||'?')[0].toUpperCase()}</span></button>`:html`<button className="btn btn-line btn-sm hide-sm" onClick=${()=>ctx.go('welcome')}>Sign in</button>`}
     <button className="ib" title="Menu" aria-label="Open menu" data-modal-return-focus onClick=${()=>ctx.setMenu(true)}>${I('menu')}</button>
   </div></header>`;
 }
@@ -1016,7 +1015,7 @@ function Discover({ctx}){
 function Trend({ctx}){
   const t=TRENDS.find(x=>x.id===ctx.trend)||TRENDS[0];
   return html`<main className="wrap">
-    <div className="ph-head"><div><button className="btn btn-line btn-sm" onClick=${()=>ctx.go('discover')}>${I('back',{width:15})} Discover</button><span className="eyebrow" style=${{marginTop:20}}>Trend · ${t.up} this month (sample)</span><h1><em>${t.name}</em></h1><p className="mute" style=${{maxWidth:'60ch',marginTop:14,fontSize:16}}>${t.copy}</p></div>
+    <div className="ph-head"><div><button className="btn btn-line btn-sm" onClick=${()=>ctx.go('discover')}>${I('back',{width:15})} Discover</button><span className="eyebrow" style=${{marginTop:20}}>Curated trend</span><h1><em>${t.name}</em></h1><p className="mute" style=${{maxWidth:'60ch',marginTop:14,fontSize:16}}>${t.copy}</p></div>
       <div className="row"><button className="btn btn-ink" onClick=${()=>ctx.toStudio(t.ids.slice(0,5),t.name)}>${I('brush',{width:16})} Build with this trend</button></div></div>
     <div className="filters"><span className="mono mute">Related searches</span>${TRENDS.filter(x=>x!==t).map(x=>html`<button key=${x.id} className="chip" onClick=${()=>ctx.setTrend(x.id)}>${x.name}</button>`)}</div>
     <${Wall} items=${t.ids.map(byId)} ctx=${ctx}/>
@@ -1115,7 +1114,7 @@ function IndexMenu({ctx}){
           ${spaces&&html`<div className="ix-chips" role="group" aria-label="Furnishing">${SPACE_KEYS.map(k=>html`<button key=${k} className=${k===ctx.space?'on':''} aria-pressed=${k===ctx.space} onClick=${()=>{ctx.setSpace(k);setSpaces(false)}}>${SPACES[k].label}</button>`)}</div>`}
           ${ctx.me.verified
             ?html`<div className="ix-row"><button className="ix-acctlink" onClick=${()=>run(()=>ctx.go('trade'))}><b>Trade account</b><small>Verified · show prices as</small></button><div className="ix-seg" role="group" aria-label="Show prices as"><button className=${ctx.mode==='trade'?'on':''} onClick=${()=>ctx.setMode('trade')}>Trade</button><button className=${ctx.mode==='retail'?'on':''} onClick=${()=>ctx.setMode('retail')}>Retail</button></div></div>`
-            :html`<button className="ix-row ix-trade" onClick=${()=>run(()=>ctx.go('trade'))}><span><b>${ctx.me.tradeStatus==='pending'?'Trade application in review':'Apply for trade pricing'}</b><small>25% off retail for verified businesses</small></span>${I('arrow',{width:14})}</button>`}
+            :html`<button className="ix-row ix-trade" onClick=${()=>run(()=>ctx.go('trade'))}><span><b>${ctx.me.tradeStatus==='pending'?'Trade application in review':'Apply for trade pricing'}</b><small>Trade pricing on eligible pieces for verified businesses</small></span>${I('arrow',{width:14})}</button>`}
         </div>
         <a className="ix-retail" href="https://www.louiemae.com" title="Louie Mae, our retail site for your home">Shopping for your home? Louie Mae retail ${I('arrow',{width:13})}</a>
         ${ctx.recent.length>0&&html`<div className="ix-recent"><span>Recently viewed</span><div>${ctx.recent.slice(0,4).map(id=>html`<button key=${id} onClick=${()=>{close();ctx.openPin(id)}} title=${byId(id).name} aria-label=${byId(id).name}><img src=${cut(id)} alt=""/></button>`)}</div></div>`}
@@ -1215,8 +1214,8 @@ function PinDetail({ctx}){
           <span className="pp-lbl">Finish</span>
           <div className="row" style=${{flexWrap:'wrap',gap:8}}>
             <span className="pp-swatch on"><i style=${{background:p.tone}}></i>${MAT[p.mat]} · as shown</span>
-            <button className="pp-swatch" onClick=${()=>ctx.toast('COM request noted. We confirm feasibility and yardage with your quote.')}><i style=${{background:'repeating-linear-gradient(45deg,#ccc 0 3px,#eee 3px 6px)'}}></i>Customer's own material</button>
           </div>
+          <p className="help">Using customer's own material? Describe the fabric in your quote's note to the House team, and we confirm feasibility and yardage with your final quote.</p>
           <button className="lnk" onClick=${()=>ctx.go('sourcing')}>Need a different size, finish or piece? Request sourcing</button>
         </div>
 
@@ -1236,7 +1235,7 @@ function PinDetail({ctx}){
             <select className="field" aria-label="Area" value=${Z} onChange=${e=>{if(e.target.value==='__new'){const n=prompt('Name the new area, e.g. Patio or Bar');if(n&&n.trim()){ctx.addZone(P.id,n.trim());setZone(n.trim())}return}setZone(e.target.value)}}>${P.zones.map(z=>html`<option key=${z}>${z}</option>`)}<option value="__new">+ New area…</option></select>
           </div>
           <button ref=${addRef} className="btn btn-ink btn-lg pp-add" onClick=${e=>add()}>${I('tray',{width:18})} Add ${qty>1?qty+' ':''}to ${P.name}</button>
-          <div className="pp-tier"><div className="ix-meter"><i style=${{width:'0%'}}></i></div><span>${tierLine(after,P.name)}</span></div>
+          <div className="pp-tier"><span>${tierLine(after,P.name)}</span></div>
           <div className="row pp-acts">
             <span style=${{position:'relative'}}><button className="btn btn-line btn-sm" aria-haspopup="dialog" aria-expanded=${Boolean(save)} onClick=${event=>setSave(save?null:event.currentTarget)}>${I('pin',{width:15})} Save</button>${save&&html`<${SaveMenu} ctx=${ctx} pid=${p.id} product=${p} align="left" onDone=${()=>setSave(null)} returnFocus=${save}/>`}</span>
             <button className="btn btn-line btn-sm" disabled=${!has(p.id)} title=${!has(p.id)?"Studio is unavailable for this saved product":undefined} onClick=${()=>ctx.toStudio([{pid:p.id,lid:p.lid,vid:p.vid}])}>${I('brush',{width:15})} Studio</button>
@@ -1562,7 +1561,7 @@ function Tray({ctx,open=true}){
         ${proj.zones.map(z=>{const zi=items.filter(i=>i.zone===z);if(!zi.length)return null;return html`<div key=${z} className="tv-review"><b>${z}</b><span>${zi.map(i=>`${i.qty} × ${i.p.name}`).join(' · ')}</span></div>`})}
         <div className="tv-review"><b>Delivery</b><span>${{asap:'As soon as ready',date:'Scheduled'+(del.date?' for '+del.date:''),split:'Ship as available'}[del.when]} · ${{white:'White glove',threshold:'Threshold',dock:'Commercial dock'}[del.recv]}</span></div>
         <div className="tv-review"><b>Ship to</b><span>${[del.business,del.line1,[del.city,del.state,del.postal].filter(Boolean).join(' ')].filter(Boolean).join(', ')} · ${del.name}${del.phone?' · '+del.phone:''}</span></div><div className="tv-review"><b>Pricing</b><span>${ctx.me.verified?'Trade, confirmed on our server':'Retail. Verified trade accounts get trade pricing.'}</span></div>
-        <div className="tv-review"><b>Tax</b><span>${tray.taxExempt?'Exempt, certificate on file':'Sales tax calculated on the final quote'}</span></div>
+        <div className="tv-review"><b>Tax</b><span>${ctx.me.taxExemptApproved===true?'Exempt, certificate on file':'Sales tax calculated on the final quote'}</span></div>
         
         <div><label className="lbl" htmlFor="tv-team">Note to the House team</label><textarea id="tv-team" className="field" rows="3" placeholder="Opening date, finish questions, anything we should know" value=${del.teamNote} onInput=${e=>setDel({...del,teamNote:e.target.value})}></textarea></div>
       </div>`}
@@ -1580,13 +1579,13 @@ function Tray({ctx,open=true}){
           <div className="meter" style=${{marginTop:8}}><i style=${{width:Math.min(100,seats/proj.target*100)+'%'}}></i></div>
           <p className="help">${seats>=proj.target?'Every planned seat has a piece.':`${proj.target-seats} seats to go.`}</p></div>
         ${palette.length>0&&html`<div><span className="st-h">Material palette</span><div className="palette" style=${{marginTop:8}}>${palette.map(x=>html`<i key=${x.c} style=${{background:x.c,flex:x.w}}></i>`)}</div></div>`}
-        ${!v2&&ctx.mode==='trade'&&html`<div className="tv-tier ${tierOn?'on':''}"><span className="st-h">Project pricing</span><div className="ix-meter"><i style=${{width:'0%'}}></i></div><p>${tierLine(trade)}</p></div>`}
+        ${!v2&&ctx.mode==='trade'&&html`<div className="tv-tier ${tierOn?'on':''}"><span className="st-h">Project pricing</span><p>${tierLine(trade)}</p></div>`}
         <div>
           <div className="sumrow"><span>Retail subtotal</span><span>${fmt(retail,true)}</span></div>
           ${ctx.mode==='trade'&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Trade savings</span><span>−${fmt(retail-trade,true)}</span></div>`}
           ${tierOn&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Project pricing · ${pct(tier.rate)}</span><span>−${fmt(tierSave,true)}</span></div>`}
           <div className="sumrow"><span>Delivery</span><span>On final quote</span></div>
-          <div className="sumrow"><span>Sales tax</span><span>${tray.taxExempt?'Exempt':'On final quote'}</span></div>
+          <div className="sumrow"><span>Sales tax</span><span>${ctx.me.taxExemptApproved===true?'Exempt':'On final quote'}</span></div>
           ${!v2&&credit?.balanceCents>0&&html`<label className="sumrow" style=${{cursor:'pointer'}}><span><input type="checkbox" checked=${useCredit} onChange=${e=>setUseCredit(e.target.checked)} style=${{marginRight:8}}/>Use my ${fmt(credit.balanceCents/100,true)} credit</span><span>${useCredit?'−'+fmt(Math.min(credit.balanceCents/100,sub),true):''}</span></label>`}
           <div className="sumrow total"><span>Merchandise estimate</span><span>${missing.length?ctx.projectReview:fmt(sub-(!v2&&useCredit&&credit?Math.min(credit.balanceCents/100,sub):0),true)}</span></div>
           <p className="help" style=${{marginTop:8}}>Excludes delivery and tax. We confirm your complete total before payment. ${SPLIT_MAY}</p>
@@ -2043,7 +2042,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const [space,setSpace]=useState(()=>load('space','bar'));
   const [modePref,setModePref]=useState(()=>load('mode','trade'));const mode=me.verified?modePref:'retail';const setMode=m=>{if(me.verified)setModePref(m)};
   const [boards,setBoards]=useState(()=>load('boards',BOARD_SEED));
-  const [tray,setTrayState]=useState(()=>{const t=load('tray',TRAY_SEED);const projects=(t.projects||[]).map(p=>({...p,items:(p.items||[])}));return projects.length?{...t,taxExempt:false,later:(t.later||[]),projects,active:projects.some(p=>p.id===t.active)?t.active:projects[0].id}:TRAY_SEED});
+  const [tray,setTrayState]=useState(()=>{const t=load('tray',TRAY_SEED);const projects=(t.projects||[]).map(p=>({...p,items:(p.items||[])}));return projects.length?{...t,later:(t.later||[]),projects,active:projects.some(p=>p.id===t.active)?t.active:projects[0].id}:TRAY_SEED});
   // Collages saved before they carried ids get one as they load, so autosave updates them in place.
   const withIds=cs=>cs.map(c=>c.id?c:{...c,id:uid()});
   const [collages,setCollages]=useState(()=>withIds(load('collages',[])));
@@ -2066,7 +2065,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
     const push=(key,value)=>saveState({key,value}).catch(()=>{});
     // the account wins on matching ids; work from this device that the account doesn't have is kept
     const localProjects=tray.projects.filter(p=>p.items.length&&!(remote.tray?.projects||[]).some(r=>r.id===p.id));
-    if(remote.tray?.projects?.length){const projects=[...remote.tray.projects.map(p=>({...p,items:(p.items||[])})),...localProjects];const merged={...remote.tray,taxExempt:false,later:(remote.tray.later||[]),projects,active:projects.some(p=>p.id===remote.tray.active)?remote.tray.active:projects[0].id};setTrayState(merged);if(localProjects.length)push('tray',merged)}
+    if(remote.tray?.projects?.length){const projects=[...remote.tray.projects.map(p=>({...p,items:(p.items||[])})),...localProjects];const merged={...remote.tray,later:(remote.tray.later||[]),projects,active:projects.some(p=>p.id===remote.tray.active)?remote.tray.active:projects[0].id};setTrayState(merged);if(localProjects.length)push('tray',merged)}
     else if(tray.projects.some(p=>p.items.length))push('tray',tray);
     const remoteBoards=Array.isArray(remote.boards)?remote.boards:[];
     const localBoards=boards.filter(b=>b.pins.length&&!remoteBoards.some(r=>r.id===b.id));
