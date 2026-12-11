@@ -1,12 +1,23 @@
 import './forms.css';
 import { useDeliveryRequest } from './useDeliveryRequest';
-import React, { useEffect, useId, useRef, useState } from 'react';
-import DeliveryQuoteStatus from './DeliveryQuoteStatus';
+import React, { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { ErrorBoundary } from '../ErrorBoundary';
+import { loadModule } from '../../lib/moduleRecovery';
 import type { Id } from '../../convex/_generated/dataModel';
 import { customerMessage } from '../../lib/errors';
 import type { AddressIn } from '../../lib/delivery/destination';
 import { useFormValidation } from '../forms/useFormValidation';
 import { ValidationSummary } from '../forms/ValidationSummary';
+
+// Status UI loads only after a request is saved, keeping it a dynamic entry.
+const DeliveryQuoteStatus = lazy(() => loadModule(() => import('./DeliveryQuoteStatus')));
+// Same private link the status view shows, so a failed chunk load never strands a guest.
+function savedQuoteUrl(saved: { id: string; guestCapability?: string }) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('deliveryQuote', saved.id);
+  url.hash = saved.guestCapability ? `delivery-access=${saved.guestCapability}` : '';
+  return url;
+}
 
 type Props = {
   lines: { productId: string; variantId: string; packs: number }[];
@@ -61,6 +72,7 @@ export default function DeliveryQuoteRequest({
     }
     feedback.reset();
     setBusy(true);
+    void import('./DeliveryQuoteStatus').catch(() => undefined); // warm the status chunk while saving
     try {
       const payload = JSON.stringify({
         lines,
@@ -113,7 +125,21 @@ export default function DeliveryQuoteRequest({
         role="region"
         aria-label="Delivery request saved"
       >
-        <DeliveryQuoteStatus request={saved} />
+        <ErrorBoundary
+          fallback={
+            <p role="alert">
+              Your delivery request was saved (reference {saved.id}).{' '}
+              <a href={savedQuoteUrl(saved).href} className="underline" referrerPolicy="no-referrer">
+                Open your private quote link
+              </a>{' '}
+              to view its status.
+            </p>
+          }
+        >
+          <Suspense fallback={<p role="status">Delivery request saved. Loading its status…</p>}>
+            <DeliveryQuoteStatus request={saved} />
+          </Suspense>
+        </ErrorBoundary>
       </div>
     );
   return (
