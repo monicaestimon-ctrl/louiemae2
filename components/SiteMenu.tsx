@@ -115,7 +115,6 @@ export const SiteMenu: React.FC<SiteMenuProps> = ({ open, links, onClose, onNavi
               <a href="https://www.instagram.com/itslouiemae/" target="_blank" rel="noopener noreferrer" aria-label="Instagram" className="hover:text-earth transition-colors">
                 <Instagram className="w-4 h-4" />
               </a>
-              <a href="#admin" onClick={event => navigate(event, '#admin')} className="hover:text-earth transition-colors">Atelier</a>
             </div>
           </div>
         )}

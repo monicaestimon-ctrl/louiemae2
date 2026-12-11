@@ -261,12 +261,6 @@ const AppContent = () => {
         'Discover the heart behind Louie Mae — a journey of faith, craftsmanship, and calling. From artisan jewelry to curated lifestyle, every piece tells a story.';
       image = `${BASE_URL}/images/brand/fam2.png`;
       url = `${BASE_URL}/story`;
-    } else if (activePage === 'blog') {
-      title = 'Simply by Mae | Louie Mae';
-      description =
-        'Stories, inspiration, and behind-the-scenes moments from the Louie Mae journey.';
-      image = `${BASE_URL}/images/brand/blog-main-v2.png`;
-      url = `${BASE_URL}/blog`;
     } else if (activePage === 'creators') {
       title = 'Earn as a creator | Louie Mae';
       description =
@@ -298,7 +292,6 @@ const AppContent = () => {
     setMeta('meta[name="twitter:description"]', description);
     setMeta('meta[name="twitter:image"]', image);
     setMeta('meta[name="description"]', description);
-    setMeta('link[rel="canonical"]', url);
     const canonical = document.querySelector('link[rel="canonical"]');
     if (canonical) canonical.setAttribute('href', url);
   }, [activePage, siteContent.collections]);
@@ -641,15 +634,8 @@ const AppContent = () => {
                 </div>
               </div>
             </div>
-            <div className="border-t border-white/10 pt-8 flex justify-between items-center text-xs text-cream/40 uppercase tracking-[0.2em] font-medium">
+            <div className="border-t border-white/10 pt-8 flex justify-between items-center text-xs text-cream/75 uppercase tracking-[0.2em] font-medium">
               <span>© 2026 House of Louie Mae LLC.</span>
-              <button
-                onClick={() => handleNavigation('#admin')}
-                className="hover:text-bronze transition-colors flex items-center gap-1.5 border border-white/5 px-4 py-2 rounded-full hover:bg-white/5"
-              >
-                <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.6)]"></span>
-                Enter Atelier
-              </button>
             </div>
           </div>
         </footer>
