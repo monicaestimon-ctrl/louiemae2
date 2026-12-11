@@ -4,6 +4,8 @@ import { useDropPreviews, type CatalogPreviewProduct } from './useArrivalPreview
 import { useNewsletter } from '../contexts/NewsletterContext';
 import { ArrowRight, Check } from 'lucide-react';
 import { SafeImage } from './SafeImage';
+import { navigatePlainLink } from '../lib/navigation';
+import { navigateStorefront, productUrl } from '../lib/storefrontNavigation';
 
 // Collection drop configuration
 const DROP_NAME = "Consider the Lilies";
@@ -22,6 +24,9 @@ const navigateTo = (hash: string) => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 };
 
+const formatPrice = (price: number) =>
+    price.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(price) ? 0 : 2 });
+
 // Luxury Product Card with floating effects and staggered layout
 const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: number }> = ({ product, index }) => {
     // Offset every other item on desktop for a staggered editorial grid look
@@ -29,11 +34,13 @@ const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: numbe
     const offsetClass = isOffset ? "md:mt-24" : "";
 
     return (
-        <FadeIn delay={index * 150} className={`group cursor-pointer flex flex-col w-full ${offsetClass}`}>
-            <div
-                className="relative aspect-square overflow-hidden bg-stone-50 mb-6 rounded-sm shadow-sm transition-all duration-700 hover:shadow-[0_30px_60px_-15px_rgba(0,0,0,0.15)] hover:-translate-y-3"
-                onClick={() => navigateTo(`#collection/${product.collection}?cat=${encodeURIComponent(product.category)}`)}
+        <FadeIn delay={index * 150} className={`flex flex-col w-full ${offsetClass}`}>
+            <a
+                href={productUrl(product.id)}
+                onClick={event => navigatePlainLink(event, productUrl(product.id), navigateStorefront)}
+                className="group flex flex-col w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-earth"
             >
+            <div className="relative aspect-square overflow-hidden bg-stone-50 mb-6 rounded-sm shadow-sm transition-all duration-700 motion-reduce:transition-none group-hover:shadow-[0_30px_60px_-15px_rgba(0,0,0,0.15)] group-hover:-translate-y-3 motion-reduce:group-hover:translate-y-0">
                 <SafeImage
                     src={product.images[0]}
                     alt={product.name}
@@ -46,7 +53,6 @@ const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: numbe
                 {/* Information Pill ascending on hover */}
                 <div className="absolute bottom-4 left-4 right-4 translate-y-8 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500 flex justify-between items-center bg-white/90 backdrop-blur-md px-5 py-3 rounded-sm">
                     <span className="text-[10px] uppercase tracking-[0.2em] text-earth font-medium">View Piece</span>
-                    <span className="font-serif italic text-earth text-sm">${product.price}</span>
                 </div>
             </div>
 
@@ -54,8 +60,10 @@ const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: numbe
                 <h3 className="font-serif text-xl md:text-2xl text-earth leading-tight transition-colors">
                     {product.name}
                 </h3>
-                <p className="text-earth/60 text-[10px] uppercase tracking-[0.2em] mt-3">{product.category}</p>
+                <p className="text-muted-earth text-[10px] uppercase tracking-[0.2em] mt-3">{product.category}</p>
+                <p className="font-serif italic text-earth text-sm mt-2">{formatPrice(product.price)}</p>
             </div>
+            </a>
         </FadeIn>
     );
 };
@@ -81,11 +89,11 @@ const LuxuryCategorySection: React.FC<{
                     </div>
 
                     <h2 className="font-serif text-4xl md:text-6xl lg:text-7xl text-earth mb-4 tracking-tight italic font-light">{title}</h2>
-                    <p className="text-[10px] text-earth/50 uppercase tracking-[0.3em] leading-relaxed mb-8">{subtitle}</p>
+                    <p className="text-[10px] text-muted-earth uppercase tracking-[0.3em] leading-relaxed mb-8">{subtitle}</p>
 
                     <button
                         onClick={() => navigateTo(route)}
-                        className="group flex items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-earth/60 hover:text-earth transition-colors"
+                        className="group flex items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-muted-earth hover:text-earth transition-colors"
                     >
                         <span className="relative">
                             Explore Collection
@@ -133,7 +141,7 @@ export const NewCollectionPage: React.FC = () => {
     };
 
     return (
-        <div className="bg-[#FAF9F6] min-h-screen pt-[72px] selection:bg-stone-200">
+        <main className="bg-[#FAF9F6] min-h-screen pt-[72px] selection:bg-stone-200">
             {/* Extremely Luxury Editorial Hero */}
             <div className="relative min-h-[calc(100svh-72px)] w-full overflow-hidden bg-stone-900 flex flex-col justify-between">
                 {/* Parallax Background */}
@@ -153,13 +161,13 @@ export const NewCollectionPage: React.FC = () => {
                         </h1>
                     </FadeIn>
                     <FadeIn delay={500}>
-                        <p className="font-sans text-white/70 text-xs md:text-sm uppercase tracking-[0.4em] mt-6">
+                        <p className="font-sans text-white/90 text-xs md:text-sm uppercase tracking-[0.4em] mt-6">
                             Collection
                         </p>
                     </FadeIn>
                     <FadeIn delay={700}>
-                        <p className="font-sans text-white/50 text-[10px] md:text-xs uppercase tracking-[0.3em] mt-3">
-                            Spring 2026
+                        <p className="font-sans text-white/85 text-[10px] md:text-xs uppercase tracking-[0.3em] mt-3">
+                            The Curated Edit
                         </p>
                     </FadeIn>
                 </div>
@@ -171,7 +179,7 @@ export const NewCollectionPage: React.FC = () => {
                             {DROP_TAGLINE}
                         </p>
                     </div>
-                    <button type="button" onClick={() => document.getElementById('drop-gallery')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })} className="flex min-h-11 flex-col items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-white/80 hover:text-white focus-visible:outline focus-visible:outline-offset-4">
+                    <button type="button" onClick={() => document.getElementById('drop-gallery')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })} className="flex min-h-11 flex-col items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-white/90 hover:text-white focus-visible:outline focus-visible:outline-offset-4">
                         <span aria-hidden="true" className="w-px h-8 bg-gradient-to-b from-white/10 to-white/60" />
                         Scroll to discover
                     </button>
@@ -190,8 +198,8 @@ export const NewCollectionPage: React.FC = () => {
 
             {/* Collection Gallery Sections */}
             <div id="drop-gallery" className="scroll-mt-24 pb-20 md:pb-32 bg-gradient-to-b from-[#FAF9F6] to-white">
-                {isCatalogLoading && <p role="status" className="py-10 text-center text-earth/60">Loading the collection…</p>}
-                {unavailable && <p role="status" className="py-10 text-center text-earth/60">The collection is temporarily unavailable. Please check back shortly.</p>}
+                {isCatalogLoading && <p role="status" className="py-10 text-center text-muted-earth">Loading the collection…</p>}
+                {unavailable && <p role="status" className="py-10 text-center text-muted-earth">The collection is temporarily unavailable. Please check back shortly.</p>}
                 {CATEGORY_SECTIONS.map((section) => (
                     <LuxuryCategorySection
                         key={section.id}
@@ -220,8 +228,8 @@ export const NewCollectionPage: React.FC = () => {
                         <div className="absolute top-0 left-0 w-full h-[1px] bg-gradient-to-r from-transparent via-white/30 to-transparent" />
 
                         <div className="text-center mb-12">
-                            <h2 className="font-serif text-5xl md:text-6xl text-white mb-6 tracking-tight">Never Miss<br /><span className="italic text-white/80 font-light">a Drop</span></h2>
-                            <p className="text-[10px] md:text-xs text-white/60 uppercase tracking-[0.2em] leading-relaxed max-w-md mx-auto">
+                            <h2 className="font-serif text-5xl md:text-6xl text-white mb-6 tracking-tight">Never Miss<br /><span className="italic text-white/90 font-light">a Drop</span></h2>
+                            <p className="text-[10px] md:text-xs text-white/90 uppercase tracking-[0.2em] leading-relaxed max-w-md mx-auto">
                                 Join the inner circle. Receive 24-hour early access to curated drops before they open to the public.
                             </p>
                         </div>
@@ -232,7 +240,7 @@ export const NewCollectionPage: React.FC = () => {
                                     <Check className="w-6 h-6 text-white" />
                                 </div>
                                 <h3 className="font-serif text-3xl md:text-4xl text-white mb-3">Welcome In.</h3>
-                                <p className="text-[10px] text-white/50 uppercase tracking-[0.2em]">Your early access is secured.</p>
+                                <p className="text-[10px] text-white/85 uppercase tracking-[0.2em]">Your early access is secured.</p>
                             </FadeIn>
                         ) : (
                             <form onSubmit={handleVipSignup} className="space-y-10">
@@ -244,7 +252,7 @@ export const NewCollectionPage: React.FC = () => {
                                             value={firstName}
                                             onChange={(e) => setFirstName(e.target.value)}
                                             placeholder="First Name" aria-label="First name" autoComplete="given-name"
-                                            className="w-full bg-transparent border-b border-white/20 pb-3 text-lg text-white placeholder:text-white/30 focus:outline-none focus:border-white transition-colors"
+                                            className="w-full bg-transparent border-b border-white/20 pb-3 text-lg text-white placeholder:text-white/80 focus:outline-none focus:border-white transition-colors"
                                         />
                                     </div>
                                     <div className="relative group">
@@ -254,7 +262,7 @@ export const NewCollectionPage: React.FC = () => {
                                             onChange={(e) => setEmail(e.target.value)}
                                             placeholder="Email Address" aria-label="Email address" autoComplete="email"
                                             required
-                                            className="w-full bg-transparent border-b border-white/20 pb-3 text-lg text-white placeholder:text-white/30 focus:outline-none focus:border-white transition-colors"
+                                            className="w-full bg-transparent border-b border-white/20 pb-3 text-lg text-white placeholder:text-white/80 focus:outline-none focus:border-white transition-colors"
                                         />
                                     </div>
                                 </div>
@@ -266,7 +274,7 @@ export const NewCollectionPage: React.FC = () => {
                                 >
                                     {signupStatus === 'loading' ? 'Requesting Access...' : 'Request Early Access'}
                                 </button>
-                                <p className="text-[9px] text-center text-white/30 uppercase tracking-[0.2em] pt-4">
+                                <p className="text-[10px] text-center text-white/85 uppercase tracking-[0.2em] pt-4">
                                     A quiet, curated inbox experience.
                                 </p>
                             </form>
@@ -274,7 +282,7 @@ export const NewCollectionPage: React.FC = () => {
                     </div>
                 </FadeIn>
             </section>
-        </div>
+        </main>
     );
 };
 
