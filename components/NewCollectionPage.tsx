@@ -51,7 +51,7 @@ const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: numbe
                 <div className="absolute inset-0 bg-stone-900/0 group-hover:bg-stone-900/10 transition-colors duration-500" />
 
                 {/* Information Pill ascending on hover */}
-                <div className="absolute bottom-4 left-4 right-4 translate-y-8 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500 flex justify-between items-center bg-white/90 backdrop-blur-md px-5 py-3 rounded-sm">
+                <div className="absolute bottom-4 left-4 right-4 translate-y-8 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:translate-y-0 group-focus-visible:opacity-100 transition-all duration-500 motion-reduce:transition-none flex justify-center items-center bg-white/90 backdrop-blur-md px-5 py-3 rounded-sm">
                     <span className="text-[10px] uppercase tracking-[0.2em] text-earth font-medium">View Piece</span>
                 </div>
             </div>
@@ -152,7 +152,7 @@ export const NewCollectionPage: React.FC = () => {
                         backgroundAttachment: 'scroll'
                     }}
                 />
-                <div className="absolute inset-0 bg-gradient-to-b from-stone-900/30 via-stone-900/10 to-stone-900/50" />
+                <div className="absolute inset-0 bg-gradient-to-b from-stone-900/30 via-stone-900/35 to-stone-900/50" />
 
                 <div className="relative z-10 flex flex-1 flex-col items-center justify-center w-full px-6 py-20 md:py-28">
                     <FadeIn delay={300}>
@@ -223,7 +223,7 @@ export const NewCollectionPage: React.FC = () => {
                 <div className="absolute inset-0 bg-earth/40" />
 
                 <FadeIn className="relative z-10 w-full max-w-2xl mx-auto px-6">
-                    <div className="backdrop-blur-2xl bg-earth/15 border border-white/10 p-6 sm:p-10 md:p-16 rounded-[2rem] shadow-2xl relative overflow-hidden">
+                    <div className="backdrop-blur-2xl bg-earth/70 border border-white/10 p-6 sm:p-10 md:p-16 rounded-[2rem] shadow-2xl relative overflow-hidden">
                         {/* Subtle light effect inside the card */}
                         <div className="absolute top-0 left-0 w-full h-[1px] bg-gradient-to-r from-transparent via-white/30 to-transparent" />
 
