@@ -1,7 +1,7 @@
 import { expiredWebhookRows } from './webhookExpiryMaintenance';
 import { catalogPageOptions } from '../lib/catalogPagination';
 import { v } from "convex/values";
-import { mutation, query } from "./functions";
+import { internalMutation, mutation, query } from "./functions";
 import { requireCjAdminIdentity } from "./cjAdminAccess";
 
 import type { QueryCtx } from './_generated/server';
@@ -234,6 +234,59 @@ export const cleanup = mutation({
                 inventoryPollRuns: pollRuns.length,
                 sourcingWorkerRuns: sourcingRuns.length,
                 aiRequestUsage: aiRequestUsage.length,
+            },
+        };
+    },
+});
+
+/**
+ * Scheduled bounded lifecycle cleanup across ephemeral operational tables.
+ * Deletes at most `limit` (default/max 100) expired rows per table and compacts
+ * expired model diagnostics on descriptionAudits while preserving all supplier
+ * source snapshots, unfinished batch reviews, and webhook records.
+ */
+export const cleanupExpiredScheduled = internalMutation({
+    args: {
+        now: v.optional(v.number()),
+        limit: v.optional(v.number()),
+    },
+    handler: async (ctx, args) => {
+        const now = cleanupCutoff(args.now);
+        const limit = clampLimit(args.limit ?? 100, 100);
+        const [workerRuns, pollRuns, aiRequestUsage, expiredPayloads, audits] = await Promise.all([
+            ctx.db.query("cjWorkerRuns").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).take(limit),
+            ctx.db.query("cjInventoryPollRuns").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).take(limit),
+            ctx.db.query("aiRequestUsage").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).take(limit),
+            ctx.db.query("batchImportPayloads").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).take(limit),
+            ctx.db.query("descriptionAudits").withIndex("by_debug_expiry", q => q.gt("debugExpiresAt", 0).lt("debugExpiresAt", now)).take(limit),
+        ]);
+
+        const payloads = await disposableImportPayloads(ctx, expiredPayloads);
+        const auditsToCompact = audits.filter(audit => !audit.compactedAt);
+
+        for (const run of workerRuns) await ctx.db.delete(run._id);
+        for (const run of pollRuns) await ctx.db.delete(run._id);
+        for (const usage of aiRequestUsage) await ctx.db.delete(usage._id);
+        for (const payload of payloads) await ctx.db.delete(payload._id);
+        for (const audit of auditsToCompact) {
+            await ctx.db.patch(audit._id, {
+                // Preserve sourceSnapshot, normalizedFacts, and finalDescription;
+                // only clear expired model diagnostic blobs.
+                generatedDraft: undefined,
+                rawModelResponse: undefined,
+                compactedAt: now,
+            });
+        }
+
+        return {
+            deleted: {
+                cjWorkerRuns: workerRuns.length,
+                cjInventoryPollRuns: pollRuns.length,
+                aiRequestUsage: aiRequestUsage.length,
+                batchImportPayloads: payloads.length,
+            },
+            compacted: {
+                descriptionAudits: auditsToCompact.length,
             },
         };
     },

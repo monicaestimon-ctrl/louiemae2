@@ -63,4 +63,13 @@ describe('persistent waitlist intake', () => {
     await expect((list as any)._handler(ctx,{paginationOpts:{numItems:10,cursor:null}})).rejects.toThrow('Unauthorized');
     await expect((unsubscribe as any)._handler(ctx,{id:'1'})).rejects.toThrow('Unauthorized');
   });
+  it('triggers immediate Klaviyo dispatch via scheduler on signup when Klaviyo waitlist is enabled', async () => {
+    vi.stubEnv('KLAVIYO_PRIVATE_API_KEY', 'pk_test');
+    vi.stubEnv('KLAVIYO_WAITLIST_LIST_ID', 'list_123');
+    vi.stubEnv('KLAVIYO_WAITLIST_ENABLED', 'true');
+    const { ctx } = database();
+    await (register as any)._handler(ctx, args);
+    expect(ctx.scheduler.runAfter).toHaveBeenCalledTimes(2);
+    expect(ctx.scheduler.runAfter).toHaveBeenCalledWith(0, expect.anything(), {});
+  });
 });

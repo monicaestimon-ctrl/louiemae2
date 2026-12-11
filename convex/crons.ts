@@ -11,6 +11,9 @@ const monitoringEnabled = process.env.BACKGROUND_MONITORING_ENABLED === 'true';
 const catalogFreshnessEnabled = process.env.CATALOG_FRESHNESS_ENABLED === undefined
   ? monitoringEnabled
   : process.env.CATALOG_FRESHNESS_ENABLED === 'true';
+// CJ sourcing & inventory workers default OFF while launch focuses on Ashcroft/Zuo.
+// Set CJ_WORKERS_ENABLED=true explicitly when CJ operations resume.
+const cjWorkersEnabled = process.env.CJ_WORKERS_ENABLED === 'true';
 
 // Only summaries whose 48-hour pending threshold is due are revisited.
 if (monitoringEnabled) crons.interval('refresh-due-product-health', { minutes: 5 }, internal.productHealth.refreshDue, {});
@@ -21,32 +24,33 @@ if (catalogFreshnessEnabled) crons.interval('refresh-catalog-freshness', { hours
 // v2 checkout: expired intents release their holds; verified payment events never wait unprocessed.
 crons.interval('expire-checkout-intents', { minutes: 15 }, internal.ordCheckout.expireStale, {});
 crons.interval('recover-payment-events', { minutes: 5 }, internal.ordPayments.recoverBacklog, {});
-crons.interval('recover-delivery-tax-reporting', { minutes: 5 }, internal.dlvTax.recoverTransactions, {});
-crons.interval('recover-notification-outbox', { minutes: 5 }, internal.sysNotify.recover, {});
+crons.interval('recover-delivery-tax-reporting', { minutes: 15 }, internal.dlvTax.recoverTransactions, {});
+crons.interval('recover-notification-outbox', { minutes: 15 }, internal.sysNotify.recover, {});
 crons.interval('purge-delivery-observations', { hours: 1 }, internal.dlvTelemetry.purge, {});
 // Retention continues when optional field collection is disabled.
 crons.interval('purge-field-quality-observations', { hours: FIELD_PURGE_INTERVAL_HOURS }, internal.qualityTelemetry.purge, {});
-crons.interval('expire-delivery-quotes', { minutes: 5 }, internal.dlvQuoteLifecycle.expire, {});
+crons.interval('expire-delivery-quotes', { hours: 1 }, internal.dlvQuoteLifecycle.expire, {});
 
-// v2 tiers: recompute once a day at 00:15 America/Chicago (the handler checks local time, so DST is handled).
-crons.cron('tier-daily-chicago', '15 * * * *', internal.prgTiers.dailyTick, {});
+// v2 tiers: recompute once a day at 00:15 America/Chicago (05:15 UTC CDT / 06:15 UTC CST).
+crons.cron('tier-daily-chicago', '15 5,6 * * *', internal.prgTiers.dailyTick, {});
 
 // v2 ledger: clear commission 30 days after payment, settle business-referral awards, and run
 // payouts (the handlers do nothing unless PAYOUT_EXECUTION_ENABLED is the only payout route).
 crons.interval('clear-commissions-v2', { hours: 1 }, internal.ldgCommissions.clearDue, {});
 crons.interval('settle-credit-awards-v2', { hours: 1 }, internal.ldgCredits.awardDue, {});
-crons.cron('payout-run-chicago', '0 * * * *', internal.ldgPayoutActions.tick, {});
+// Runs at 09:00 America/Chicago (14:00 UTC CDT / 15:00 UTC CST); handler checks local day and window.
+crons.cron('payout-run-chicago', '0 14,15 * * *', internal.ldgPayoutActions.tick, {});
 crons.interval('reconcile-uncertain-payouts', { hours: 1 }, internal.ldgPayoutActions.reconcileUncertain, {});
 
 // v2 monitoring: alerts for backlog, duplicate money events, payout exceptions and missed jobs.
-crons.interval('v2-alerts', { minutes: 5 }, internal.sysAlerts.check, {});
+crons.interval('v2-alerts', { minutes: 30 }, internal.sysAlerts.check, {});
 
 // v2 cutover: once v2 payouts are the active route, legacy commissions are mirrored into the v2 ledger.
 crons.interval('sync-legacy-ledger', { hours: 1 }, internal.v2Migrations.syncLegacyLedgerPage, {});
 
-// Persist signups first; process/recover the bounded marketing queue separately.
-crons.interval('sync-klaviyo-waitlist', { minutes: 1 }, internal.klaviyoWaitlist.dispatch, {});
-crons.interval('reconcile-klaviyo-consent', { minutes: 15 }, internal.klaviyoWaitlistWorker.reconcileConsent, { cursor: null });
+// Persist signups first; immediate dispatch runs via scheduler on insert, and this cron recovers retries.
+crons.interval('sync-klaviyo-waitlist', { minutes: 10 }, internal.klaviyoWaitlist.dispatch, {});
+crons.interval('reconcile-klaviyo-consent', { hours: 1 }, internal.klaviyoWaitlistWorker.reconcileConsent, { cursor: null });
 
 // House of Louie Mae: partner commissions on paid retail projects, clearing and referral credit.
 crons.interval('reconcile-house-partners', { hours: 1 }, internal.holmPartners.reconcile, {});
@@ -68,16 +72,16 @@ crons.interval(
 );
 
 // Backfill legacy pending products into the durable sourcing queue in bounded pages.
-crons.interval(
+if (cjWorkersEnabled) crons.interval(
     "backfill-cj-sourcing-jobs",
-    { minutes: 1 },
+    { hours: 1 },
     internal.cjSourcingJobs.backfillLegacyPendingJobs,
     { limit: 25 }
 );
 
 // Lease and schedule a bounded set of due sourcing jobs. Provider I/O runs in
 // independent actions so one slow product cannot time out or starve the queue.
-crons.interval(
+if (cjWorkersEnabled) crons.interval(
     "dispatch-cj-sourcing-jobs",
     { minutes: 1 },
     internal.cjSourcingJobs.dispatchDueJobs,
@@ -87,13 +91,13 @@ crons.interval(
 // Recover webhook claims abandoned by an action timeout or platform restart.
 crons.interval(
     "recover-stale-cj-webhooks",
-    { minutes: 5 },
+    { hours: 1 },
     internal.cjHelpers.recoverStaleWebhookProcessing,
     { limit: 20 }
 );
 
 // Refresh CJ inventory in small batches so free/low-tier CJ API limits are respected.
-crons.interval(
+if (cjWorkersEnabled) crons.interval(
     "sync-cj-inventory",
     { minutes: 30 },
     internal.cjDropshipping.refreshProductInventory,
@@ -102,5 +106,6 @@ crons.interval(
 
 // Check each approved product about daily, in bounded batches with shared CJ throttling.
 if (monitoringEnabled) crons.interval('monitor-cj-pricing', { minutes: 15 }, internal.cjPricingReview.dispatchMonitor, {});
-crons.interval('delivery-request-retention', { minutes: 1 }, internal.dlvPerimeter.purge, {});
+crons.interval('delivery-request-retention', { hours: 1 }, internal.dlvPerimeter.purge, {});
+crons.interval('data-lifecycle-cleanup', { hours: 6 }, internal.dataLifecycle.cleanupExpiredScheduled, {});
 export default crons;

@@ -1,4 +1,4 @@
-// Monitoring and alerts (spec S39, v2 §25). Every 5 minutes: expired Zuo (24h) and Ashcroft
+// Monitoring and alerts (spec S39, v2 §25). Every 30 minutes: expired Zuo (24h) and Ashcroft
 // (72h) stock feeds, checkout/payment webhook errors, duplicate financial events, a webhook
 // backlog older than 15 minutes, Stripe payout failures/exceptions, a missed daily tier job and
 // any negative modeled contribution on a published variant open an alert (deduplicated) and
@@ -22,6 +22,9 @@ export type Alert = { key: string; title: string; detail: string };
 
 const ZUO_STOCK_DEFAULT_MAX_HOURS = 24;
 const ASHCROFT_STOCK_MAX_MS = 72 * 3_600_000;
+const MAX_ALERT_PUBLISHED_PRODUCTS = 50;
+const MAX_ALERT_VARIANTS = 100;
+const MAX_ASHCROFT_LISTING_SCAN = 50;
 
 async function sumMetric(ctx: Ctx, name: string, hours: number) {
   const now = Date.now();
@@ -81,14 +84,45 @@ export async function evaluateAlerts(ctx: Ctx, now = Date.now()): Promise<Alert[
   const zuoMaxMs = zuoMaxHours * 3_600_000;
   let expiredZuoVariants = 0;
   let oldestZuoExpiry: number | null = null;
-  const published = await ctx.db.query('catProductMeta').withIndex('by_stage', (q) => q.eq('stage', 'published')).take(300);
+  let checkedVariants = 0;
+  const published = await ctx.db
+    .query('catProductMeta')
+    .withIndex('by_stage', (q) => q.eq('stage', 'published'))
+    .take(MAX_ALERT_PUBLISHED_PRODUCTS);
   for (const m of published) {
-    for (const cv of await ctx.db.query('catVariants').withIndex('by_product', (q) => q.eq('productId', m.productId)).collect()) {
-      const s = await ctx.db.query('catScenarioResults').withIndex('by_variant_computed', (q) => q.eq('variantId', cv._id)).order('desc').first();
-      const direct = s?.scenarios.find((x) => x.name === 'retail_direct');
-      if (direct && direct.contributionMinor < 0) alerts.push({ key: `negative_contribution_${cv._id}`, title: 'Negative contribution on a published variant', detail: `${m.louieMaeName} (${cv.supplierSku}) contributes ${direct.contributionMinor} cents at its current price` });
+    const remaining = MAX_ALERT_VARIANTS - checkedVariants;
+    if (remaining <= 0) break;
+    const variants = await ctx.db
+      .query('catVariants')
+      .withIndex('by_product', (q) => q.eq('productId', m.productId))
+      .take(remaining);
+    checkedVariants += variants.length;
+    const variantChecks = await Promise.all(
+      variants.map(async (cv) => {
+        const scenario = await ctx.db
+          .query('catScenarioResults')
+          .withIndex('by_variant_computed', (q) => q.eq('variantId', cv._id))
+          .order('desc')
+          .first();
+        const rev =
+          cv.fulfillmentRoute === 'manual_dealer_zuo' &&
+          cv.availability !== 'discontinued' &&
+          cv.currentStockRevisionId
+            ? await ctx.db.get(cv.currentStockRevisionId)
+            : null;
+        return { cv, scenario, rev };
+      })
+    );
+    for (const { cv, scenario, rev } of variantChecks) {
+      const direct = scenario?.scenarios.find((x) => x.name === 'retail_direct');
+      if (direct && direct.contributionMinor < 0) {
+        alerts.push({
+          key: `negative_contribution_${cv._id}`,
+          title: 'Negative contribution on a published variant',
+          detail: `${m.louieMaeName} (${cv.supplierSku}) contributes ${direct.contributionMinor} cents at its current price`,
+        });
+      }
       if (cv.fulfillmentRoute === 'manual_dealer_zuo' && cv.availability !== 'discontinued') {
-        const rev = cv.currentStockRevisionId ? await ctx.db.get(cv.currentStockRevisionId) : null;
         const observedAt = rev?.observedAt ?? cv.availabilityObservedAt ?? null;
         const expiresAt = rev
           ? Math.min(rev.observedAt + zuoMaxMs, rev.validUntil ?? Infinity)
@@ -125,10 +159,12 @@ export async function evaluateAlerts(ctx: Ctx, now = Date.now()): Promise<Alert[
     const retailListings = await ctx.db
       .query('commerceListings')
       .withIndex('by_channel_published', (q) => q.eq('channel', 'retail').eq('published', true))
-      .take(200);
-    for (const listing of retailListings) {
-      const product = await ctx.db.get(listing.productId);
-      if (product?.provider === 'ashcroft') {
+      .take(MAX_ASHCROFT_LISTING_SCAN);
+    for (let i = 0; i < retailListings.length; i += 10) {
+      const products = await Promise.all(
+        retailListings.slice(i, i + 10).map((listing) => ctx.db.get(listing.productId))
+      );
+      if (products.some((product) => product?.provider === 'ashcroft')) {
         alerts.push({
           key: 'stock_feed_expired_ashcroft',
           title: 'Ashcroft stock feed missing (72h limit)',
