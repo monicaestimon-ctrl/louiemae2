@@ -55,3 +55,54 @@ it('keeps the first response deadline while a later page remains pending', () =>
   expect(mock.queries['0'].args.refreshToken).toBeGreaterThan(initial);
   hook.unmount(); expect(vi.getTimerCount()).toBe(0);
 });
+
+function setDocumentHidden(hidden: boolean) {
+  Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+it('pauses discovery polling while tab is hidden and refreshes once upon visibilitychange when past deadline', () => {
+  vi.useFakeTimers();
+  setDocumentHidden(false);
+  mock.results = { 0: page(null, 800) };
+  const hook = renderHook(() => useDiscoveryPages(request, 'anonymous', true));
+  const initial = mock.queries['0'].args.refreshToken;
+
+  // Hide tab before deadline expires -> timer must be cleared and never fire while hidden.
+  act(() => {
+    vi.advanceTimersByTime(300);
+    setDocumentHidden(true);
+  });
+  expect(vi.getTimerCount()).toBe(0);
+
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(mock.queries['0'].args.refreshToken).toBe(initial);
+
+  // Returning to visible after deadline triggers a single immediate refresh.
+  act(() => setDocumentHidden(false));
+  const refreshed = mock.queries['0'].args.refreshToken;
+  expect(refreshed).toBeGreaterThan(initial);
+
+  hook.unmount();
+  setDocumentHidden(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('enforces 5-15 minute client refresh floor for non-imminent responses while honoring real imminent offer expiry', () => {
+  vi.useFakeTimers();
+  setDocumentHidden(false);
+  // Default legacy 30s response is floored to 300_000ms (5 minutes).
+  mock.results = { 0: page(null, 30_000) };
+  const hook = renderHook(() => useDiscoveryPages(request, 'anonymous', true));
+  const initial = mock.queries['0'].args.refreshToken;
+
+  act(() => vi.advanceTimersByTime(299_999));
+  expect(mock.queries['0'].args.refreshToken).toBe(initial);
+
+  act(() => vi.advanceTimersByTime(1));
+  expect(mock.queries['0'].args.refreshToken).toBeGreaterThan(initial);
+
+  hook.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});

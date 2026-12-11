@@ -14,31 +14,42 @@ export function useStoreCatalog(config: CollectionConfig, category: string, read
   const page = usePaginatedQuery(api.catalog.storefrontPage,
     ready ? { collection: config.id, categoryFilter, sort } : 'skip', { initialNumItems: previewLimit ?? 25 });
   const retailEnabled = ready && ['furniture', 'decor'].includes(config.id);
-  const retail = usePaginatedQuery(api.retailLaunch.storefrontPage, retailEnabled ? {} : 'skip', { initialNumItems: 100 });
+  const retailArgs = retailEnabled
+    ? previewLimit
+      ? { collection: config.id, limit: previewLimit }
+      : { collection: config.id }
+    : 'skip';
+  const retail = usePaginatedQuery(api.retailLaunch.storefrontPage, retailArgs, { initialNumItems: previewLimit ?? 100 });
   const { status: retailStatus, loadMore: loadMoreRetail } = retail;
-  useEffect(() => { if (retailEnabled && retailStatus === 'CanLoadMore') loadMoreRetail(100); }, [retailEnabled, retailStatus, loadMoreRetail]);
+  useEffect(() => {
+    // Bounded previews (e.g. homepage 6-card rail) stop after 1 bounded query; full grids load remaining retail pages.
+    if (retailEnabled && !previewLimit && retailStatus === 'CanLoadMore') loadMoreRetail(100);
+  }, [retailEnabled, previewLimit, retailStatus, loadMoreRetail]);
   const { status, loadMore } = page;
   const count = page.results.length;
+  const eligible = retailEnabled ? retail.results.filter(p => p.collection === config.id && (!categoryFilter || matchesCatalogCategoryFilter(p, categoryFilter)))
+    .map(p => ({ id: p._id, name: p.name, images: p.images, imageMedia: p.imageMedia, price: p.price, category: p.category, isNew: p.isNew, variantCount: p.variantCount, inStock: p.inStock })) : [];
+  const loadedCount = eligible.length + count;
   // Preview cards fill short filtered pages; full grids advance only on request.
   useEffect(() => {
-    if (ready && previewLimit && count < previewLimit && status === 'CanLoadMore') loadMore(previewLimit - count);
-  }, [ready, previewLimit, count, status, loadMore]);
+    if (ready && previewLimit && loadedCount < previewLimit && status === 'CanLoadMore') loadMore(previewLimit - loadedCount);
+  }, [ready, previewLimit, loadedCount, status, loadMore]);
   const rows = previewLimit ? page.results.slice(0, previewLimit) : page.results;
   const legacy: StoreCardProduct[] = ready ? rows.map(row => ({
     id: row._id, name: row.name, images: row.images, price: row.price,
     category: row.category, isNew: row.isNew, variantCount: row.variantCount, inStock: false,
   })) : [];
-  const eligible = retailEnabled ? retail.results.filter(p => p.collection === config.id && (!categoryFilter || matchesCatalogCategoryFilter(p, categoryFilter)))
-    .map(p => ({ id: p._id, name: p.name, images: p.images, imageMedia: p.imageMedia, price: p.price, category: p.category, isNew: p.isNew, variantCount: p.variantCount, inStock: p.inStock })) : [];
   let products = [...eligible, ...legacy];
   if (sort === 'price-asc') products.sort((a, b) => a.price - b.price);
   if (sort === 'price-desc') products.sort((a, b) => b.price - a.price);
   if (previewLimit) products = products.slice(0, previewLimit);
-  const pending = ready && ((retailEnabled && retail.status === 'LoadingFirstPage') || status === 'LoadingFirstPage' || status === 'LoadingMore' || Boolean(previewLimit && count < previewLimit && status !== 'Exhausted'));
+  const previewShort = Boolean(previewLimit && loadedCount < previewLimit && status !== 'Exhausted');
+  const retailDone = !retailEnabled || retail.status === 'Exhausted' || Boolean(previewLimit && retail.status !== 'LoadingFirstPage');
+  const pending = ready && ((retailEnabled && retail.status === 'LoadingFirstPage') || status === 'LoadingFirstPage' || status === 'LoadingMore' || previewShort);
   const timedOut = usePendingTimeout(pending, `${config.id}:${category}:${sort}:${previewLimit}`);
   const unavailable = timedOut && products.length === 0;
-  return { products, unavailable, loading: !timedOut && ready && ((retailEnabled && retail.status === 'LoadingFirstPage') || status === 'LoadingFirstPage' || Boolean(previewLimit && count < previewLimit && status !== 'Exhausted')),
-    complete: ready && status === 'Exhausted' && (!retailEnabled || retail.status === 'Exhausted'), canLoadMore: ready && status === 'CanLoadMore',
+  return { products, unavailable, loading: !timedOut && ready && ((retailEnabled && retail.status === 'LoadingFirstPage') || status === 'LoadingFirstPage' || previewShort),
+    complete: ready && (Boolean(previewLimit && products.length >= previewLimit) || (status === 'Exhausted' && retailDone)), canLoadMore: ready && status === 'CanLoadMore',
     additionalLoadingFailed: timedOut && products.length > 0, loadingMore: !timedOut && ready && status === 'LoadingMore', loadMore: () => loadMore(25) };
 }
 

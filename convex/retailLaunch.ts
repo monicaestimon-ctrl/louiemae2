@@ -17,12 +17,26 @@ import { retailDetail, storefrontListing, currentZuoStorefrontListing, zuoRetail
 import { resolveAttribution } from './holmPartners';
 
 export const storefrontPage = query({
-  args: { paginationOpts: paginationOptsValidator },
+  args: {
+    paginationOpts: paginationOptsValidator,
+    collection: v.optional(v.string()),
+    limit: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
-    const batch = await ctx.db.query('commerceListings').withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true)).paginate(args.paginationOpts);
+    const maxItems = args.limit !== undefined && Number.isFinite(args.limit)
+      ? Math.min(Math.max(Math.floor(args.limit), 1), 100)
+      : undefined;
+    const paginationOpts = maxItems !== undefined
+      ? { ...args.paginationOpts, numItems: Math.min(args.paginationOpts.numItems, maxItems) }
+      : args.paginationOpts;
+    const batch = await ctx.db
+      .query('commerceListings')
+      .withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true))
+      .paginate(paginationOpts);
+    const evidence = { feed: await latestFeed(ctx), now: Date.now() };
     const page = await Promise.all(batch.page.map(async listing => {
       const product = await ctx.db.get(listing.productId);
-      if (product?.provider === 'ashcroft') return storefrontListing(ctx, listing);
+      if (product?.provider === 'ashcroft') return storefrontListing(ctx, listing, evidence);
       // v2 Zuo listings appear only once Zuo retail checkout is switched on.
       if (product?.provider === 'zuo' && zuoRetailEnabled()) {
         const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
@@ -30,7 +44,14 @@ export const storefrontPage = query({
       }
       return null;
     }));
-    return { ...batch, page: page.filter(p => p !== null) };
+    let filtered = page.filter((p): p is NonNullable<typeof p> => p !== null);
+    if (args.collection) {
+      filtered = filtered.filter(p => p.collection === args.collection);
+    }
+    if (maxItems !== undefined && filtered.length > maxItems) {
+      filtered = filtered.slice(0, maxItems);
+    }
+    return { ...batch, page: filtered };
   },
 });
 
