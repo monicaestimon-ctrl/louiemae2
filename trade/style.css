@@ -199,7 +199,6 @@ label.lbl{display:block;font-size:13px;font-weight:500;margin-bottom:6px}
 .pin-meta{padding:8px 4px 0;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .pin-meta b{font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pin-meta .p{font-family:var(--mono);font-size:12px;color:var(--mute);white-space:nowrap}
-.wall.compact .pin-meta{display:none}
 .oos{position:absolute;left:10px;bottom:10px;background:rgba(255,253,249,.92);color:#2B211A;border-radius:999px;font-size:11px;padding:3px 9px;font-family:var(--mono);letter-spacing:.04em;text-transform:uppercase}
 .bpin .mosaic{display:grid;grid-template-columns:2fr 1fr;grid-template-rows:1fr 1fr;gap:3px;aspect-ratio:1/1.05;border-radius:var(--r);overflow:hidden;cursor:pointer}
 .bpin .mosaic div{background:var(--sand) center/cover}
@@ -1174,17 +1173,21 @@ h1 em,h2 em,h3 em{font-style:italic}
 .chip{letter-spacing:0;text-transform:none}
 
 /* Header: fewer controls */
-.top .ib[title="Studio"],.top .avatar,.top .search .ib[title="Search by voice"]{display:none}
+.top .search .ib[title="Search by voice"]{display:none}
+.top-avatar{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none}
+.top-avatar .avatar{background:linear-gradient(135deg,#94643A,#4F3A29);transition:box-shadow .2s}
+.top-avatar:hover .avatar{box-shadow:0 0 0 3px var(--cognac-soft)}
+.top-avatar:focus-visible{outline:2px solid var(--cognac);outline-offset:1px;border-radius:50%}
 .logo span{display:none}
 .logo b{font-family:"Newsreader Logo",var(--display);font-weight:400;font-size:22px;letter-spacing:-.01em}
 .dial-btn .mute{display:none}
 
-/* Product cards: three controls on hover */
-.pin-ov .r1 .pin-board,.pin-ov .r2 > .pin-board,.pin-act[title="Place in Studio"]{display:none}
-.pin-ov .r1{justify-content:flex-end}
+/* Product cards: the price lives in the caption; board, save, Pinterest, Studio and tray actions sit on the image. */
 .pin-ov .r2{justify-content:flex-end}
 .pin-meta{padding-top:10px}
-.pin-meta b{font-size:14.5px}
+.pin-meta b{font-size:14.5px;min-width:0}
+.pin-meta .p{font-size:12.5px;color:var(--ink);font-variant-numeric:tabular-nums}
+.pin-trade{font-style:normal;font-size:11px;color:var(--cognac);margin-left:6px;font-weight:500}
 
 /* ---------- Hero film ---------- */
 .hf{position:relative;background:#120D0A}
@@ -2082,8 +2085,24 @@ header.top:not(.over){background:color-mix(in srgb,var(--paper) 94%,transparent)
 .pin-open{position:relative;display:block;width:100%;padding:0;border:0;background:transparent;cursor:zoom-in}
 .pin-open:focus-visible{outline:none}
 .pin-open:focus-visible::after{content:"";position:absolute;inset:4px;border:2px solid #fff;outline:2px solid #4a3b32;pointer-events:none;z-index:2}
-.pin-ov{pointer-events:none}
-.pin-ov :is(button,a){pointer-events:auto}
+/* Hidden card actions are never tappable or focusable: they appear on hover or keyboard focus only. */
+.pin-ov{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .25s,visibility 0s linear .25s}
+.pin-ov :is(button,a){pointer-events:none}
+.pin:hover .pin-ov,.pin:focus-within .pin-ov{opacity:1;visibility:visible;transition-delay:0s}
+.pin:hover .pin-ov :is(button,a),.pin:focus-within .pin-ov :is(button,a){pointer-events:auto}
+/* Touch: a quiet action strip under the photo, 44px targets, the photo itself stays a clean tap-to-open. */
+@media (hover:none),(pointer:coarse){
+  .pin-img{overflow:visible;background:none;border-radius:0;cursor:auto}
+  .pin-open{border-radius:var(--r);overflow:hidden;background:var(--sand)}
+  .pin-ov,.pin:hover .pin-ov,.pin:focus-within .pin-ov{position:static;opacity:1;visibility:visible;background:none;padding:8px 0 0;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;transition:none}
+  .pin-ov :is(button,a){pointer-events:auto}
+  .pin-ov .r1 .pin-board,.pin-ov a.pin-act{display:none}
+  .pin-save{height:44px;min-width:88px;padding:0 20px;font-size:14px}
+  .pin-act{width:44px;height:44px;background:transparent;border:1px solid var(--line2);color:var(--ink)}
+  .pin-act svg{width:18px;height:18px}
+  .oos{bottom:62px}
+  .pin:hover .pin-img img{transform:none}
+}
 
 .ix-main a,.ix-more a{min-height:44px;display:flex;align-items:center}
 
