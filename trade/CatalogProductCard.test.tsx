@@ -92,11 +92,30 @@ describe('typed catalog product controls', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(props.onSave).not.toHaveBeenCalled();
   });
-  it('preserves the supplied approved-price mode', () => {
+  it('always shows the approved price in the caption, marking trade pricing only when it applies', () => {
     const props = setup();
-    expect(screen.getByText('$199')).toBeInTheDocument();
+    const retail = screen.getByText('$199');
+    expect(retail.closest('.pin-meta')).not.toBeNull();
+    expect(retail.closest('.pin-ov')).toBeNull();
+    expect(screen.queryByText('Trade')).toBeNull();
     props.rerender(<CatalogProductCard {...props} mode="trade" />);
-    expect(screen.getByText('$179')).toBeInTheDocument();
+    expect(screen.getByText('$179').closest('.pin-meta')).not.toBeNull();
+    expect(screen.getByText('Trade')).toBeInTheDocument();
+    props.rerender(<CatalogProductCard {...props} mode="trade" product={{ ...p, trade: undefined }} />);
+    expect(screen.getByText('$199')).toBeInTheDocument();
+    expect(screen.queryByText('Trade')).toBeNull();
+    props.rerender(<CatalogProductCard {...props} product={{ ...p, price: Number.NaN }} />);
+    expect(screen.getByText('Price on request')).toBeInTheDocument();
+  });
+  it('keeps the board picker and every card action reachable as named controls', () => {
+    setup();
+    for (const name of [
+      'Choose board for Chair',
+      'Save Chair to board',
+      'Place Chair in Studio',
+      'Add Chair to project tray',
+    ])
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
   });
   it('retains unavailable saved records without actionable purchase or studio controls', () => {
     setup({ available: false });
