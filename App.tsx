@@ -26,7 +26,7 @@ import {
   storefrontRoute,
 } from './lib/storefrontNavigation';
 import { NewsletterPopup } from './components/NewsletterPopup';
-import { SiteProvider, useSite } from './contexts/BlogContext';
+import { SiteProvider, useCustomPagesDemand, useEditorialDemand, useSite } from './contexts/BlogContext';
 import { NewsletterProvider } from './contexts/NewsletterContext';
 import { CartProvider } from './contexts/CartContext';
 import { CartIcon } from './components/cart/CartIcon';
@@ -177,6 +177,8 @@ const AppContent = () => {
   const [mobileMenuBuilt, setMobileMenuBuilt] = useState(false);
   const wideNav = useSyncExternalStore(subscribeWideNav, isWideNav);
   const [activePage, setActivePage] = useState(() => storefrontRoute(window.location));
+  useEditorialDemand(activePage === 'blog' || activePage.startsWith('#blog/') || activePage === 'admin');
+  useCustomPagesDemand(activePage.startsWith('#pages/') || activePage === 'admin');
   useLayoutEffect(() => {
     const shell = document.getElementById('lm-shell');
     if (shell) shell.hidden = activePage !== 'home';

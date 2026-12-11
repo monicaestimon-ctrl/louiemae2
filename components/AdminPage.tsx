@@ -7,7 +7,7 @@ import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { useSite } from '../contexts/BlogContext';
 import { useSiteAccount } from '../contexts/useSiteAccount';
-import { useAdminCatalog } from '../contexts/AdminCatalogDemand';
+import { useAdminCatalog, useCustomPagesDemand, useEditorialDemand } from '../contexts/AdminCatalogDemand';
 import { RichTextEditor } from './RichTextEditor';
 import { useNewsletterAdmin } from '../contexts/NewsletterContext';
 import { FadeIn } from './FadeIn';
@@ -277,6 +277,8 @@ export const AdminPage: React.FC = () => {
 };
 /** Owner workspace with visible save failures and independently loaded administrative tools. */
 const OwnerAdminPage: React.FC = () => {
+   useEditorialDemand(true);
+   useCustomPagesDemand(true);
    const { isAuthenticated, isAuthLoading, signIn, logout, posts, editorialStatus, retryEditorial, addPost, updatePost, deletePost, siteContent, updateSiteContent: writeSiteContent, addCustomPage, updateCustomPage: writeCustomPage, deleteCustomPage, addProduct, addProducts, updateProduct, deleteProduct, addCollection, updateCollection, deleteCollection } = useSite();
    const updateSiteContent = withAdminWriteFeedback(writeSiteContent, message => alert(message));
    const updateCustomPage = withAdminWriteFeedback(writeCustomPage, message => alert(message));

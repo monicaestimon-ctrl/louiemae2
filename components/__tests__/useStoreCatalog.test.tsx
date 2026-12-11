@@ -81,3 +81,30 @@ it.each(['dresses', 'Dresses'])('deduplicates configured category aliases for %s
  const view = renderHook(() => useStoreCategoryOptions(config, selected, true));
  expect(view.result.current.categories).toEqual(['All', 'Dresses', 'Girls', 'Vintage', 'vintage']);
 });
+
+it('bounds retailLaunch homepage previews with previewLimit: 6 and never triggers loadMoreRetail loop', () => {
+  const furnitureConfig: CollectionConfig = { id: 'furniture', title: 'Furniture', subtitle: '', heroImage: '', subcategories: [] };
+  const retailRows = Array.from({ length: 6 }, (_, i) => ({
+    _id: `retail-${i}`,
+    name: `Chair ${i}`,
+    images: ['chair.jpg'],
+    price: 499,
+    category: 'Chairs',
+    collection: 'furniture',
+    isNew: false,
+    variantCount: 2,
+    inStock: true,
+  }));
+  mocks.rows = retailRows;
+  mocks.status = 'CanLoadMore';
+  const view = renderHook(() => useStoreCatalog(furnitureConfig, 'All', true, 'featured', 6));
+
+  // Second usePaginatedQuery call is api.retailLaunch.storefrontPage.
+  const retailCall = mocks.query.mock.calls.at(-1);
+  expect(retailCall?.[1]).toEqual({ collection: 'furniture', limit: 6 });
+  expect(retailCall?.[2]).toEqual({ initialNumItems: 6 });
+  expect(mocks.loadMore).not.toHaveBeenCalled();
+  expect(view.result.current.products).toHaveLength(6);
+  expect(view.result.current.complete).toBe(true);
+  expect(view.result.current.loading).toBe(false);
+});

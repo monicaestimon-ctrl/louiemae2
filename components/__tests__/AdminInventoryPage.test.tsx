@@ -13,7 +13,7 @@ vi.mock('../useAdminInventoryPage', () => ({ useAdminInventoryPage: () => mocks.
 vi.mock('../AdminProductPicker', () => ({ AdminProductPicker: ({ value, onChange }: { value?: string; onChange: (id: string) => void }) => <button onClick={() => onChange('later-product')}>Saved product: {value}</button> }));
 vi.mock('../RichTextEditor', () => ({ RichTextEditor: () => null }));
 vi.mock('../../contexts/BlogContext', () => ({ useSite: () => mocks.site }));
-vi.mock('../../contexts/AdminCatalogDemand', () => ({ useAdminCatalog: (...args: unknown[]) => mocks.demand(...args) }));
+vi.mock('../../contexts/AdminCatalogDemand', () => ({ useAdminCatalog: (...args: unknown[]) => mocks.demand(...args), useEditorialDemand: () => undefined, useCustomPagesDemand: () => undefined }));
 vi.mock('../../contexts/NewsletterContext', () => ({ useNewsletterAdmin: () => ({ subscribers: [], campaigns: [], stats: {} }) }));
 vi.mock('convex/react', () => ({ useQueries: () => ({ session: { owner: true, delivery: true } }), useMutation: () => vi.fn(), useAction: () => vi.fn(), useQuery: (...args: unknown[]) => { mocks.query(...args); return getFunctionName(args[0] as Parameters<typeof getFunctionName>[0]) === 'cjAdminAccess:session' ? {owner: true, delivery: true} : mocks.health; } }));
 vi.mock('../useAdminProductDetail', () => ({ useAdminProductDetail: () => ({ load: mocks.loadDetail, cancel: vi.fn(), loadingId: null, error: null }) }));

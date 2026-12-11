@@ -7,7 +7,16 @@ import { api } from '../convex/_generated/api';
 import { Id } from '../convex/_generated/dataModel';
 import { BlogPost, SiteContent, CustomPage, Product, NavLink, CollectionConfig } from '../types';
 import { BLOG_POSTS as INITIAL_POSTS, INITIAL_SITE_CONTENT, PRODUCTS as INITIAL_PRODUCTS } from '../constants';
-import { AdminCatalogDemandContext, StorefrontCatalogDemandContext, useCatalogDemand } from './AdminCatalogDemand';
+import {
+  AdminCatalogDemandContext,
+  CustomPagesDemandContext,
+  EditorialDemandContext,
+  StorefrontCatalogDemandContext,
+  useCatalogDemand,
+  useCustomPagesDemand,
+  useEditorialDemand,
+} from './AdminCatalogDemand';
+export { useCustomPagesDemand, useEditorialDemand };
 import { usePublicEditorialPosts, type EditorialStatus } from './usePublicEditorialPosts';
 import { usePublicSiteContent, type PublicContentStatus } from './usePublicSiteContent';
 import { useSiteAccount, type AccountStatus } from './useSiteAccount';
@@ -62,25 +71,36 @@ export const SiteProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const { signIn: authSignIn, signOut: authSignOut } = useAuthActions();
   const { requested: adminCatalogRequested, register: registerAdminCatalog } = useCatalogDemand();
   const { requested: storefrontCatalogRequested, register: registerStorefrontCatalog } = useCatalogDemand();
+  const { requested: editorialRequested, register: registerEditorial } = useCatalogDemand();
+  const { requested: customPagesRequested, register: registerCustomPages } = useCatalogDemand();
   const account = useSiteAccount(isAuthenticated, isAuthLoading);
   const adminSession = account.session;
   const siteOwner = isAuthenticated && adminSession?.owner === true;
   const needsAdminCatalog = siteOwner && adminCatalogRequested;
+  const needsAdminEditorial = siteOwner && editorialRequested;
 
   // --- Convex Queries ---
-  const adminEditorial = useRecoverableQuery(api.blogPosts.listAdmin, siteOwner ? {} : 'skip');
+  const adminEditorial = useRecoverableQuery(api.blogPosts.listAdmin, needsAdminEditorial ? {} : 'skip');
   const adminPosts = adminEditorial.data;
-  const publicEditorial = usePublicEditorialPosts(!siteOwner);
+  const publicEditorial = usePublicEditorialPosts(!siteOwner && editorialRequested);
   const convexPosts = siteOwner ? adminPosts : publicEditorial.posts;
   const editorialStatus: EditorialStatus = siteOwner
-    ? adminEditorial.status === 'unavailable' ? 'unavailable' : adminPosts === undefined ? 'loading' : adminPosts.length ? 'ready' : 'empty'
+    ? !editorialRequested
+      ? 'empty'
+      : adminEditorial.status === 'unavailable'
+        ? 'unavailable'
+        : adminPosts === undefined
+          ? 'loading'
+          : adminPosts.length
+            ? 'ready'
+            : 'empty'
     : publicEditorial.status;
   const adminCatalog = useRecoverableQuery(api.products.list, needsAdminCatalog ? {} : 'skip');
   const storefrontCatalog = useRecoverableQuery(api.products.listForStorefront, !needsAdminCatalog && storefrontCatalogRequested ? {} : 'skip');
   const adminProducts = adminCatalog.data;
   const storefrontProducts = storefrontCatalog.data;
   const convexProducts = needsAdminCatalog ? adminProducts : storefrontProducts;
-  const publicContent = usePublicSiteContent();
+  const publicContent = usePublicSiteContent(customPagesRequested);
   const convexSiteContent = publicContent.siteContent;
   const convexCustomPages = publicContent.customPages;
 
@@ -449,7 +469,11 @@ export const SiteProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }}>
       <AdminCatalogDemandContext.Provider value={registerAdminCatalog}>
         <StorefrontCatalogDemandContext.Provider value={registerStorefrontCatalog}>
-          {children}
+          <EditorialDemandContext.Provider value={registerEditorial}>
+            <CustomPagesDemandContext.Provider value={registerCustomPages}>
+              {children}
+            </CustomPagesDemandContext.Provider>
+          </EditorialDemandContext.Provider>
         </StorefrontCatalogDemandContext.Provider>
       </AdminCatalogDemandContext.Provider>
     </SiteContext.Provider>

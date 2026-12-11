@@ -3,7 +3,7 @@ import React from 'react';
 import { cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getFunctionName } from 'convex/server';
-import { SiteProvider, useSite } from './BlogContext';
+import { SiteProvider, useCustomPagesDemand, useEditorialDemand, useSite } from './BlogContext';
 import { useAdminCatalog, useStorefrontCatalog } from './AdminCatalogDemand';
 
 const mocks = vi.hoisted(() => ({ authenticated: true, owner: true, query: vi.fn(), mutation: vi.fn() }));
@@ -101,4 +101,63 @@ it('serializes supplier labels at create, batch-create and edit mutation boundar
   expect(mocks.mutation.mock.calls[0][0].sourceProperties).toEqual(expected);
   expect(mocks.mutation.mock.calls[1][0].products[0].sourceProperties).toEqual(expected);
   expect(mocks.mutation.mock.calls[2][0].sourceProperties).toEqual(expected);
+});
+
+describe('SiteProvider editorial and custom-page demand gating', () => {
+  function DemandView({ editorial, customPages }: { editorial: boolean; customPages: boolean }) {
+    useEditorialDemand(editorial);
+    useCustomPagesDemand(customPages);
+    const { posts, siteContent, editorialStatus, customPagesStatus } = useSite();
+    return (
+      <output data-editorial={editorialStatus} data-pages={customPagesStatus}>
+        {posts.length}:{siteContent.customPages.length}
+      </output>
+    );
+  }
+
+  it('skips blogPosts.publicSummaries and customPages.list until demand hooks are registered', () => {
+    mocks.authenticated = false;
+    mocks.owner = false;
+    mocks.query.mockImplementation((name: string, args: unknown) => {
+      if (args === 'skip') return undefined;
+      if (name === 'siteContent:get') return {};
+      if (name === 'blogPosts:publicSummaries') return [{ _id: 'p1', title: 'Story 1', status: 'published' }];
+      if (name === 'customPages:list') return [{ _id: 'cp1', slug: 'lookbook', title: 'Lookbook', sections: [] }];
+      return [];
+    });
+
+    const view = render(
+      <SiteProvider>
+        <DemandView editorial={false} customPages={false} />
+      </SiteProvider>
+    );
+    const calledNames = () => mocks.query.mock.calls.filter(([, args]) => args !== 'skip').map(([name]) => name);
+    expect(calledNames()).not.toContain('blogPosts:publicSummaries');
+    expect(calledNames()).not.toContain('customPages:list');
+
+    mocks.query.mockClear();
+    view.rerender(
+      <SiteProvider>
+        <DemandView editorial customPages={false} />
+      </SiteProvider>
+    );
+    expect(calledNames()).toContain('blogPosts:publicSummaries');
+    expect(calledNames()).not.toContain('customPages:list');
+
+    mocks.query.mockClear();
+    view.rerender(
+      <SiteProvider>
+        <DemandView editorial={false} customPages />
+      </SiteProvider>
+    );
+    // Clear the transition render before the previous effect cleanup settled, then rerender in steady state.
+    mocks.query.mockClear();
+    view.rerender(
+      <SiteProvider>
+        <DemandView editorial={false} customPages />
+      </SiteProvider>
+    );
+    expect(calledNames()).not.toContain('blogPosts:publicSummaries');
+    expect(calledNames()).toContain('customPages:list');
+  });
 });

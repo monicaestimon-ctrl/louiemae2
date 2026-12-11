@@ -7,6 +7,7 @@ import schema from './schema';
 vi.mock('./cjAdminAccess', () => ({ requireCjAdminIdentity: vi.fn(async () => ({ email: 'admin@example.test' })) }));
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
 const cleanup = makeFunctionReference<'mutation'>('dataLifecycle:cleanup');
+const cleanupExpiredScheduled = makeFunctionReference<'mutation'>('dataLifecycle:cleanupExpiredScheduled');
 const report = makeFunctionReference<'query'>('dataLifecycle:report');
 async function fixture(jobStatus: 'ready' | 'processing' | 'completed' | 'cancelled', itemStatus: 'ready' | 'fetching' | 'pending' | 'error' | 'imported' | 'skipped') {
   const t = convexTest(schema, modules);
@@ -89,5 +90,179 @@ describe('description audit diagnostic retention', () => {
     if (productExists) expect(await t.query(legacyEvidence,{productId:ids.productId})).toEqual(recoveryBefore);
     await t.mutation(cleanup,{dryRun:false,limit:5});
     expect(await t.run(ctx=>ctx.db.get(ids.auditId))).toEqual(after);
+  });
+});
+
+describe('scheduled automated lifecycle cleanup', () => {
+  it('cleans bounded expired operational rows while preserving unresolved webhooks, unfinished reviews, and unverified source evidence', async () => {
+    const t = convexTest(schema, modules);
+    const now = Date.now();
+    const expired = now - 10_000;
+    const future = now + 60_000;
+    const unverifiedSnapshot = {
+      attributes: [{ name: 'Finish', value: 'Natural oak', source: 'unverified_scrape' }],
+      sourceMetadata: { scoped: false, verified: false },
+    };
+
+    const ids = await t.run(async (ctx) => {
+      const expiredWorkerRun = await ctx.db.insert('cjWorkerRuns', {
+        runId: 'dispatch:old',
+        type: 'dispatch',
+        startedAt: expired - 1000,
+        status: 'completed',
+        claimed: 0,
+        processed: 0,
+        succeeded: 0,
+        deferred: 0,
+        failed: 0,
+        deadLettered: 0,
+        expiresAt: expired,
+      });
+      const freshWorkerRun = await ctx.db.insert('cjWorkerRuns', {
+        runId: 'dispatch:fresh',
+        type: 'dispatch',
+        startedAt: now,
+        status: 'completed',
+        claimed: 0,
+        processed: 0,
+        succeeded: 0,
+        deferred: 0,
+        failed: 0,
+        deadLettered: 0,
+        expiresAt: future,
+      });
+      const expiredPollRun = await ctx.db.insert('cjInventoryPollRuns', {
+        source: 'cron',
+        eligible: 1,
+        deferredFresh: 0,
+        checked: 1,
+        updated: 1,
+        errors: 0,
+        providerTokenRequested: false,
+        durationMs: 120,
+        createdAt: expired - 1000,
+        expiresAt: expired,
+      });
+      const expiredUsage = await ctx.db.insert('aiRequestUsage', {
+        clientToken: 'auth:holm_read_walls:u1',
+        requestHash: 'old-hash',
+        operation: 'holm_read_walls',
+        status: 'completed',
+        createdAt: expired - 1000,
+        expiresAt: expired,
+      });
+      const activeUsage = await ctx.db.insert('aiRequestUsage', {
+        clientToken: 'auth:holm_read_walls:u1',
+        requestHash: 'active-hash',
+        operation: 'holm_read_walls',
+        status: 'completed',
+        createdAt: now,
+        expiresAt: future,
+      });
+
+      const doneJob = await ctx.db.insert('batchImportJobs', {
+        status: 'completed', total: 1, fetchConcurrency: 3, reviewBatchSize: 12,
+        createdAt: 1, updatedAt: 1, expiresAt: expired,
+      });
+      const doneItem = await ctx.db.insert('batchImportItems', {
+        jobId: doneJob, position: 0, inputUrl: 'https://example.test/done', normalizedUrl: 'https://example.test/done',
+        status: 'imported', stage: 'Done', attempts: 1, createdAt: 1, updatedAt: 1, expiresAt: expired,
+      });
+      const disposablePayload = await ctx.db.insert('batchImportPayloads', {
+        jobId: doneJob, itemId: doneItem, version: 1, byteLength: 10,
+        result: { description: 'already imported' }, createdAt: 1, expiresAt: expired,
+      });
+
+      const activeJob = await ctx.db.insert('batchImportJobs', {
+        status: 'ready', total: 1, fetchConcurrency: 3, reviewBatchSize: 12,
+        createdAt: 1, updatedAt: 1, expiresAt: expired,
+      });
+      const activeItem = await ctx.db.insert('batchImportItems', {
+        jobId: activeJob, position: 0, inputUrl: 'https://example.test/pending', normalizedUrl: 'https://example.test/pending',
+        status: 'ready', stage: 'Review', attempts: 1, createdAt: 1, updatedAt: 1, expiresAt: expired,
+      });
+      const unfinishedPayload = await ctx.db.insert('batchImportPayloads', {
+        jobId: activeJob, itemId: activeItem, version: 1, byteLength: 10,
+        result: { description: 'unsaved review' }, createdAt: 1, expiresAt: expired,
+      });
+
+      const productId = await ctx.db.insert('products', {
+        name: 'Unverified Source Table', price: 320, description: 'Saved',
+        images: ['https://example.test/table.jpg'], category: 'Tables', collection: 'furniture',
+        sourceUrl: 'https://example.test/supplier/table',
+        sourceScopeStatus: 'needs_confirmation',
+      });
+      const auditId = await ctx.db.insert('descriptionAudits', {
+        productId,
+        sourceUrl: 'https://example.test/supplier/table',
+        sourceDomain: 'example.test',
+        generationMode: 'manual_generate',
+        model: 'fixture',
+        promptVersion: 'v1',
+        brandVoiceVersion: 'v1',
+        sourceSnapshotHash: 'unverified-hash',
+        sourceSnapshot: unverifiedSnapshot,
+        normalizedFacts: { material: 'Natural oak' },
+        generatedDraft: { description: 'diagnostic draft' },
+        finalDescription: 'Saved',
+        rawModelResponse: 'raw diagnostic response',
+        validation: { valid: true },
+        fallbackUsed: false,
+        adminEdited: false,
+        warnings: [],
+        createdAt: 1,
+        updatedAt: 1,
+        debugExpiresAt: expired,
+      });
+
+      const unresolvedWebhook = await ctx.db.insert('cjWebhookLog', {
+        messageId: 'msg-unresolved-1',
+        type: 'ORDER',
+        processedAt: new Date(expired).toISOString(),
+        status: 'failed',
+        payload: { orderId: 'cj-1', important: 'keep-for-replay' },
+        expiresAt: expired,
+      });
+
+      return {
+        expiredWorkerRun, freshWorkerRun, expiredPollRun, expiredUsage, activeUsage,
+        disposablePayload, unfinishedPayload, auditId, unresolvedWebhook,
+      };
+    });
+
+    const result = await t.mutation(cleanupExpiredScheduled, { now, limit: 100 });
+    expect(result).toEqual({
+      deleted: {
+        cjWorkerRuns: 1,
+        cjInventoryPollRuns: 1,
+        aiRequestUsage: 1,
+        batchImportPayloads: 1,
+      },
+      compacted: {
+        descriptionAudits: 1,
+      },
+    });
+
+    await t.run(async (ctx) => {
+      expect(await ctx.db.get(ids.expiredWorkerRun)).toBeNull();
+      expect(await ctx.db.get(ids.freshWorkerRun)).not.toBeNull();
+      expect(await ctx.db.get(ids.expiredPollRun)).toBeNull();
+      expect(await ctx.db.get(ids.expiredUsage)).toBeNull();
+      expect(await ctx.db.get(ids.activeUsage)).not.toBeNull();
+      expect(await ctx.db.get(ids.disposablePayload)).toBeNull();
+      // Unfinished batch review payload is preserved.
+      expect(await ctx.db.get(ids.unfinishedPayload)).not.toBeNull();
+      // Unresolved webhook and its replay payload are completely preserved.
+      const webhook = await ctx.db.get(ids.unresolvedWebhook);
+      expect(webhook?.status).toBe('failed');
+      expect(webhook?.payload).toEqual({ orderId: 'cj-1', important: 'keep-for-replay' });
+      // Audit model diagnostics are compacted, while unverified source evidence is preserved.
+      const audit = await ctx.db.get(ids.auditId);
+      expect(audit?.generatedDraft).toBeUndefined();
+      expect(audit?.rawModelResponse).toBeUndefined();
+      expect(audit?.compactedAt).toBe(now);
+      expect(audit?.sourceSnapshot).toEqual(unverifiedSnapshot);
+      expect(audit?.normalizedFacts).toEqual({ material: 'Natural oak' });
+    });
   });
 });
