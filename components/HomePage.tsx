@@ -47,6 +47,7 @@ export const HomePage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [subStatus, setSubStatus] = useState<'idle' | 'loading' | 'success'>('idle');
+  const [subMessage, setSubMessage] = useState('');
 
   const navigateTo = (hash: string) => {
     window.location.hash = hash;
@@ -57,14 +58,21 @@ export const HomePage: React.FC = () => {
     e.preventDefault();
     if (!email) return;
     setSubStatus('loading');
-    const success = await addSubscriber(email, name);
-    if (success) {
-      setSubStatus('success');
-      setEmail('');
-      setName('');
-    } else {
+    setSubMessage('');
+    try {
+      const success = await addSubscriber(email, name);
+      if (success) {
+        setSubStatus('success');
+        setSubMessage('Welcome to The Mae Letter.');
+        setEmail('');
+        setName('');
+      } else {
+        setSubStatus('idle');
+        setSubMessage('You are already subscribed. Thank you for being here.');
+      }
+    } catch {
       setSubStatus('idle');
-      alert('Already subscribed!');
+      setSubMessage('We could not save your signup. Please try again.');
     }
   };
 
@@ -431,7 +439,8 @@ export const HomePage: React.FC = () => {
               />
             </div>
 
-            <div className="flex justify-center pt-8">
+            <p role="status" className="min-h-6 text-sm text-cream">{subMessage}</p>
+            <div className="flex justify-center pt-2">
               <GlassButton
                 type="submit"
                 variant="dark"
