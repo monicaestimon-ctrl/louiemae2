@@ -48,6 +48,8 @@ export const me = query({
       businessName: me.profile?.businessName || null,
       tradeStatus: admin ? ('approved' as const) : me.profile?.tradeStatus || ('none' as const),
       verified: admin || isVerified(me.profile),
+      // Set only when staff approve a trade application that carried a resale certificate.
+      taxExemptApproved: isVerified(me.profile) && me.profile?.taxExempt === true,
       partner: isPartner(me.profile),
       partnerTier: isPartner(me.profile) ? me.profile?.partnerTier ?? ('base' as const) : null,
       // the partner's own code, so share buttons can add it to the links they copy

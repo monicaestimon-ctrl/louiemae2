@@ -8,7 +8,7 @@ vi.mock('@convex-dev/auth/react',()=>({useAuthActions:()=>({signOut:mocks.signOu
 vi.mock('convex/react',()=>({useMutation:()=>mocks.ensure,useQuery:(ref:Parameters<typeof getFunctionName>[0],args:unknown)=>{mocks.queries(getFunctionName(ref),args);return getFunctionName(ref)==='holm:signInOptions'?{google:true}:null}}));
 vi.mock('./app',()=>({Hub:({ctx}:{ctx:{go:(route:string)=>void;toast:(message:string)=>void}})=><main><h1>Independent hub fixture</h1><button onClick={()=>ctx.go('welcome')}>Hub sign in</button><button onClick={()=>ctx.toast('Copied')}>Copy fixture</button></main>}));
 import { AccountEntry } from './AccountEntry';
-const member:ComponentProps<typeof AccountEntry>['me']={signedIn:true,email:'member@example.test',displayName:'Member',businessName:'Studio',tradeStatus:'approved',verified:true,partner:false,partnerTier:null,refCode:null,admin:false};
+const member:ComponentProps<typeof AccountEntry>['me']={signedIn:true,email:'member@example.test',displayName:'Member',businessName:'Studio',tradeStatus:'approved',verified:true,taxExemptApproved:false,partner:false,partnerTier:null,refCode:null,admin:false};
 beforeEach(()=>{vi.resetAllMocks();mocks.ensure.mockResolvedValue(null);window.history.replaceState(null,'','/trade/#account');sessionStorage.clear();localStorage.clear();});
 afterEach(()=>cleanup());
 it('offers anonymous account sign-in without private application or catalog reads',async()=>{
