@@ -11,6 +11,13 @@ import { ValidationSummary } from '../forms/ValidationSummary';
 
 // Status UI loads only after a request is saved, keeping it a dynamic entry.
 const DeliveryQuoteStatus = lazy(() => loadModule(() => import('./DeliveryQuoteStatus')));
+// Same private link the status view shows, so a failed chunk load never strands a guest.
+function savedQuoteUrl(saved: { id: string; guestCapability?: string }) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('deliveryQuote', saved.id);
+  url.hash = saved.guestCapability ? `delivery-access=${saved.guestCapability}` : '';
+  return url;
+}
 
 type Props = {
   lines: { productId: string; variantId: string; packs: number }[];
@@ -65,6 +72,7 @@ export default function DeliveryQuoteRequest({
     }
     feedback.reset();
     setBusy(true);
+    void import('./DeliveryQuoteStatus').catch(() => undefined); // warm the status chunk while saving
     try {
       const payload = JSON.stringify({
         lines,
@@ -120,7 +128,11 @@ export default function DeliveryQuoteRequest({
         <ErrorBoundary
           fallback={
             <p role="alert">
-              Your delivery request was saved. Reload the page to view its status.
+              Your delivery request was saved (reference {saved.id}).{' '}
+              <a href={savedQuoteUrl(saved).href} className="underline" referrerPolicy="no-referrer">
+                Open your private quote link
+              </a>{' '}
+              to view its status.
             </p>
           }
         >
