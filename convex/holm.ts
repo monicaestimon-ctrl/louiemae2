@@ -48,7 +48,7 @@ export const me = query({
       businessName: me.profile?.businessName || null,
       tradeStatus: admin ? ('approved' as const) : me.profile?.tradeStatus || ('none' as const),
       verified: admin || isVerified(me.profile),
-      // Set only when staff approve a trade application that carried a resale certificate.
+      // Reflects the latest staff decision: set on approval of an application with a resale certificate, cleared otherwise.
       taxExemptApproved: isVerified(me.profile) && me.profile?.taxExempt === true,
       partner: isPartner(me.profile),
       partnerTier: isPartner(me.profile) ? me.profile?.partnerTier ?? ('base' as const) : null,
@@ -423,7 +423,7 @@ export const reviewApplication = mutation({
       .unique();
     const patch = {
       tradeStatus: a.decision,
-      ...(a.decision === 'approved' && app.taxRequested && app.certificateId ? { taxExempt: true } : {}),
+      taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId),
       updatedAt: now,
     };
     if (profile) await ctx.db.patch(profile._id, patch);
