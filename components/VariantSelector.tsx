@@ -35,10 +35,12 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
     };
   }, [variants]);
 
-  // Determine active group: explicit key > selected variant's group > first group
-  const resolvedGroupKey = activeImageGroupKey || (selectedVariant?.image || NO_IMAGE_KEY);
-  const activeGroup = imageGroups.get(resolvedGroupKey) || groupEntries[0]?.[1] || [];
-  const currentGroupKey = imageGroups.has(resolvedGroupKey) ? resolvedGroupKey : groupEntries[0]?.[0] || NO_IMAGE_KEY;
+  // Determine chosen group only from an explicit swatch pick or selected variant.
+  const chosenGroupKey =
+    activeImageGroupKey ?? (selectedVariant ? selectedVariant.image || NO_IMAGE_KEY : null);
+  const hasChosenGroup = Boolean(chosenGroupKey && imageGroups.has(chosenGroupKey));
+  const activeGroup = hasChosenGroup ? imageGroups.get(chosenGroupKey!) || [] : [];
+  const currentGroupKey = hasChosenGroup ? chosenGroupKey! : null;
 
   // Variant button styles
   const variantBtnClass = (v: ProductVariant) =>
@@ -79,10 +81,11 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
       <span className="text-[10px] uppercase tracking-widest text-muted-earth block mb-3">Select Style</span>
       <div className="flex gap-2 mb-4 overflow-x-auto pb-2 scrollbar-hide">
         {groupEntries.map(([imageKey, groupVariants]) => {
-          const isActive = currentGroupKey === imageKey;
+          const isActive = hasChosenGroup && currentGroupKey === imageKey;
           const hasImage = imageKey !== NO_IMAGE_KEY;
           const firstVariant = groupVariants[0];
-          const anyInStock = groupVariants.some(v => v.inStock);
+          const inStockVariants = groupVariants.filter(v => v.inStock);
+          const anyInStock = inStockVariants.length > 0;
 
           return (
             <button
@@ -91,11 +94,10 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
               aria-label={`Style: ${firstVariant.name}`}
               onClick={() => {
                 onSetGroupKey(imageKey);
-                if (selectedVariant && (selectedVariant.image || NO_IMAGE_KEY) !== imageKey) {
+                if (inStockVariants.length === 1) {
+                  onSelectVariant(inStockVariants[0]);
+                } else if (selectedVariant && (selectedVariant.image || NO_IMAGE_KEY) !== imageKey) {
                   onSelectVariant(undefined);
-                }
-                if (groupVariants.length === 1) {
-                  onSelectVariant(firstVariant);
                 }
               }}
               disabled={!anyInStock}

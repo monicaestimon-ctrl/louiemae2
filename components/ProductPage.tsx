@@ -115,11 +115,19 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
   const imageGroup = imageSelection?.key === selectionKey ? imageSelection.value : null;
   const heading = useRef<globalThis.HTMLHeadingElement>(null);
   const requested = product?.variants?.find((option) => option.id === variantId);
+  const inStockVariants = product?.variants?.filter((option) => option.inStock) ?? [];
+  const groupInStock = imageGroup
+    ? inStockVariants.filter((option) => (option.image || NO_IMAGE_KEY) === imageGroup)
+    : [];
   const selected = variantId
     ? requested
     : product?.variants?.length === 1
       ? product.variants[0]
-      : undefined;
+      : inStockVariants.length === 1
+        ? inStockVariants[0]
+        : groupInStock.length === 1
+          ? groupInStock[0]
+          : undefined;
   const invalidVariant = Boolean(variantId && product && !requested);
   const needsSelection = Boolean(
     product?.variants?.some((option) => option.inStock) && (!selected || selected.inStock === false)

@@ -29,12 +29,17 @@ export default function ProductQuickView({
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(initialVariantId);
   const [activeImageGroupKey, setActiveImageGroupKey] = useState<string | null>(null);
   // Price/stock changes and deleted options must not leave a stale cart selection.
+  const inStockVariants = product?.variants?.filter((variant) => variant.inStock !== false) ?? [];
   const selectedVariant =
     product?.variants?.length === 1
       ? product.variants[0]
-      : product?.variants?.find(
-          (variant) => variant.id === selectedVariantId && variant.inStock !== false
-        );
+      : selectedVariantId !== undefined
+        ? product?.variants?.find(
+            (variant) => variant.id === selectedVariantId && variant.inStock !== false
+          )
+        : inStockVariants.length === 1
+          ? inStockVariants[0]
+          : undefined;
   const price = (product?.price ?? 0) + (selectedVariant?.priceAdjustment ?? 0);
   const confirmedByTeam = product?.variants?.some((option) => option.id.startsWith('trendsi-'));
   const comingSoon = !confirmedByTeam && !(product?.fulfillmentProvider && product.inStock);

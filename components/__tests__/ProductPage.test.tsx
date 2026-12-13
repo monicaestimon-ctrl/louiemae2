@@ -117,3 +117,30 @@ it('distinguishes outage, loading and confirmed absence without a purchase contr
   view.rerender(<ProductPage id="stable-id" />);
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Product unavailable');
 });
+
+it('does not show fallback style group as pressed before selection and treats a sole in-stock option as selected without rewriting the URL', () => {
+  state.product = {
+    ...product,
+    variants: [
+      { id: 'natural', name: 'Natural linen', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 0 },
+      { id: 'walnut', name: 'Walnut', image: '/walnut.jpg', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 20 },
+    ],
+  };
+  const view = render(<ProductPage id="stable-id" />);
+  expect(screen.getByRole('button', { name: 'Style: Natural linen' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'Style: Walnut' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'Select Option First' })).toBeDisabled();
+  expect(window.location.search).toBe('');
+
+  state.product = {
+    ...product,
+    variants: [
+      { id: 'natural', name: 'Natural linen', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 0 },
+      { id: 'walnut', name: 'Walnut', image: '/walnut.jpg', inStock: false, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 20 },
+    ],
+  };
+  view.rerender(<ProductPage id="stable-id" />);
+  expect(screen.getByRole('button', { name: 'Style: Natural linen' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Add to Cart' })).toBeEnabled();
+  expect(window.location.search).toBe('');
+});
