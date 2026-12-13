@@ -77,7 +77,7 @@ export function DesktopNavigation({ links, scrolled, onNavigate }: Props) {
     onNavigate(href);
   };
   const items = (entries: NavLink[], offset: number) => (
-    <ul className="flex items-center gap-2 min-[1400px]:gap-4">
+    <ul className="flex items-center gap-2 2xl:gap-4">
       {entries.map((link, index) => {
         const key = `${id}-${index + offset}`;
         const expanded = open === key;
@@ -88,7 +88,7 @@ export function DesktopNavigation({ links, scrolled, onNavigate }: Props) {
               <a
                 href={link.href}
                 onClick={(event) => navigatePlainLink(event, link.href, navigate)}
-                className="flex min-h-11 items-center whitespace-nowrap py-2 text-[0.625rem] min-[1400px]:text-[0.65rem] font-medium uppercase tracking-widest min-[1400px]:tracking-[0.15em] text-earth hover:underline"
+                className="flex min-h-11 items-center whitespace-nowrap py-2 text-[0.625rem] 2xl:text-[0.65rem] font-medium uppercase tracking-widest 2xl:tracking-[0.15em] text-earth hover:underline"
               >
                 {link.label}
               </a>
@@ -131,7 +131,7 @@ export function DesktopNavigation({ links, scrolled, onNavigate }: Props) {
     <nav
       ref={nav}
       aria-label="Main"
-      className="grid grid-cols-[auto_auto] items-center gap-x-3 min-[1400px]:flex min-[1400px]:gap-5"
+      className="grid grid-cols-[auto_auto] items-center gap-x-3 2xl:flex 2xl:gap-5"
       onBlur={(event) => {
         if (!event.relatedTarget && pointerWithin.current) return;
         if (
@@ -151,7 +151,7 @@ export function DesktopNavigation({ links, scrolled, onNavigate }: Props) {
       }}
     >
       {items(links.slice(0, 3), 0)}
-      <div className="col-span-2 row-start-1 px-2 text-center text-earth min-[1400px]:px-4">
+      <div className="col-span-2 row-start-1 px-2 text-center text-earth 2xl:px-4">
         {!scrolled && (
           <span className="mb-1 block text-[0.55rem] uppercase tracking-[0.3em] text-muted-earth">
             Est. 2021
