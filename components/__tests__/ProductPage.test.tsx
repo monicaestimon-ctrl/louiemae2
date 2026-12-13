@@ -263,10 +263,10 @@ it('clears Link copied after 3s and announces gallery moves in an sr-only live r
 });
 
 it('latches Related Pieces once near and provides a dismissible lightbox error fallback', async () => {
-  const callbacks: IntersectionObserverCallback[] = [];
+  const callbacks: globalThis.IntersectionObserverCallback[] = [];
   const origIO = globalThis.IntersectionObserver;
   class FakeIO {
-    constructor(cb: IntersectionObserverCallback) {
+    constructor(cb: globalThis.IntersectionObserverCallback) {
       callbacks.push(cb);
     }
     observe() {}
@@ -281,13 +281,13 @@ it('latches Related Pieces once near and provides a dismissible lightbox error f
     expect(screen.queryByText('Related mock')).not.toBeInTheDocument();
     await act(async () => {
       for (const cb of callbacks)
-        cb([{ isIntersecting: true, boundingClientRect: { bottom: 100 } } as IntersectionObserverEntry], {} as IntersectionObserver);
+        cb([{ isIntersecting: true, boundingClientRect: { bottom: 100 } } as globalThis.IntersectionObserverEntry], {} as IntersectionObserver);
     });
     expect(await screen.findByText('Related mock')).toBeInTheDocument();
     // Leaving view must not unmount Related Pieces once latched.
     await act(async () => {
       for (const cb of callbacks)
-        cb([{ isIntersecting: false, boundingClientRect: { bottom: 100 } } as IntersectionObserverEntry], {} as IntersectionObserver);
+        cb([{ isIntersecting: false, boundingClientRect: { bottom: 100 } } as globalThis.IntersectionObserverEntry], {} as IntersectionObserver);
     });
     expect(screen.getByText('Related mock')).toBeInTheDocument();
 
