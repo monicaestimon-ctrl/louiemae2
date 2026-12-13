@@ -31,7 +31,7 @@ afterEach(() => {
 it('discloses the minimum pack count, physical basis and merchandise amount before adding', () => {
   render(<AddToCartButton product={product} selectedVariant={variant} />);
   fireEvent.click(
-    screen.getByRole('button', { name: /Add 3 packs \(2 pieces per pack\) to Cart · \$330.00/ })
+    screen.getByRole('button', { name: /Add 3 packs \(2 pieces per pack\) to Cart · \$330$/ })
   );
   expect(add).toHaveBeenCalledWith(product, 3, variant);
 });

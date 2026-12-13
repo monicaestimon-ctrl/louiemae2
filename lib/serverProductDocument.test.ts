@@ -40,7 +40,7 @@ describe('initial public product document', () => {
     expect(doc.querySelector('h1')?.textContent).toBe(product.name);
     expect(doc.querySelector('[onerror]')).toBeNull();
     expect(doc.querySelector('#lm-shell')).toBeNull();
-    expect(doc.body.textContent).toContain('$140.00');
+    expect(doc.body.textContent).toContain('$140');
     expect(doc.querySelector('link[rel="canonical"]')?.getAttribute('href')).toBe(
       'https://www.louiemae.com/products/fixture'
     );

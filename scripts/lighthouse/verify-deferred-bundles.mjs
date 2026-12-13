@@ -35,7 +35,7 @@ const cart = 'components/cart/CartDrawer.tsx';
 assert.ok(manifest[cart]?.isDynamicEntry, 'Retail cart must remain an interaction-loaded entry');
 assert.ok(!initial.has(cart), 'Retail cart leaked into public startup');
 
-for (const key of ['components/HomeProductPreview.tsx', 'components/CollectionProductPreview.tsx', 'components/delivery/DeliveryQuoteStatus.tsx']) {
+for (const key of ['components/ProductQuickView.tsx', 'components/ProductLightbox.tsx', 'components/RelatedPieces.tsx', 'components/delivery/DeliveryQuoteStatus.tsx']) {
   assert.ok(manifest[key]?.isDynamicEntry, `${key} must remain a dynamic entry`);
   assert.ok(!initial.has(key), `${key} leaked into retail startup`);
 }

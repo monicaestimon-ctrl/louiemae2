@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ShoppingBag, Check } from 'lucide-react';
 import { useCart } from '../../contexts/CartContext';
 import { Product, ProductVariant } from '../../types';
-import { publicQuantityRules } from '../../lib/orderQuantity';
+import { publicQuantityRules, validOrderQuantity } from '../../lib/orderQuantity';
+import { formatPrice } from '../../lib/formatPrice';
 import { TrendsiRequestButton } from '../TrendsiRequestButton';
 
 interface AddToCartButtonProps {
@@ -11,6 +12,8 @@ interface AddToCartButtonProps {
   variantRequired?: boolean; // True if product has variants and selection is required
   className?: string;
   variant?: 'primary' | 'secondary' | 'icon';
+  /** Requested quantity; anything outside the option's selling rules falls back to its minimum. */
+  quantity?: number;
 }
 
 export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
@@ -19,6 +22,7 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
   variantRequired = false,
   className = '',
   variant = 'primary',
+  quantity,
 }) => {
   const { addToCart, items = [] } = useCart();
   const [pendingAdd, setPendingAdd] = useState<{
@@ -55,9 +59,13 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
       suppliedRules.piecesPerPack
     );
   const quantityUnavailable = !rules;
+  const amount =
+    rules && quantity !== undefined && validOrderQuantity(quantity, rules)
+      ? quantity
+      : (rules?.minimum ?? 1);
   const addLabel =
-    rules && (rules.minimum > 1 || rules.piecesPerPack)
-      ? `Add ${rules.minimum}${rules.piecesPerPack ? ` ${rules.minimum === 1 ? 'pack' : 'packs'} (${rules.piecesPerPack} pieces per pack)` : ''} to Cart · $${((product.price + (option?.priceAdjustment ?? 0)) * rules.minimum).toFixed(2)}`
+    rules && (amount > 1 || rules.piecesPerPack)
+      ? `Add ${amount}${rules.piecesPerPack ? ` ${amount === 1 ? 'pack' : 'packs'} (${rules.piecesPerPack} pieces per pack)` : ''} to Cart · ${formatPrice((product.price + (option?.priceAdjustment ?? 0)) * amount)}`
       : 'Add to Cart';
   const comingSoon =
     product.fulfillmentProvider !== 'ashcroft' && product.fulfillmentProvider !== 'zuo';
@@ -79,9 +87,9 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
     setPendingAdd({
       previous: items,
       variantId: option?.id,
-      quantity: (previous?.quantity ?? 0) + rules!.minimum,
+      quantity: (previous?.quantity ?? 0) + amount,
     });
-    addToCart(product, rules!.minimum, option);
+    addToCart(product, amount, option);
 
     // Reset after animation
     clearTimeout(resetTimer.current);
