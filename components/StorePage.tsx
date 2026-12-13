@@ -360,7 +360,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
   };
 
   return (
-    <main ref={mainRef} className="bg-cream min-h-screen pt-20" data-lm-collection-ready={!storefrontIsLoading && !catalogUnavailable && siteContentStatus === 'ready' ? collection : undefined}>
+    <main ref={mainRef} className="bg-cream min-h-screen pt-20 lg:pt-32 2xl:pt-28" data-lm-collection-ready={!storefrontIsLoading && !catalogUnavailable && siteContentStatus === 'ready' ? collection : undefined}>
       {viewLevel !== 'ROOT' && <h1 className="sr-only">{selectedCategory === 'All' ? config.title : `${config.subcategories.find(category => category.id === selectedCategory)?.title || selectedCategory} — ${config.title}`}</h1>}
 
       {/* Unified Header Section - Clean cream background with centered title for all collections */}
@@ -421,7 +421,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
       {viewLevel === 'CATEGORY' && (
         <>
           {/* Back Button */}
-          <div className="sticky top-[73px] z-30 bg-cream/95 backdrop-blur-md border-b border-earth/10 px-4 md:px-8 py-4">
+          <div className="sticky top-[73px] lg:top-[96px] 2xl:top-[73px] z-30 bg-cream/95 backdrop-blur-md border-b border-earth/10 px-4 md:px-8 py-4">
             <div className="container mx-auto flex items-center justify-between">
               <button
                 onClick={() => handleCategoryChange(getBackDestination())}
@@ -453,7 +453,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
       {viewLevel === 'PRODUCT' && (
         <>
           {/* Filter & Toolbar */}
-          <div className="sticky top-[73px] z-30 bg-gradient-to-r from-[#1a130a]/95 via-[#2d1f12]/95 to-[#1a130a]/95 backdrop-blur-3xl border-b border-white/10 px-4 md:px-8 py-4 transition-all duration-300 shadow-xl">
+          <div className="sticky top-[73px] lg:top-[96px] 2xl:top-[73px] z-30 bg-gradient-to-r from-[#1a130a]/95 via-[#2d1f12]/95 to-[#1a130a]/95 backdrop-blur-3xl border-b border-white/10 px-4 md:px-8 py-4 transition-all duration-300 shadow-xl">
             <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-white/20 to-transparent"></div>
             <div className="container mx-auto flex flex-col md:flex-row justify-between items-center gap-4 relative z-10">
               <div className="flex min-w-0 md:flex-1 items-center gap-3 overflow-x-auto no-scrollbar w-full md:w-auto pb-2 md:pb-0">
