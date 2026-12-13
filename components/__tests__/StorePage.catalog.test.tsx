@@ -114,6 +114,7 @@ describe('store catalog integration', () => {
   it('opens full details by ID and uses the complete option count on compact cards', async () => {
     mocks.products = [{ id: 'late-product', name: 'Late product', images: ['image'], price: 12, category: 'Dresses', isNew: false, variantCount: 150 }];
     render(<StorePage collection="kids" initialCategory="All" forceProductView />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Late product' })).toBeInTheDocument();
     expect(screen.getByText('Multiple Options')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Late product' })).toHaveAttribute('href', '/products/late-product');
     fireEvent.click(screen.getByRole('button', { name: 'Quick View Late product' }));

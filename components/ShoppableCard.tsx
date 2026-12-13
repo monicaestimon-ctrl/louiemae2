@@ -18,11 +18,20 @@ type Props = {
   category?: string;
   portrait?: boolean;
   sizes: string;
+  headingLevel?: 'h2' | 'h3' | 'h4';
   onOpen: () => void;
 };
 
-export function ShoppableCard({ product, category, portrait, sizes, onOpen }: Props) {
+export function ShoppableCard({
+  product,
+  category,
+  portrait,
+  sizes,
+  headingLevel = 'h3',
+  onOpen,
+}: Props) {
   const href = productUrl(product.id);
+  const Heading = headingLevel;
   return (
     <article className="group min-w-0">
       <a
@@ -46,9 +55,9 @@ export function ShoppableCard({ product, category, portrait, sizes, onOpen }: Pr
             </span>
           )}
         </div>
-        <h3 className="font-serif text-lg leading-tight text-earth group-hover:underline underline-offset-4">
+        <Heading className="font-serif text-lg leading-tight text-earth group-hover:underline underline-offset-4">
           {product.name}
-        </h3>
+        </Heading>
       </a>
       {category && <p className="mt-1 text-xs text-muted-earth">{category}</p>}
       <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm text-earth">
