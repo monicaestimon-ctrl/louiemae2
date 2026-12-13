@@ -9,7 +9,7 @@ import { loadModule } from '../lib/moduleRecovery';
 import { navigatePlainLink } from '../lib/navigation';
 import { navigateStorefront, productUrl } from '../lib/storefrontNavigation';
 import { formatPrice } from '../lib/formatPrice';
-import { MAX_ORDER_QUANTITY, publicQuantityRules } from '../lib/orderQuantity';
+import { MAX_ORDER_QUANTITY, publicQuantityRules, validOrderQuantity } from '../lib/orderQuantity';
 import {
   DAMAGE_GUARANTEE,
   DELIVERY_CHARGES,
@@ -129,6 +129,9 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
           ? groupInStock[0]
           : undefined;
   const invalidVariant = Boolean(variantId && product && !requested);
+  const confirmedByTeam = Boolean(
+    product?.variants?.some((option) => option.id.startsWith('trendsi-'))
+  );
   const needsSelection = Boolean(
     product?.variants?.some((option) => option.inStock) && (!selected || selected.inStock === false)
   );
@@ -143,9 +146,19 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
   const rules = supplied
     ? publicQuantityRules(supplied.minimum, supplied.increment, supplied.piecesPerPack)
     : undefined;
+  const maxQuantity = rules
+    ? Math.min(
+        product?.fulfillmentProvider === 'ashcroft' ? 20 : MAX_ORDER_QUANTITY,
+        rules.minimum + rules.increment * 98
+      )
+    : 1;
   const [quantityChoice, setQuantityChoice] = useState<{ key: string; value: number } | null>(null);
   const quantity =
-    rules && quantityChoice?.key === selectionKey ? quantityChoice.value : (rules?.minimum ?? 1);
+    rules &&
+    quantityChoice?.key === selectionKey &&
+    validOrderQuantity(quantityChoice.value, rules, maxQuantity)
+      ? quantityChoice.value
+      : (rules?.minimum ?? 1);
   const [lightbox, setLightbox] = useState<{ images: string[]; index: number } | null>(null);
   const [shareNote, setShareNote] = useState('');
   const buyRef = useRef<globalThis.HTMLDivElement>(null);
@@ -418,14 +431,16 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                   )}
                 </div>
                 <p className="mt-6 mb-4 flex items-center gap-2 text-sm">
-                  {purchasable && (
+                  {(purchasable || (confirmedByTeam && !invalidVariant)) && (
                     <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#4f7a52]" />
                   )}
-                  {needsSelection
-                    ? 'Select an available option to check ordering and delivery.'
-                    : purchasable
-                      ? 'Available to order'
-                      : 'Currently unavailable to order'}
+                  {confirmedByTeam && !invalidVariant
+                    ? 'Availability confirmed by our team'
+                    : needsSelection
+                      ? 'Select an available option to check ordering and delivery.'
+                      : purchasable
+                        ? 'Available to order'
+                        : 'Currently unavailable to order'}
                 </p>
                 <div ref={buyRef} className="flex items-stretch gap-3">
                   {purchasable && rules && (
@@ -458,10 +473,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                       <button
                         type="button"
                         aria-label="Increase quantity"
-                        disabled={
-                          quantity + rules.increment >
-                          Math.min(MAX_ORDER_QUANTITY, rules.minimum + rules.increment * 98)
-                        }
+                        disabled={quantity + rules.increment > maxQuantity}
                         onClick={() =>
                           setQuantityChoice({
                             key: selectionKey,
@@ -498,7 +510,11 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                         fallback={<p>Delivery estimates are temporarily unavailable.</p>}
                       >
                         <Suspense fallback={<p role="status">Loading delivery estimate</p>}>
-                          <ProductDeliveryEstimate productId={id} variantId={selected?.id} />
+                          <ProductDeliveryEstimate
+                            productId={id}
+                            variantId={selected?.id}
+                            selectedPacks={quantity}
+                          />
                         </Suspense>
                       </ErrorBoundary>
                     ) : (

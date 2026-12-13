@@ -10,8 +10,21 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../useStorefrontProductDetail', () => ({ useStorefrontProductDetail: () => state }));
 vi.mock('../../contexts/CartContext', () => ({ useCart: () => ({ addToCart: state.add }) }));
+vi.mock('../TrendsiRequestButton', () => ({
+  TrendsiRequestButton: ({ option }: { option?: { id: string } }) => (
+    <button type="button">{option ? 'Request availability' : 'Select a size and color'}</button>
+  ),
+}));
 vi.mock('../delivery/ProductDeliveryEstimate', () => ({
-  default: ({ variantId, disabledMessage }: { variantId?: string; disabledMessage?: string }) => <p>{disabledMessage ?? `Estimate option: ${variantId ?? 'none'}`}</p>,
+  default: ({
+    variantId,
+    selectedPacks,
+    disabledMessage,
+  }: {
+    variantId?: string;
+    selectedPacks?: number;
+    disabledMessage?: string;
+  }) => <p>{disabledMessage ?? `Estimate option: ${variantId ?? 'none'} packs:${selectedPacks ?? 'none'}`}</p>,
 }));
 import { ProductPage } from '../ProductPage';
 const product: Product = {
@@ -171,4 +184,46 @@ it('shows the mobile sticky bar only after the inline CTA scrolls above the view
     vi.restoreAllMocks();
     footer.remove();
   }
+});
+
+it('shows team-confirmed availability for Trendsi items instead of unavailable', () => {
+  state.product = {
+    ...product,
+    collection: 'fashion',
+    fulfillmentProvider: undefined,
+    variants: [{ id: 'trendsi-1', name: 'Ivory / S', inStock: true, priceAdjustment: 0 }],
+  };
+  render(<ProductPage id="stable-id" />);
+  expect(screen.getByText('Availability confirmed by our team')).toBeInTheDocument();
+  expect(screen.queryByText('Currently unavailable to order')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Request availability' })).toBeInTheDocument();
+});
+
+it('caps Ashcroft quantity at 20, validates stored quantity against live rules, and syncs delivery packs', async () => {
+  state.product = {
+    ...product,
+    fulfillmentProvider: 'ashcroft',
+    variants: [
+      { id: 'ash-1', name: 'Natural', inStock: true, quantityRules: { minimum: 18, increment: 1 }, priceAdjustment: 0 },
+    ],
+  };
+  const view = render(<ProductPage id="stable-id" />);
+  const inc = screen.getByRole('button', { name: 'Increase quantity' });
+  fireEvent.click(inc);
+  fireEvent.click(inc);
+  expect(screen.getByRole('status', { name: 'Quantity 20' })).toHaveTextContent('20');
+  expect(inc).toBeDisabled();
+
+  state.product = {
+    ...product,
+    fulfillmentProvider: 'zuo',
+    variants: [
+      { id: 'ash-1', name: 'Natural', inStock: true, quantityRules: { minimum: 2, increment: 4 }, priceAdjustment: 0 },
+    ],
+  };
+  view.rerender(<ProductPage id="stable-id" />);
+  expect(screen.getByRole('status', { name: 'Quantity 2' })).toHaveTextContent('2');
+  expect(await screen.findByText('Estimate option: ash-1 packs:2')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Increase quantity' }));
+  expect(screen.getByText('Estimate option: ash-1 packs:6')).toBeInTheDocument();
 });
