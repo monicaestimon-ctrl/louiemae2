@@ -62,6 +62,11 @@ export function ProductGallery({
   );
   return (
     <div className="h-full min-w-0">
+      {count > 1 && (
+        <p aria-live="polite" aria-atomic="true" className="sr-only">
+          {picked && picked.lead === lead ? `Image ${index + 1} of ${count}` : ''}
+        </p>
+      )}
       <div
         className={`relative overflow-hidden bg-white ${frameClassName}`}
         style={{ touchAction: 'pan-y' }}

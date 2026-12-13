@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Product } from '../../types';
 const state = vi.hoisted(() => ({
@@ -7,6 +7,16 @@ const state = vi.hoisted(() => ({
   failed: false,
   retry: vi.fn(),
   add: vi.fn(),
+  failLightbox: false,
+}));
+vi.mock('../ProductLightbox', () => ({
+  default: () => {
+    if (state.failLightbox) throw new Error('Lightbox load failure');
+    return <p>Lightbox open</p>;
+  },
+}));
+vi.mock('../RelatedPieces', () => ({
+  default: () => <section aria-label="Related Pieces">Related mock</section>,
 }));
 vi.mock('../useStorefrontProductDetail', () => ({ useStorefrontProductDetail: () => state }));
 vi.mock('../../contexts/CartContext', () => ({ useCart: () => ({ addToCart: state.add }) }));
@@ -47,6 +57,7 @@ beforeEach(() => {
   state.product = product;
   state.loading = false;
   state.failed = false;
+  state.failLightbox = false;
   vi.clearAllMocks();
   window.history.replaceState(null, '', '/products/stable-id');
 });
@@ -226,4 +237,68 @@ it('caps Ashcroft quantity at 20, validates stored quantity against live rules, 
   expect(await screen.findByText('Estimate option: ash-1 packs:2')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Increase quantity' }));
   expect(screen.getByText('Estimate option: ash-1 packs:6')).toBeInTheDocument();
+});
+
+it('clears Link copied after 3s and announces gallery moves in an sr-only live region', async () => {
+  vi.useFakeTimers();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  state.product = { ...product, images: ['/img-1.jpg', '/img-2.jpg', '/img-3.jpg'] };
+  try {
+    render(<ProductPage id="stable-id" variantId="two" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Next image' }));
+    expect(screen.getByText('Image 2 of 3')).toHaveClass('sr-only');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Link copied')).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(screen.queryByText('Link copied')).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('latches Related Pieces once near and provides a dismissible lightbox error fallback', async () => {
+  const callbacks: IntersectionObserverCallback[] = [];
+  const origIO = globalThis.IntersectionObserver;
+  class FakeIO {
+    constructor(cb: IntersectionObserverCallback) {
+      callbacks.push(cb);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  globalThis.IntersectionObserver = FakeIO as unknown as typeof IntersectionObserver;
+  const spyError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  state.product = { ...product, images: ['/img-1.jpg'] };
+  state.failLightbox = true;
+  try {
+    render(<ProductPage id="stable-id" variantId="two" />);
+    expect(screen.queryByText('Related mock')).not.toBeInTheDocument();
+    await act(async () => {
+      for (const cb of callbacks)
+        cb([{ isIntersecting: true, boundingClientRect: { bottom: 100 } } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+    expect(await screen.findByText('Related mock')).toBeInTheDocument();
+    // Leaving view must not unmount Related Pieces once latched.
+    await act(async () => {
+      for (const cb of callbacks)
+        cb([{ isIntersecting: false, boundingClientRect: { bottom: 100 } } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+    expect(screen.getByText('Related mock')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enlarge Rowan Chair' }));
+    });
+    expect(await screen.findByText('The image viewer could not be opened.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close image viewer' }));
+    expect(screen.queryByText('The image viewer could not be opened.')).not.toBeInTheDocument();
+  } finally {
+    globalThis.IntersectionObserver = origIO;
+    spyError.mockRestore();
+  }
 });

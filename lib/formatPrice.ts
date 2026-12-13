@@ -18,6 +18,6 @@ const formatter = (currency: string, whole: boolean) => {
  * decimals ($49.50). Amounts are rounded to cents first so float noise never shows.
  */
 export function formatPrice(amount: number, currency = 'USD', fixedCents = false) {
-  const cents = Math.round(amount * 100);
+  const cents = Math.round(amount * 100) || 0;
   return formatter(currency, !fixedCents && cents % 100 === 0).format(cents / 100);
 }

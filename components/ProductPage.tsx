@@ -5,6 +5,7 @@ import { VariantSelector, NO_IMAGE_KEY } from './VariantSelector';
 import { AddToCartButton } from './cart/AddToCartButton';
 import { ProductGallery } from './ProductGallery';
 import { ErrorBoundary } from './ErrorBoundary';
+import { Modal } from './Modal';
 import { loadModule } from '../lib/moduleRecovery';
 import { navigatePlainLink } from '../lib/navigation';
 import { navigateStorefront, productUrl } from '../lib/storefrontNavigation';
@@ -78,20 +79,49 @@ function DetailsAndStory({
   );
 }
 
-/** Observe an element; `undefined` until the browser has reported, so tests and old browsers render nothing extra. */
-function useInView(margin: string, active: boolean) {
+/** Observe an element once; stays true after entering the margin so lazy sections never unmount. */
+function useInViewOnce(margin: string, active: boolean) {
   const ref = useRef<globalThis.HTMLDivElement>(null);
-  const [inView, setInView] = useState<boolean>();
+  const [seen, setSeen] = useState(false);
   useEffect(() => {
     const node = ref.current;
-    if (!active || !node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), {
-      rootMargin: margin,
-    });
+    if (!active || seen || !node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setSeen(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: margin }
+    );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [margin, active]);
-  return [ref, inView] as const;
+  }, [margin, active, seen]);
+  return [ref, seen] as const;
+}
+
+function LightboxFallback({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal
+      open
+      label="Image viewer"
+      onClose={onClose}
+      className="bg-cream text-earth p-6 rounded-2xl max-w-sm text-center"
+    >
+      <p role="alert" className="text-sm">
+        The image viewer could not be opened.
+      </p>
+      <button
+        type="button"
+        onClick={onClose}
+        data-modal-initial-focus
+        className="mt-4 min-h-11 px-4 text-xs uppercase tracking-[0.2em] underline underline-offset-4"
+      >
+        Close image viewer
+      </button>
+    </Modal>
+  );
 }
 
 /** Public detail reads current approved data; URL-selected options never substitute another variant. */
@@ -161,6 +191,8 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
       : (rules?.minimum ?? 1);
   const [lightbox, setLightbox] = useState<{ images: string[]; index: number } | null>(null);
   const [shareNote, setShareNote] = useState('');
+  const shareTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(shareTimer.current), []);
   const buyRef = useRef<globalThis.HTMLDivElement>(null);
   const [buyAbove, setBuyAbove] = useState(false);
   const [footerInView, setFooterInView] = useState(false);
@@ -202,7 +234,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
       window.removeEventListener('resize', sync);
     };
   }, [product]);
-  const [relatedRef, relatedNear] = useInView('600px', Boolean(product));
+  const [relatedRef, relatedNear] = useInViewOnce('600px', Boolean(product));
   const showBar = Boolean(
     product &&
     buyAbove &&
@@ -295,6 +327,8 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
       }
       await navigator.clipboard.writeText(url);
       setShareNote('Link copied');
+      clearTimeout(shareTimer.current);
+      shareTimer.current = setTimeout(() => setShareNote(''), 3000);
     } catch (error) {
       if ((error as Error)?.name !== 'AbortError')
         setShareNote('Copying is unavailable here. Use the address bar to share this page.');
@@ -621,7 +655,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
               </div>
             )}
             {lightbox && (
-              <ErrorBoundary fallback={<></>}>
+              <ErrorBoundary fallback={<LightboxFallback onClose={() => setLightbox(null)} />}>
                 <Suspense fallback={null}>
                   <ProductLightbox
                     images={lightbox.images}
