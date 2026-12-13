@@ -124,12 +124,16 @@ export default function CollectionProductPreview({
                   {selectedProduct.description}
                 </p>
                 <div className="space-y-3 mb-6">
-                  <div className="flex items-center gap-2 text-xs text-green-700">
-                    <span className="w-2 h-2 rounded-full bg-green-600"></span>
-                    {selectedProduct.variants?.some(option => option.id.startsWith('trendsi-')) ? 'Availability confirmed by our team' : selectedProduct.fulfillmentProvider && selectedProduct.inStock
-                      ? 'Available to order'
-                      : 'Coming Soon'}
-                  </div>
+                  {selectedProduct.variants?.some(option => option.id.startsWith('trendsi-')) || (selectedProduct.fulfillmentProvider && selectedProduct.inStock) ? (
+                    <div className="flex items-center gap-2 text-xs text-green-700">
+                      <span className="w-2 h-2 rounded-full bg-green-600"></span>
+                      {selectedProduct.variants?.some(option => option.id.startsWith('trendsi-')) ? 'Availability confirmed by our team' : 'Available to order'}
+                    </div>
+                  ) : (
+                    <div className="flex items-center text-xs text-muted-earth bg-[#F1E9DC] px-4 py-2 rounded-lg border border-[#D9C9B0] max-w-max">
+                      Coming Soon
+                    </div>
+                  )}
                 </div>
               </div>
               {selectedProduct.fulfillmentProvider === 'ashcroft' && selectedProduct.inStock && (

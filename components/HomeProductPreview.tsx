@@ -33,6 +33,9 @@ export default function HomeProductPreview({
   const selectedPrice = (selectedProduct?.price ?? 0) + (selectedVariant?.priceAdjustment ?? 0);
   const setSelectedVariant = (variant: ProductVariant | undefined) =>
     setSelectedVariantId(variant?.id);
+  const confirmedByTeam = selectedProduct?.variants?.some(option => option.id.startsWith('trendsi-'));
+  const comingSoon = !confirmedByTeam && !(selectedProduct?.fulfillmentProvider && selectedProduct.inStock);
+  const availabilityLabel = confirmedByTeam ? 'Availability confirmed by our team' : 'Available to order';
   return (
     <>
       {(detailLoading || detailUnavailable || detailFailed) && (
@@ -127,12 +130,16 @@ export default function HomeProductPreview({
                 </p>
 
                 <div className="space-y-4 mb-8">
-                  <div className="flex items-center gap-2 text-xs text-green-700 bg-green-50/50 backdrop-blur-sm px-4 py-2 rounded-lg border border-green-100/50 max-w-max">
-                    <span className="w-1.5 h-1.5 rounded-full bg-green-600 animate-pulse"></span>
-                    {selectedProduct.variants?.some(option => option.id.startsWith('trendsi-')) ? 'Availability confirmed by our team' : selectedProduct.fulfillmentProvider && selectedProduct.inStock
-                      ? 'Available to order'
-                      : 'Coming Soon'}
-                  </div>
+                  {comingSoon ? (
+                    <div className="flex items-center text-xs text-muted-earth bg-[#F1E9DC] px-4 py-2 rounded-lg border border-[#D9C9B0] max-w-max">
+                      Coming Soon
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-xs text-green-700 bg-green-50/50 backdrop-blur-sm px-4 py-2 rounded-lg border border-green-100/50 max-w-max">
+                      <span className="w-1.5 h-1.5 rounded-full bg-green-600 animate-pulse motion-reduce:animate-none"></span>
+                      {availabilityLabel}
+                    </div>
+                  )}
                 </div>
               </div>
 
