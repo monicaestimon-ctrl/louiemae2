@@ -164,7 +164,7 @@ function Header({ctx}){
     </div>
     <a className="site-out hide-sm" href="https://www.louiemae.com" title="Louie Mae, our retail site for your home">Louie Mae retail ${I('arrow',{width:14})}</a>
     <button className="ib tray-btn" id="trayBtn" title="Project tray" aria-label="Open project tray" onClick=${()=>ctx.setTray(true)}>${I('tray')}${ctx.trayCount>0&&html`<span className="badge">${ctx.trayCount}</span>`}</button>
-    ${ctx.me.signedIn?html`<button type="button" className="top-avatar hide-sm" onClick=${()=>ctx.go('profile')} aria-label="Your profile" title="Your profile"><span className="avatar">${(ctx.me.businessName||ctx.me.displayName||'?')[0].toUpperCase()}</span></button>`:html`<button className="btn btn-line btn-sm hide-sm" onClick=${()=>ctx.go('welcome')}>Sign in</button>`}
+    ${ctx.me.signedIn?html`<button type="button" className="top-avatar hide-sm" onClick=${()=>ctx.go('profile')} aria-label="Your profile" title="Your profile"><span className="avatar" aria-hidden="true">${(ctx.me.businessName?.trim()||ctx.me.displayName?.trim()||'?')[0].toUpperCase()}</span></button>`:html`<button className="btn btn-line btn-sm hide-sm" onClick=${()=>ctx.go('welcome')}>Sign in</button>`}
     <button className="ib" title="Menu" aria-label="Open menu" data-modal-return-focus onClick=${()=>ctx.setMenu(true)}>${I('menu')}</button>
   </div></header>`;
 }
@@ -1561,7 +1561,7 @@ function Tray({ctx,open=true}){
         ${proj.zones.map(z=>{const zi=items.filter(i=>i.zone===z);if(!zi.length)return null;return html`<div key=${z} className="tv-review"><b>${z}</b><span>${zi.map(i=>`${i.qty} × ${i.p.name}`).join(' · ')}</span></div>`})}
         <div className="tv-review"><b>Delivery</b><span>${{asap:'As soon as ready',date:'Scheduled'+(del.date?' for '+del.date:''),split:'Ship as available'}[del.when]} · ${{white:'White glove',threshold:'Threshold',dock:'Commercial dock'}[del.recv]}</span></div>
         <div className="tv-review"><b>Ship to</b><span>${[del.business,del.line1,[del.city,del.state,del.postal].filter(Boolean).join(' ')].filter(Boolean).join(', ')} · ${del.name}${del.phone?' · '+del.phone:''}</span></div><div className="tv-review"><b>Pricing</b><span>${ctx.me.verified?'Trade, confirmed on our server':'Retail. Verified trade accounts get trade pricing.'}</span></div>
-        <div className="tv-review"><b>Tax</b><span>${ctx.me.taxExemptApproved===true?'Exempt, certificate on file':'Sales tax calculated on the final quote'}</span></div>
+        <div className="tv-review"><b>Tax</b><span>${v2?'Confirmed at checkout':ctx.me.taxExemptApproved===true?'Exempt, certificate on file':'Sales tax calculated on the final quote'}</span></div>
         
         <div><label className="lbl" htmlFor="tv-team">Note to the House team</label><textarea id="tv-team" className="field" rows="3" placeholder="Opening date, finish questions, anything we should know" value=${del.teamNote} onInput=${e=>setDel({...del,teamNote:e.target.value})}></textarea></div>
       </div>`}
@@ -1585,7 +1585,7 @@ function Tray({ctx,open=true}){
           ${ctx.mode==='trade'&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Trade savings</span><span>−${fmt(retail-trade,true)}</span></div>`}
           ${tierOn&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Project pricing · ${pct(tier.rate)}</span><span>−${fmt(tierSave,true)}</span></div>`}
           <div className="sumrow"><span>Delivery</span><span>On final quote</span></div>
-          <div className="sumrow"><span>Sales tax</span><span>${ctx.me.taxExemptApproved===true?'Exempt':'On final quote'}</span></div>
+          <div className="sumrow"><span>Sales tax</span><span>${v2?'Confirmed at checkout':ctx.me.taxExemptApproved===true?'Exempt':'On final quote'}</span></div>
           ${!v2&&credit?.balanceCents>0&&html`<label className="sumrow" style=${{cursor:'pointer'}}><span><input type="checkbox" checked=${useCredit} onChange=${e=>setUseCredit(e.target.checked)} style=${{marginRight:8}}/>Use my ${fmt(credit.balanceCents/100,true)} credit</span><span>${useCredit?'−'+fmt(Math.min(credit.balanceCents/100,sub),true):''}</span></label>`}
           <div className="sumrow total"><span>Merchandise estimate</span><span>${missing.length?ctx.projectReview:fmt(sub-(!v2&&useCredit&&credit?Math.min(credit.balanceCents/100,sub):0),true)}</span></div>
           <p className="help" style=${{marginTop:8}}>Excludes delivery and tax. We confirm your complete total before payment. ${SPLIT_MAY}</p>
@@ -1783,10 +1783,10 @@ function Profile({ctx}){
   const me=ctx.me;const [tab,setTab]=useState('saved');
   const {productFor}=useSavedBoardShelf(ctx.boards,ctx.collages,BY_ID);
   if(!me.signedIn)return html`<main className="wrap"><div className="empty" style=${{padding:'80px 0'}}><h3>Sign in to see your profile</h3><p>Your boards, collages and trade status live here.</p><button className="btn btn-ink" onClick=${()=>ctx.go('welcome')}>Sign in</button></div></main>`;
-  const name=me.businessName||me.displayName;
+  const name=me.businessName?.trim()||me.displayName?.trim();
   return html`<main>
     <div className="prof wrap" style=${{paddingTop:48}}>
-      <span className="avatar">${(name||'?')[0].toUpperCase()}</span><h1>${name}</h1>
+      <span className="avatar" aria-hidden="true">${(name||'?')[0].toUpperCase()}</span><h1>${name}</h1>
       <div className="row" style=${{gap:8}}>${me.verified?html`<span className="role" style=${{background:'rgba(78,106,67,.14)',color:'var(--ok)'}}>Trade verified</span>`:html`<span className="role">${me.tradeStatus==='pending'?'Trade application in review':'Member'}</span>`}</div>
       <div className="row" style=${{flexWrap:'wrap',justifyContent:'center'}}><button className="btn btn-line" onClick=${()=>ctx.go('account')}>Account</button><button className="btn btn-ink" onClick=${()=>ctx.go('hub')}>${I('chart',{width:15})} Quotes and trade pass</button></div>
     </div>
