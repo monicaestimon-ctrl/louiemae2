@@ -148,11 +148,52 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
     rules && quantityChoice?.key === selectionKey ? quantityChoice.value : (rules?.minimum ?? 1);
   const [lightbox, setLightbox] = useState<{ images: string[]; index: number } | null>(null);
   const [shareNote, setShareNote] = useState('');
-  const [buyRef, buyInView] = useInView('0px', Boolean(product));
+  const buyRef = useRef<globalThis.HTMLDivElement>(null);
+  const [buyAbove, setBuyAbove] = useState(false);
+  const [footerInView, setFooterInView] = useState(false);
+  useEffect(() => {
+    const node = buyRef.current;
+    if (!product || !node) return;
+    const footer = document.querySelector('footer');
+    const sync = () => {
+      const rect = node.getBoundingClientRect();
+      setBuyAbove(rect.height > 0 && rect.bottom < 0);
+      if (footer) {
+        const footerRect = footer.getBoundingClientRect();
+        setFooterInView(
+          footerRect.height > 0 && footerRect.top < window.innerHeight && footerRect.bottom > 0
+        );
+      }
+    };
+    sync();
+    let buyObserver: IntersectionObserver | undefined;
+    let footerObserver: IntersectionObserver | undefined;
+    if (typeof IntersectionObserver !== 'undefined') {
+      buyObserver = new IntersectionObserver(([entry]) => {
+        setBuyAbove(!entry.isIntersecting && entry.boundingClientRect.bottom < 0);
+      });
+      buyObserver.observe(node);
+      if (footer) {
+        footerObserver = new IntersectionObserver(([entry]) =>
+          setFooterInView(entry.isIntersecting)
+        );
+        footerObserver.observe(footer);
+      }
+    }
+    window.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync, { passive: true });
+    return () => {
+      buyObserver?.disconnect();
+      footerObserver?.disconnect();
+      window.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [product]);
   const [relatedRef, relatedNear] = useInView('600px', Boolean(product));
   const showBar = Boolean(
     product &&
-    buyInView === false &&
+    buyAbove &&
+    !footerInView &&
     (purchasable || (product.fulfillmentProvider && needsSelection))
   );
   const crumbs = product ? productBreadcrumbs(id, product) : [];
@@ -540,20 +581,21 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                     <p className="truncate font-serif text-base leading-tight">{product.name}</p>
                     <p className="text-sm text-muted-earth">{formatPrice(price)}</p>
                   </div>
-                  <div className="w-1/2 shrink-0">
+                  <div className="min-w-[10.5rem] max-w-[56%] shrink-0">
                     {purchasable ? (
                       <AddToCartButton
                         product={product}
                         selectedVariant={selected}
                         variantRequired={!!product.variants?.length}
                         quantity={quantity}
-                        className="min-h-12"
+                        compact
+                        className="min-h-12 !py-3 px-4 whitespace-nowrap"
                       />
                     ) : (
                       <button
                         type="button"
                         onClick={chooseOption}
-                        className="min-h-12 w-full bg-earth text-[10px] uppercase tracking-[0.2em] text-cream"
+                        className="min-h-12 w-full bg-earth px-4 text-[10px] uppercase tracking-[0.2em] text-cream whitespace-nowrap"
                       >
                         Choose an option
                       </button>

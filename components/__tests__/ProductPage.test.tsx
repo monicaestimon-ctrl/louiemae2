@@ -144,3 +144,31 @@ it('does not show fallback style group as pressed before selection and treats a 
   expect(screen.getByRole('button', { name: 'Add to Cart' })).toBeEnabled();
   expect(window.location.search).toBe('');
 });
+
+it('shows the mobile sticky bar only after the inline CTA scrolls above the viewport and hides it at the footer', () => {
+  const footer = document.createElement('footer');
+  document.body.append(footer);
+  let buyBottom = 900;
+  let footerTop = 1800;
+  const origRect = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this === footer) return { top: footerTop, bottom: footerTop + 200, height: 200, left: 0, right: 390, width: 390, x: 0, y: footerTop, toJSON: () => ({}) };
+    if (this.getAttribute('class')?.includes('items-stretch') && this.textContent?.includes('Add to Cart')) {
+      return { top: buyBottom - 48, bottom: buyBottom, height: 48, left: 0, right: 390, width: 390, x: 0, y: buyBottom - 48, toJSON: () => ({}) };
+    }
+    return origRect.call(this);
+  });
+  try {
+    render(<ProductPage id="stable-id" variantId="two" />);
+    expect(screen.getAllByRole('button', { name: 'Add to Cart' })).toHaveLength(1);
+    buyBottom = -20;
+    fireEvent.scroll(window);
+    expect(screen.getAllByRole('button', { name: 'Add to Cart' })).toHaveLength(2);
+    footerTop = 400;
+    fireEvent.scroll(window);
+    expect(screen.getAllByRole('button', { name: 'Add to Cart' })).toHaveLength(1);
+  } finally {
+    vi.restoreAllMocks();
+    footer.remove();
+  }
+});

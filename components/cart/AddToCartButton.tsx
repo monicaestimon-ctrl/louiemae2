@@ -14,6 +14,8 @@ interface AddToCartButtonProps {
   variant?: 'primary' | 'secondary' | 'icon';
   /** Requested quantity; anything outside the option's selling rules falls back to its minimum. */
   quantity?: number;
+  /** Compact single-line label for tight sticky bars where price is shown separately. */
+  compact?: boolean;
 }
 
 export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
@@ -23,6 +25,7 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
   className = '',
   variant = 'primary',
   quantity,
+  compact = false,
 }) => {
   const { addToCart, items = [] } = useCart();
   const [pendingAdd, setPendingAdd] = useState<{
@@ -63,8 +66,13 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
     rules && quantity !== undefined && validOrderQuantity(quantity, rules)
       ? quantity
       : (rules?.minimum ?? 1);
-  const addLabel =
-    rules && (amount > 1 || rules.piecesPerPack)
+  const addLabel = compact
+    ? rules && rules.piecesPerPack
+      ? `Add ${amount} ${amount === 1 ? 'pack' : 'packs'}`
+      : rules && amount > 1
+        ? `Add ${amount} to Cart`
+        : 'Add to Cart'
+    : rules && (amount > 1 || rules.piecesPerPack)
       ? `Add ${amount}${rules.piecesPerPack ? ` ${amount === 1 ? 'pack' : 'packs'} (${rules.piecesPerPack} pieces per pack)` : ''} to Cart · ${formatPrice((product.price + (option?.priceAdjustment ?? 0)) * amount)}`
       : 'Add to Cart';
   const comingSoon =
@@ -142,14 +150,14 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
       >
         {isAdded ? (
           <>
-            <Check className="w-4 h-4" />
+            <Check className="w-4 h-4 shrink-0" />
             Added!
           </>
         ) : buttonText ? (
           buttonText
         ) : (
           <>
-            <ShoppingBag className="w-4 h-4" />
+            <ShoppingBag className="w-4 h-4 shrink-0" />
             {addLabel}
           </>
         )}
@@ -162,18 +170,18 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
     <button
       onClick={handleClick}
       disabled={isDisabled}
-      className={`w-full bg-earth text-cream py-4 text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${className}`}
+      className={`w-full bg-earth text-cream px-4 py-4 text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${className}`}
     >
       {isAdded ? (
         <>
-          <Check className="w-4 h-4" />
-          Added to Cart!
+          <Check className="w-4 h-4 shrink-0" />
+          {compact ? 'Added!' : 'Added to Cart!'}
         </>
       ) : buttonText ? (
         buttonText
       ) : (
         <>
-          <ShoppingBag className="w-4 h-4" />
+          <ShoppingBag className="w-4 h-4 shrink-0" />
           {addLabel}
         </>
       )}

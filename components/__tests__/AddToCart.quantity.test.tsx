@@ -50,3 +50,9 @@ it('requires selection when multiple options need an explicit choice', () => {
   expect(screen.getByRole('button', { name: 'Select Option First' })).toBeDisabled();
   expect(add).not.toHaveBeenCalled();
 });
+it('uses a compact label without price or pieces breakdown in the sticky bar', () => {
+  render(<AddToCartButton product={product} selectedVariant={variant} compact />);
+  const button = screen.getByRole('button', { name: 'Add 3 packs' });
+  expect(button).toHaveClass('px-4');
+  expect(button.querySelector('svg')).toHaveClass('shrink-0');
+});
