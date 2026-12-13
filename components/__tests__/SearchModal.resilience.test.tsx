@@ -43,3 +43,23 @@ it('gives each changed search its own timeout and allows a manual retry', () => 
   expect(input).toHaveValue('sofa');
   expect(screen.getByText('Searching...')).toBeTruthy();
 });
+
+it('filters available results, formats cents and restores quick browse when cleared', () => {
+  state.result = [
+    { _id: 'available', name: 'Linen Chair', price: 149.5, inStock: true },
+    { _id: 'unavailable', name: 'Oak Chair', price: 200, inStock: false },
+  ];
+  render(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
+  expect(screen.getByRole('link', { name: 'New Arrivals' })).toHaveAttribute('href', '/#new-arrivals');
+  const input = screen.getByRole('textbox', { name: 'Search products' });
+  fireEvent.change(input, { target: { value: 'chair' } });
+  act(() => vi.advanceTimersByTime(250));
+  expect(screen.getByRole('link', { name: /Linen Chair.*149\.50/ })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Oak Chair/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'In Stock Only' }));
+  expect(screen.queryByRole('link', { name: /Oak Chair/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue('');
+  expect(screen.getByRole('link', { name: 'Furniture' })).toBeInTheDocument();
+});

@@ -3,10 +3,8 @@ import { Check, Link2, Minus, Plus, Share2 } from 'lucide-react';
 import { useStorefrontProductDetail } from './useStorefrontProductDetail';
 import { VariantSelector, NO_IMAGE_KEY } from './VariantSelector';
 import { AddToCartButton } from './cart/AddToCartButton';
-import ProductDeliveryEstimate from './delivery/ProductDeliveryEstimate';
 import { ProductGallery } from './ProductGallery';
 import { ErrorBoundary } from './ErrorBoundary';
-import { useSite } from '../contexts/BlogContext';
 import { loadModule } from '../lib/moduleRecovery';
 import { navigatePlainLink } from '../lib/navigation';
 import { navigateStorefront, productUrl } from '../lib/storefrontNavigation';
@@ -32,6 +30,9 @@ import {
 
 // Enlarging and related pieces load only when a visitor reaches them.
 const ProductLightbox = lazy(() => loadModule(() => import('./ProductLightbox')));
+const ProductDeliveryEstimate = lazy(() =>
+  loadModule(() => import('./delivery/ProductDeliveryEstimate'))
+);
 const RelatedPieces = lazy(() => loadModule(() => import('./RelatedPieces')));
 
 const accordion = 'group border-t border-earth/15 py-1 [&_summary::-webkit-details-marker]:hidden';
@@ -44,28 +45,62 @@ const plusMark = (
   </span>
 );
 
+function DetailsAndStory({
+  details,
+  category,
+  option,
+}: {
+  details: string[];
+  category: string;
+  option?: string;
+}) {
+  return (
+    <details open className={accordion}>
+      <summary className={summary}>Details &amp; Dimensions{plusMark}</summary>
+      <div className="pb-6 text-sm leading-relaxed text-earth/85">
+        {details.map((block, index) => (
+          <p key={index} className="mb-4 whitespace-pre-line">
+            {block}
+          </p>
+        ))}
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
+          <dt className="text-muted-earth">Category</dt>
+          <dd>{category}</dd>
+          {option && (
+            <>
+              <dt className="text-muted-earth">Option</dt>
+              <dd>{option}</dd>
+            </>
+          )}
+        </dl>
+      </div>
+    </details>
+  );
+}
+
 /** Observe an element; `undefined` until the browser has reported, so tests and old browsers render nothing extra. */
-function useInView(margin: string) {
+function useInView(margin: string, active: boolean) {
   const ref = useRef<globalThis.HTMLDivElement>(null);
   const [inView, setInView] = useState<boolean>();
   useEffect(() => {
     const node = ref.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
+    if (!active || !node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), {
       rootMargin: margin,
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [margin]);
+  }, [margin, active]);
   return [ref, inView] as const;
 }
 
 /** Public detail reads current approved data; URL-selected options never substitute another variant. */
 export function ProductPage({ id, variantId }: { id: string; variantId?: string }) {
   const { product, loading, failed, retry } = useStorefrontProductDetail(id);
-  const { siteContent } = useSite();
   const initialDocument = document.getElementById('lm-product-document');
-  const initialMatches = initialDocument?.dataset.productId === id && initialDocument.dataset.variantId === (variantId ?? '');
+  const initialMatches =
+    initialDocument?.dataset.productId === id &&
+    initialDocument.dataset.variantId === (variantId ?? '');
   useLayoutEffect(() => {
     if (!loading || !initialMatches) {
       initialDocument?.remove();
@@ -86,14 +121,15 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
       ? product.variants[0]
       : undefined;
   const invalidVariant = Boolean(variantId && product && !requested);
-  const needsSelection = Boolean(product?.variants?.length && !selected);
+  const needsSelection = Boolean(
+    product?.variants?.some((option) => option.inStock) && (!selected || selected.inStock === false)
+  );
   const price = (product?.price ?? 0) + (selected?.priceAdjustment ?? 0);
   const purchasable = Boolean(
     (product?.fulfillmentProvider === 'ashcroft' || product?.fulfillmentProvider === 'zuo') &&
     product.inStock &&
     !invalidVariant &&
-    !needsSelection &&
-    selected?.inStock !== false
+    (!product.variants?.length || selected?.inStock === true)
   );
   const supplied = selected?.quantityRules;
   const rules = supplied
@@ -104,16 +140,14 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
     rules && quantityChoice?.key === selectionKey ? quantityChoice.value : (rules?.minimum ?? 1);
   const [lightbox, setLightbox] = useState<{ images: string[]; index: number } | null>(null);
   const [shareNote, setShareNote] = useState('');
-  const [buyRef, buyInView] = useInView('0px');
-  const [relatedRef, relatedNear] = useInView('600px');
-  const showBar = Boolean(product && buyInView === false && (purchasable || needsSelection));
-  const crumbs = product
-    ? productBreadcrumbs(
-        id,
-        product,
-        siteContent.collections.find((collection) => collection.id === product.collection)?.title
-      )
-    : [];
+  const [buyRef, buyInView] = useInView('0px', Boolean(product));
+  const [relatedRef, relatedNear] = useInView('600px', Boolean(product));
+  const showBar = Boolean(
+    product &&
+    buyInView === false &&
+    (purchasable || (product.fulfillmentProvider && needsSelection))
+  );
+  const crumbs = product ? productBreadcrumbs(id, product) : [];
   const crumbKey = JSON.stringify(crumbs);
   useEffect(() => {
     if (!loading) heading.current?.focus({ preventScroll: true });
@@ -144,7 +178,9 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
     document.querySelector('link[rel="canonical"]')?.setAttribute('href', canonical);
     document.querySelector('meta[property="og:url"]')?.setAttribute('content', canonical);
     for (const selector of ['meta[property="og:image"]', 'meta[name="twitter:image"]'])
-      document.querySelector(selector)?.setAttribute('content', publicProductImage(selected?.image || product?.images[0] || ''));
+      document
+        .querySelector(selector)
+        ?.setAttribute('content', publicProductImage(selected?.image || product?.images[0] || ''));
   }, [id, product, loading, failed, selected?.image]);
   useEffect(() => {
     if (!product || loading || failed) return;
@@ -171,16 +207,23 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
     // Lift floating controls (the concierge button) above the bar while it shows.
     if (!showBar) return;
     document.documentElement.style.setProperty('--lm-bottom-bar', '5.5rem');
-    return () => document.documentElement.style.removeProperty('--lm-bottom-bar');
+    return () => {
+      document.documentElement.style.removeProperty('--lm-bottom-bar');
+    };
   }, [showBar]);
   const browse = '#shop';
   if (loading && initialMatches) return null;
-  const blocks = product?.description.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean) ?? [];
+  const blocks =
+    product?.description
+      .split(/\n\s*\n/)
+      .map((block) => block.trim())
+      .filter(Boolean) ?? [];
   const lead = blocks[0] && blocks[0].length <= 360 ? blocks[0] : '';
   const details = lead ? blocks.slice(1) : blocks;
   // Touch devices get the native share sheet; desktop copies the address.
   const nativeShare =
-    typeof navigator.share === 'function' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    typeof navigator.share === 'function' &&
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches);
   const share = async () => {
     const url = STOREFRONT_ORIGIN + productUrl(id, selected?.id);
     try {
@@ -246,12 +289,16 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                     <li key={crumb.path} className="flex items-center gap-2">
                       <a
                         href={crumb.path}
-                        onClick={(event) => navigatePlainLink(event, crumb.path, navigateStorefront)}
+                        onClick={(event) =>
+                          navigatePlainLink(event, crumb.path, navigateStorefront)
+                        }
                         className="inline-flex min-h-11 items-center hover:text-earth hover:underline underline-offset-4"
                       >
                         {crumb.name}
                       </a>
-                      <span aria-hidden="true" className="text-earth/40">/</span>
+                      <span aria-hidden="true" className="text-earth/40">
+                        /
+                      </span>
                     </li>
                   ) : (
                     <li key={crumb.path} className="min-w-0 max-w-full">
@@ -267,7 +314,10 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
               <div className="md:col-span-7 md:sticky md:top-28 self-start">
                 <ProductGallery
                   images={product.images}
-                  lead={selected?.image || (imageGroup && imageGroup !== NO_IMAGE_KEY ? imageGroup : null)}
+                  lead={
+                    selected?.image ||
+                    (imageGroup && imageGroup !== NO_IMAGE_KEY ? imageGroup : null)
+                  }
                   alt={product.name}
                   media={product.imageMedia}
                   sizes={PRODUCT_IMAGE_SIZES}
@@ -276,13 +326,21 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                 />
               </div>
               <section className="min-w-0 md:col-span-5">
-                <p className="text-[11px] uppercase tracking-[0.3em] text-bronze mb-4">{product.category}</p>
-                <h1 ref={heading} tabIndex={-1} className="font-serif text-4xl leading-[1.05] tracking-tight md:text-5xl">
+                <p className="text-[11px] uppercase tracking-[0.3em] text-bronze mb-4">
+                  {product.category}
+                </p>
+                <h1
+                  ref={heading}
+                  tabIndex={-1}
+                  className="font-serif text-4xl leading-[1.05] tracking-tight max-md:pr-12 md:text-5xl"
+                >
                   {product.name}
                 </h1>
                 <p className="mt-5 font-serif text-3xl">{formatPrice(price)}</p>
                 {lead && (
-                  <p className="mt-6 font-serif text-xl leading-relaxed text-earth/90 whitespace-pre-line">{lead}</p>
+                  <p className="mt-6 font-serif text-xl leading-relaxed text-earth/90 whitespace-pre-line">
+                    {lead}
+                  </p>
                 )}
                 <div className="my-8 h-px bg-earth/15" />
                 {invalidVariant && (
@@ -311,31 +369,56 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                   )}
                 </div>
                 <p className="mt-6 mb-4 flex items-center gap-2 text-sm">
-                  {purchasable && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#4f7a52]" />}
+                  {purchasable && (
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#4f7a52]" />
+                  )}
                   {needsSelection
                     ? 'Select an available option to check ordering and delivery.'
-                    : purchasable ? 'Available to order' : 'Currently unavailable to order'}
+                    : purchasable
+                      ? 'Available to order'
+                      : 'Currently unavailable to order'}
                 </p>
                 <div ref={buyRef} className="flex items-stretch gap-3">
                   {purchasable && rules && (
-                    <div role="group" aria-label="Quantity" className="flex shrink-0 items-center border border-earth/25">
+                    <div
+                      role="group"
+                      aria-label="Quantity"
+                      className="flex shrink-0 items-center border border-earth/25"
+                    >
                       <button
                         type="button"
                         aria-label="Decrease quantity"
                         disabled={quantity <= rules.minimum}
-                        onClick={() => setQuantityChoice({ key: selectionKey, value: quantity - rules.increment })}
+                        onClick={() =>
+                          setQuantityChoice({
+                            key: selectionKey,
+                            value: quantity - rules.increment,
+                          })
+                        }
                         className="grid h-full min-h-12 w-11 place-items-center disabled:opacity-40"
                       >
                         <Minus aria-hidden="true" className="h-4 w-4" />
                       </button>
-                      <output aria-live="polite" aria-label={`Quantity ${quantity}`} className="w-8 text-center text-sm tabular-nums">
+                      <output
+                        aria-live="polite"
+                        aria-label={`Quantity ${quantity}`}
+                        className="w-8 text-center text-sm tabular-nums"
+                      >
                         {quantity}
                       </output>
                       <button
                         type="button"
                         aria-label="Increase quantity"
-                        disabled={quantity + rules.increment > Math.min(MAX_ORDER_QUANTITY, rules.minimum + rules.increment * 98)}
-                        onClick={() => setQuantityChoice({ key: selectionKey, value: quantity + rules.increment })}
+                        disabled={
+                          quantity + rules.increment >
+                          Math.min(MAX_ORDER_QUANTITY, rules.minimum + rules.increment * 98)
+                        }
+                        onClick={() =>
+                          setQuantityChoice({
+                            key: selectionKey,
+                            value: quantity + rules.increment,
+                          })
+                        }
                         className="grid h-full min-h-12 w-11 place-items-center disabled:opacity-40"
                       >
                         <Plus aria-hidden="true" className="h-4 w-4" />
@@ -353,18 +436,25 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                   </div>
                 </div>
                 <div className="mt-4 text-sm text-muted-earth">
-                  {product.fulfillmentProvider === 'ashcroft' && purchasable && product.deliveryFee !== undefined && (
-                    <p className="mb-4">{formatPrice(product.deliveryFee)} Economy delivery per item</p>
-                  )}
-                  {product.fulfillmentProvider === 'zuo' && (
-                    <ProductDeliveryEstimate
-                      productId={id}
-                      variantId={selected?.id}
-                      disabledMessage={
-                        !purchasable ? 'Select an available option to estimate delivery.' : undefined
-                      }
-                    />
-                  )}
+                  {product.fulfillmentProvider === 'ashcroft' &&
+                    purchasable &&
+                    product.deliveryFee !== undefined && (
+                      <p className="mb-4">
+                        {formatPrice(product.deliveryFee)} Economy delivery per item
+                      </p>
+                    )}
+                  {product.fulfillmentProvider === 'zuo' &&
+                    (purchasable ? (
+                      <ErrorBoundary
+                        fallback={<p>Delivery estimates are temporarily unavailable.</p>}
+                      >
+                        <Suspense fallback={<p role="status">Loading delivery estimate</p>}>
+                          <ProductDeliveryEstimate productId={id} variantId={selected?.id} />
+                        </Suspense>
+                      </ErrorBoundary>
+                    ) : (
+                      <p>Select an available option to estimate delivery.</p>
+                    ))}
                 </div>
                 <div className="mt-2 flex items-center gap-4">
                   <button
@@ -381,45 +471,40 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                     )}
                     {nativeShare ? 'Share' : 'Copy link'}
                   </button>
-                  <p role="status" className="text-xs text-muted-earth">{shareNote}</p>
+                  <p role="status" className="text-xs text-muted-earth">
+                    {shareNote}
+                  </p>
                 </div>
                 <div className="mt-10 border-b border-earth/15">
-                  <details open className={accordion}>
-                    <summary className={summary}>Details &amp; Dimensions{plusMark}</summary>
-                    <div className="pb-6 text-sm leading-relaxed text-earth/85">
-                      {details.map((block, index) => (
-                        <p key={index} className="mb-4 whitespace-pre-line">{block}</p>
-                      ))}
-                      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">
-                        <dt className="text-muted-earth">Category</dt>
-                        <dd>{product.category}</dd>
-                        {selected && (
-                          <>
-                            <dt className="text-muted-earth">Option</dt>
-                            <dd>{selected.name}</dd>
-                          </>
-                        )}
-                      </dl>
-                    </div>
-                  </details>
+                  <DetailsAndStory
+                    details={details}
+                    category={product.category}
+                    option={selected?.name}
+                  />
                   <details className={accordion}>
                     <summary className={summary}>Delivery &amp; Timing{plusMark}</summary>
                     <div className="space-y-3 pb-6 text-sm leading-relaxed text-earth/85">
-                      {product.fulfillmentProvider === 'ashcroft' && product.deliveryFee !== undefined && (
-                        <p>{formatPrice(product.deliveryFee)} Economy delivery per item.</p>
-                      )}
+                      {product.fulfillmentProvider === 'ashcroft' &&
+                        product.deliveryFee !== undefined && (
+                          <p>{formatPrice(product.deliveryFee)} Economy delivery per item.</p>
+                        )}
                       <p>{DELIVERY_CHARGES}</p>
                       <p>{DELIVERY_TIMING}</p>
                       <p>{DELIVERY_TIMING_CAVEAT}</p>
                     </div>
                   </details>
                   <details className={accordion}>
-                    <summary className={summary}>Returns &amp; 48-Hour Damage Guarantee{plusMark}</summary>
+                    <summary className={summary}>
+                      Returns &amp; 48-Hour Damage Guarantee{plusMark}
+                    </summary>
                     <div className="space-y-3 pb-6 text-sm leading-relaxed text-earth/85">
                       <p>{RETURNS_WINDOW}</p>
                       <p>{RETURNS_SHIPPING}</p>
                       <p>{DAMAGE_GUARANTEE}</p>
-                      <a href="/terms#returns" className="inline-flex min-h-11 items-center underline underline-offset-4">
+                      <a
+                        href="/terms#returns"
+                        className="inline-flex min-h-11 items-center underline underline-offset-4"
+                      >
                         Read the full return policy
                       </a>
                     </div>
@@ -431,7 +516,11 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
               {relatedNear && product.collection && (
                 <ErrorBoundary fallback={<></>}>
                   <Suspense fallback={null}>
-                    <RelatedPieces id={id} collection={product.collection} category={product.category} />
+                    <RelatedPieces
+                      id={id}
+                      collection={product.collection}
+                      category={product.category}
+                    />
                   </Suspense>
                 </ErrorBoundary>
               )}
@@ -453,7 +542,11 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                         className="min-h-12"
                       />
                     ) : (
-                      <button type="button" onClick={chooseOption} className="min-h-12 w-full bg-earth text-[10px] uppercase tracking-[0.2em] text-cream">
+                      <button
+                        type="button"
+                        onClick={chooseOption}
+                        className="min-h-12 w-full bg-earth text-[10px] uppercase tracking-[0.2em] text-cream"
+                      >
                         Choose an option
                       </button>
                     )}

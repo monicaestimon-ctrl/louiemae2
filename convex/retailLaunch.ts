@@ -9,28 +9,48 @@ import { MAX_ORDER_QUANTITY, publicQuantityRules } from '../lib/orderQuantity';
 import { v } from 'convex/values';
 import { viewer } from './holmAccess';
 import { reserveCredit } from './holmCredit';
-import { internalMutation, internalQuery, query } from './_generated/server';
+import { internalMutation, internalQuery, query, type QueryCtx } from './_generated/server';
+import type { Doc } from './_generated/dataModel';
 import { paginationOptsValidator } from 'convex/server';
 import { checkQuantity } from '../lib/commerce';
 import { launchPrice, retailDelivery, retailDescription } from '../lib/retailLaunch';
 import { retailDetail, storefrontListing, currentZuoStorefrontListing, zuoRetailEnabled } from './retailStorefront';
 import { resolveAttribution } from './holmPartners';
 
+async function currentRetailListing(ctx: QueryCtx, listing: Doc<'commerceListings'>) {
+  const product = await ctx.db.get(listing.productId);
+  if (product?.provider === 'ashcroft') return storefrontListing(ctx, listing);
+  if (product?.provider === 'zuo' && zuoRetailEnabled()) {
+    const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
+    return currentZuoStorefrontListing(ctx, listing, meta?.commissionCategory === 'decor' ? 'decor' : 'furniture');
+  }
+  return null;
+}
+
 export const storefrontPage = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
     const batch = await ctx.db.query('commerceListings').withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true)).paginate(args.paginationOpts);
-    const page = await Promise.all(batch.page.map(async listing => {
-      const product = await ctx.db.get(listing.productId);
-      if (product?.provider === 'ashcroft') return storefrontListing(ctx, listing);
-      // v2 Zuo listings appear only once Zuo retail checkout is switched on.
-      if (product?.provider === 'zuo' && zuoRetailEnabled()) {
-        const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
-        return currentZuoStorefrontListing(ctx, listing, meta?.commissionCategory === 'decor' ? 'decor' : 'furniture');
-      }
-      return null;
-    }));
+    const page = await Promise.all(batch.page.map(listing => currentRetailListing(ctx, listing)));
     return { ...batch, page: page.filter(p => p !== null) };
+  },
+});
+
+/** Read a bounded set of live public listings and return up to four related cards. */
+export const relatedPieces = query({
+  args: { id: v.string(), collection: v.union(v.literal('furniture'), v.literal('decor')), category: v.string() },
+  handler: async (ctx, { id, collection, category }) => {
+    const candidates = await ctx.db.query('commerceListings')
+      .withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true))
+      .take(12);
+    const rows = await Promise.all(candidates
+      .filter(listing => listing.productId !== id)
+      .map(listing => currentRetailListing(ctx, listing)));
+    return rows.filter(row => row !== null)
+      .filter(row => row.collection === collection)
+      .sort((a, b) => Number(b.category === category) - Number(a.category === category))
+      .slice(0, 4)
+      .map(({ _id, name, images, imageMedia, price }) => ({ _id, name, images, imageMedia, price }));
   },
 });
 

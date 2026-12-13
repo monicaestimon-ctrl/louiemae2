@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react';
 import { SafeImage } from './SafeImage';
 import type { ProductImageMedia } from '../types';
 
@@ -54,14 +54,14 @@ export function ProductGallery({
       alt={onZoom ? '' : label}
       media={media}
       sizes={sizes}
-      loading={eager && index === 0 ? 'eager' : 'lazy'}
-      fetchPriority={eager && index === 0 ? 'high' : undefined}
+      loading={eager ? 'eager' : 'lazy'}
+      fetchPriority={eager ? 'high' : undefined}
       draggable={false}
       className="h-full w-full object-contain"
     />
   );
   return (
-    <div className="min-w-0">
+    <div className="h-full min-w-0">
       <div
         className={`relative overflow-hidden bg-white ${frameClassName}`}
         style={{ touchAction: 'pan-y' }}
@@ -85,25 +85,41 @@ export function ProductGallery({
             type="button"
             aria-label={`Enlarge ${label}`}
             className="block h-full w-full cursor-zoom-in"
-            onClick={() => {
-              if (swiped.current) swiped.current = false;
+            onClick={(event) => {
+              if (event.detail && swiped.current) swiped.current = false;
               else onZoom(list, index);
             }}
           >
             {image}
+            <span className="pointer-events-none absolute right-3 top-3 grid h-10 w-10 place-items-center rounded-full bg-white/90 text-earth shadow-sm">
+              <Maximize2 aria-hidden="true" className="h-4 w-4" />
+            </span>
           </button>
         ) : (
           image
         )}
         {count > 1 && (
           <>
-            <button type="button" aria-label="Previous image" onClick={() => go(index - 1)} className={`${arrow} left-3`}>
+            <button
+              type="button"
+              aria-label="Previous image"
+              onClick={() => go(index - 1)}
+              className={`${arrow} left-3`}
+            >
               <ChevronLeft aria-hidden="true" className="h-5 w-5" />
             </button>
-            <button type="button" aria-label="Next image" onClick={() => go(index + 1)} className={`${arrow} right-3`}>
+            <button
+              type="button"
+              aria-label="Next image"
+              onClick={() => go(index + 1)}
+              className={`${arrow} right-3`}
+            >
               <ChevronRight aria-hidden="true" className="h-5 w-5" />
             </button>
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center gap-1.5">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center gap-1.5"
+            >
               {list.map((src, i) => (
                 <span
                   key={src}
@@ -115,7 +131,10 @@ export function ProductGallery({
         )}
       </div>
       {thumbs && count > 1 && (
-        <ul className="mt-3 flex gap-2 overflow-x-auto pb-1 no-scrollbar" aria-label="Product images">
+        <ul
+          className="mt-3 flex gap-2 overflow-x-auto pb-1 no-scrollbar"
+          aria-label="Product images"
+        >
           {list.map((src, i) => (
             <li key={src} className="shrink-0">
               <button
@@ -123,9 +142,15 @@ export function ProductGallery({
                 aria-label={`Show image ${i + 1} of ${count}`}
                 aria-current={i === index ? 'true' : undefined}
                 onClick={() => go(i)}
-                className={`block h-16 w-16 overflow-hidden bg-white ring-1 transition md:h-20 md:w-20 ${i === index ? 'ring-earth' : 'ring-earth/10 hover:ring-earth/40'}`}
+                className={`block h-16 w-16 overflow-hidden bg-white border transition motion-reduce:transition-none md:h-20 md:w-20 ${i === index ? 'border-earth' : 'border-earth/15 hover:border-earth/40'}`}
               >
-                <SafeImage src={src} alt="" media={media} sizes="80px" className="h-full w-full object-contain" />
+                <SafeImage
+                  src={src}
+                  alt=""
+                  media={media}
+                  sizes="80px"
+                  className="h-full w-full object-contain"
+                />
               </button>
             </li>
           ))}

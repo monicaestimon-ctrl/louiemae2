@@ -4,6 +4,9 @@ import { useDropPreviews, type CatalogPreviewProduct } from './useArrivalPreview
 import { useNewsletter } from '../contexts/NewsletterContext';
 import { ArrowRight, Check } from 'lucide-react';
 import { SafeImage } from './SafeImage';
+import { LazyProductPreview } from './LazyProductPreview';
+import { responsiveImage } from '../lib/responsiveImage';
+import { formatPrice } from '../lib/formatPrice';
 import { navigatePlainLink } from '../lib/navigation';
 import { navigateStorefront, productUrl } from '../lib/storefrontNavigation';
 
@@ -24,11 +27,8 @@ const navigateTo = (hash: string) => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 };
 
-const formatPrice = (price: number) =>
-    price.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(price) ? 0 : 2 });
-
 // Luxury Product Card with floating effects and staggered layout
-const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: number }> = ({ product, index }) => {
+const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: number; onOpen: (id: string) => void }> = ({ product, index, onOpen }) => {
     // Offset every other item on desktop for a staggered editorial grid look
     const isOffset = index % 2 !== 0;
     const offsetClass = isOffset ? "md:mt-24" : "";
@@ -64,6 +64,14 @@ const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: numbe
                 <p className="font-serif italic text-earth text-sm mt-2">{formatPrice(product.price)}</p>
             </div>
             </a>
+            <button
+                type="button"
+                aria-label={`Quick View ${product.name}`}
+                onClick={() => onOpen(product.id)}
+                className="mx-auto mt-1 min-h-11 text-[11px] uppercase tracking-widest text-muted-earth underline underline-offset-4 hover:text-earth md:ml-2"
+            >
+                Quick View
+            </button>
         </FadeIn>
     );
 };
@@ -73,7 +81,8 @@ const LuxuryCategorySection: React.FC<{
     subtitle: string;
     products: CatalogPreviewProduct[];
     route: string;
-}> = ({ title, subtitle, products, route }) => {
+    onOpen: (id: string) => void;
+}> = ({ title, subtitle, products, route, onOpen }) => {
     if (products.length === 0) return null;
 
     return (
@@ -106,7 +115,7 @@ const LuxuryCategorySection: React.FC<{
                 {/* Staggered Masonry-style Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-x-8 lg:gap-x-12 gap-y-16">
                     {products.map((product, idx) => (
-                        <LuxuryProductCard key={product.id} product={product} index={idx} />
+                        <LuxuryProductCard key={product.id} product={product} index={idx} onOpen={onOpen} />
                     ))}
                 </div>
             </div>
@@ -115,6 +124,7 @@ const LuxuryCategorySection: React.FC<{
 };
 
 export const NewCollectionPage: React.FC = () => {
+    const [previewId, setPreviewId] = useState<string | null>(null);
     const { dropProducts, loading: isCatalogLoading, unavailable } = useDropPreviews();
     const { addSubscriberWithTags } = useNewsletter();
 
@@ -148,8 +158,7 @@ export const NewCollectionPage: React.FC = () => {
                 <div
                     className="absolute inset-0 w-full h-full bg-cover bg-center opacity-80"
                     style={{
-                        backgroundImage: `url('/images/brand/hero-living-organic.png')`,
-                        backgroundAttachment: 'scroll'
+                        backgroundImage: `url(${responsiveImage('/images/brand/hero-living-organic.png').src})`
                     }}
                 />
                 <div className="absolute inset-0 bg-gradient-to-b from-stone-900/30 via-stone-900/35 to-stone-900/50" />
@@ -207,6 +216,7 @@ export const NewCollectionPage: React.FC = () => {
                         subtitle={section.subtitle}
                         products={dropProducts[section.id] || []}
                         route={section.route}
+                        onOpen={setPreviewId}
                     />
                 ))}
             </div>
@@ -216,8 +226,7 @@ export const NewCollectionPage: React.FC = () => {
                 <div
                     className="absolute inset-0 w-full h-full bg-cover bg-center opacity-90"
                     style={{
-                        backgroundImage: `url('/images/brand/hero-living.png')`,
-                        backgroundAttachment: 'scroll'
+                        backgroundImage: `url(${responsiveImage('/images/brand/hero-living.png').src})`
                     }}
                 />
                 <div className="absolute inset-0 bg-earth/40" />
@@ -282,6 +291,7 @@ export const NewCollectionPage: React.FC = () => {
                     </div>
                 </FadeIn>
             </section>
+            <LazyProductPreview productId={previewId} onClose={() => setPreviewId(null)} />
         </main>
     );
 };

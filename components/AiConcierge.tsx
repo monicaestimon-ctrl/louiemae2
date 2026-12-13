@@ -17,7 +17,7 @@ function LoadState({ failed = false, onClose, canFocus }: { failed?: boolean; on
     <section
       role="dialog"
       aria-label="Louie Mae concierge"
-      className="fixed z-50 bottom-20 right-4 w-[calc(100vw-2rem)] sm:w-96 p-6 bg-cream text-earth shadow-lg rounded-2xl"
+      className="fixed z-50 bottom-[calc(5rem+var(--lm-bottom-bar,0rem)+env(safe-area-inset-bottom))] md:bottom-20 right-4 w-[calc(100vw-2rem)] sm:w-96 p-6 bg-cream text-earth shadow-lg rounded-2xl"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
@@ -81,7 +81,7 @@ export function AiConcierge() {
         }}
         aria-expanded={open}
         aria-label={open ? 'Close the concierge' : 'Ask the Louie Mae concierge'}
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 md:bottom-6 md:right-6 z-50 flex items-center justify-center w-[52px] h-[52px] md:w-14 md:h-14 bg-earth text-white rounded-full shadow-lg"
+        className="fixed bottom-[calc(1rem+var(--lm-bottom-bar,0rem)+env(safe-area-inset-bottom))] right-4 md:bottom-6 md:right-6 z-50 flex items-center justify-center w-[52px] h-[52px] md:w-14 md:h-14 bg-earth text-white rounded-full shadow-lg"
       >
         {open ? <X className="w-6 h-6" /> : <MessageSquare className="w-6 h-6" />}
       </button>

@@ -83,7 +83,7 @@ it('retains the matching read-only server document only while the live detail is
 it('uses the URL option and current price for a cart selection', () => {
   render(<ProductPage id="stable-id" variantId="two" />);
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Rowan Chair');
-  expect(screen.getByText('$120.00')).toBeInTheDocument();
+  expect(screen.getByText('$120')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Walnut' })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Add to Cart' }));
   expect(state.add).toHaveBeenCalledWith(product, 1, product.variants![1]);

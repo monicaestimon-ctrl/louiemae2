@@ -42,7 +42,7 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
 
   // Variant button styles
   const variantBtnClass = (v: ProductVariant) =>
-    `px-4 py-2 text-xs uppercase tracking-wider border transition-all rounded-sm ${
+    `min-h-11 px-4 py-2 text-xs uppercase tracking-wider border motion-safe:transition-colors rounded-sm ${
       selectedVariant?.id === v.id
         ? 'border-earth bg-earth text-cream'
         : v.inStock
@@ -99,9 +99,9 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
                 }
               }}
               disabled={!anyInStock}
-              className={`flex-shrink-0 rounded-lg overflow-hidden border-2 transition-all duration-200
+              className={`flex-shrink-0 rounded-lg overflow-hidden border-2 motion-safe:transition-all duration-200
                 ${isActive
-                  ? 'border-earth ring-2 ring-earth/20 shadow-md scale-[1.02]'
+                  ? 'border-earth ring-2 ring-earth/20 shadow-md motion-safe:scale-[1.02]'
                   : anyInStock
                     ? 'border-earth/15 hover:border-earth/40 hover:shadow-sm'
                     : 'border-earth/10 opacity-40 cursor-not-allowed'}`}
@@ -122,7 +122,9 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
       {activeGroup.length > 0 && (
         <>
           <span className="text-[10px] uppercase tracking-widest text-muted-earth block mb-3">
-            {activeGroup.length === 1 ? 'Selected' : 'Select Size'}
+            {activeGroup.length === 1
+              ? selectedVariant?.id === activeGroup[0].id ? 'Selected' : 'Select Option'
+              : 'Select Size'}
           </span>
           <div className="flex flex-wrap gap-2">
             {activeGroup.map(v => (

@@ -5,8 +5,9 @@ import { usePendingTimeout } from '../contexts/usePendingTimeout';
 import { ErrorBoundary } from './ErrorBoundary';
 import { SafeImage } from './SafeImage';
 import { navigatePlainLink } from '../lib/navigation';
+import { formatPrice } from '../lib/formatPrice';
 
-type Props = { term: string; onSelect: (id: string) => void };
+type Props = { term: string; inStockOnly?: boolean; onSelect: (id: string) => void };
 /** Preserve the search dialog and offer an explicit subscription retry after failure. */
 const Failure = ({ retry }: { retry: () => void }) => (
   <div role="status" className="text-center py-12 text-cream">
@@ -29,12 +30,13 @@ export function PaginatedSearchResults(props: Props) {
 }
 
 /** Render one growing candidate stream without confusing a filtered page with exhaustion. */
-function SearchPage({ term, onSelect, retry }: Props & { retry: () => void }) {
-  const { results, status, loadMore } = usePaginatedQuery(
+function SearchPage({ term, inStockOnly = false, onSelect, retry }: Props & { retry: () => void }) {
+  const { results: loaded, status, loadMore } = usePaginatedQuery(
     api.publicSearch.search,
     { term },
     { initialNumItems: 20 }
   );
+  const results = inStockOnly ? loaded.filter((product) => product.availability === 'available') : loaded;
   const pending = status === 'LoadingFirstPage' || status === 'LoadingMore';
   const expired = usePendingTimeout(pending, term);
   if (expired) return <Failure retry={retry} />;
@@ -50,7 +52,7 @@ function SearchPage({ term, onSelect, retry }: Props & { retry: () => void }) {
         {results.length
           ? `${results.length} results shown`
           : status === 'Exhausted'
-            ? `No products found for “${term}”`
+            ? `No ${inStockOnly ? 'in-stock products' : 'products'} found for “${term}”`
             : 'No available matches on this page. Load more to continue searching.'}
       </p>
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
@@ -73,10 +75,7 @@ function SearchPage({ term, onSelect, retry }: Props & { retry: () => void }) {
               <h3 className="font-serif text-lg">{product.name}</h3>
               <p className="text-sm text-muted-cream mt-2">{product.category}</p>
               <p className="mt-3">
-                {new Intl.NumberFormat('en-US', {
-                  style: 'currency',
-                  currency: product.currency,
-                }).format(product.price)}
+                {formatPrice(product.price, product.currency)}
               </p>
               <p className="text-xs mt-2">
                 {product.availability === 'available'

@@ -1,3 +1,4 @@
+import { formatPrice } from '../../lib/formatPrice';
 import './forms.css';
 import { useFormValidation } from '../forms/useFormValidation';
 import { ValidationSummary } from '../forms/ValidationSummary';
@@ -11,7 +12,7 @@ import { customerMessage } from '../../lib/errors';
 import { QUOTE_CTA, ZIP_ESTIMATE_NOTE } from '../../lib/customerCopy';
 import { PLANNING_NOTE } from '../../lib/delivery/planning';
 
-const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
+const money = (minor: number) => formatPrice(minor / 100, 'USD', true);
 
 /**
  * Product-page delivery estimate (spec S18, v2 §9): ZIP and quantity, then one estimated charge or

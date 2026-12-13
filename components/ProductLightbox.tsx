@@ -37,7 +37,13 @@ export default function ProductLightbox({ images, index, alt, media, onIndex, on
           <p aria-live="polite" className="text-xs uppercase tracking-[0.25em] text-muted-cream">
             {index + 1} / {count}
           </p>
-          <button type="button" aria-label="Close image viewer" onClick={onClose} className={control} data-modal-initial-focus>
+          <button
+            type="button"
+            aria-label="Close image viewer"
+            onClick={onClose}
+            className={control}
+            data-modal-initial-focus
+          >
             <X aria-hidden="true" className="h-5 w-5" />
           </button>
         </div>
@@ -59,7 +65,9 @@ export default function ProductLightbox({ images, index, alt, media, onIndex, on
             onPointerMove={(event) => {
               if (!zoom || event.pointerType !== 'mouse') return;
               const box = event.currentTarget.getBoundingClientRect();
-              setZoom(`${((event.clientX - box.left) / box.width) * 100}% ${((event.clientY - box.top) / box.height) * 100}%`);
+              setZoom(
+                `${((event.clientX - box.left) / box.width) * 100}% ${((event.clientY - box.top) / box.height) * 100}%`
+              );
             }}
           >
             <SafeImage
@@ -75,10 +83,20 @@ export default function ProductLightbox({ images, index, alt, media, onIndex, on
           </button>
           {count > 1 && (
             <>
-              <button type="button" aria-label="Previous image" onClick={() => go(index - 1)} className={`${control} absolute left-3 top-1/2 -translate-y-1/2 bg-black/30 md:left-8`}>
+              <button
+                type="button"
+                aria-label="Previous image"
+                onClick={() => go(index - 1)}
+                className={`${control} absolute left-3 top-1/2 -translate-y-1/2 bg-black/30 md:left-8`}
+              >
                 <ChevronLeft aria-hidden="true" className="h-5 w-5" />
               </button>
-              <button type="button" aria-label="Next image" onClick={() => go(index + 1)} className={`${control} absolute right-3 top-1/2 -translate-y-1/2 bg-black/30 md:right-8`}>
+              <button
+                type="button"
+                aria-label="Next image"
+                onClick={() => go(index + 1)}
+                className={`${control} absolute right-3 top-1/2 -translate-y-1/2 bg-black/30 md:right-8`}
+              >
                 <ChevronRight aria-hidden="true" className="h-5 w-5" />
               </button>
             </>

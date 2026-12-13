@@ -1,10 +1,11 @@
 
-import React from 'react';
+import React, { useState } from 'react';
 import { FadeIn } from './FadeIn';
 import { useArrivalPreviews, type CatalogPreviewProduct } from './useArrivalPreviews';
 import { ArrowRight } from 'lucide-react';
 import { GlassButton } from './ui/GlassButton';
-import { SafeImage } from './SafeImage';
+import { ShoppableCard } from './ShoppableCard';
+import { LazyProductPreview } from './LazyProductPreview';
 
 // Collection config for display
 const COLLECTIONS = [
@@ -21,37 +22,6 @@ const navigateTo = (hash: string) => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 };
 
-// Reusable product card
-const ProductCard: React.FC<{ product: CatalogPreviewProduct; index: number }> = ({ product, index }) => (
-    <FadeIn delay={index * 80} className="group cursor-pointer flex-shrink-0 w-[260px] md:w-[300px] snap-center">
-        <div
-            className="relative aspect-square overflow-hidden bg-white mb-3 rounded-xl shadow-sm"
-            onClick={() => navigateTo(`#collection/${product.collection}?cat=${encodeURIComponent(product.category)}`)}
-        >
-            {product.isNew && (
-                <span className="absolute top-3 left-3 bg-white/90 backdrop-blur-sm px-2.5 py-1 text-[8px] uppercase tracking-widest text-earth z-10 rounded-full">
-                    New
-                </span>
-            )}
-            <SafeImage
-                src={product.images[0]}
-                alt={product.name}
-                className="w-full h-full object-contain"
-            />
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors" />
-            <div className="absolute bottom-0 left-0 right-0 p-3 translate-y-full group-hover:translate-y-0 transition-transform duration-300">
-                <button className="w-full bg-white/90 backdrop-blur-sm text-earth py-2.5 text-[9px] uppercase tracking-[0.2em] shadow-lg hover:bg-earth hover:text-white transition-colors rounded-lg">
-                    Quick View
-                </button>
-            </div>
-        </div>
-        <h3 className="font-serif text-base text-earth leading-tight mb-1 group-hover:text-bronze transition-colors truncate px-1">
-            {product.name}
-        </h3>
-        <span className="font-serif italic text-earth/80 text-sm px-1">${product.price}</span>
-    </FadeIn>
-);
-
 // Horizontal scroll section per collection
 const CollectionRow: React.FC<{
     title: string;
@@ -60,7 +30,8 @@ const CollectionRow: React.FC<{
     route: string;
     accent: string;
     index: number;
-}> = ({ title, subtitle, products, route, accent, index }) => {
+    onOpen: (id: string) => void;
+}> = ({ title, subtitle, products, route, index, onOpen }) => {
     if (products.length === 0) return null;
 
     return (
@@ -94,7 +65,9 @@ const CollectionRow: React.FC<{
                         style={{ WebkitOverflowScrolling: 'touch' }}
                     >
                         {products.map((product, idx) => (
-                            <ProductCard key={product.id} product={product} index={idx} />
+                            <FadeIn key={product.id} delay={idx * 80} className="w-[260px] shrink-0 snap-center md:w-[300px]">
+                                <ShoppableCard product={product} sizes="(min-width: 768px) 300px, 260px" onOpen={() => onOpen(product.id)} />
+                            </FadeIn>
                         ))}
 
                         {/* "Shop All" end card */}
@@ -127,6 +100,7 @@ const CollectionRow: React.FC<{
 };
 
 export const NewArrivalsPage: React.FC = () => {
+    const [previewId, setPreviewId] = useState<string | null>(null);
     const { collectionProducts, loading: isCatalogLoading, unavailable } = useArrivalPreviews();
 
     return (
@@ -177,9 +151,12 @@ export const NewArrivalsPage: React.FC = () => {
                         route={col.route}
                         accent={col.accent}
                         index={idx}
+                        onOpen={setPreviewId}
                     />
                 </div>
             ))}
+
+            <LazyProductPreview productId={previewId} onClose={() => setPreviewId(null)} />
 
             {/* Bottom CTA */}
             <FadeIn>

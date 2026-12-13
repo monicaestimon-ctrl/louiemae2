@@ -81,7 +81,7 @@ export const ConciergePanel: React.FC<{ open: boolean; onClose: () => void; canF
 
   if (!isOpen) return null;
   return (
-    <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 md:bottom-24 md:right-6 z-50 flex flex-col items-end">
+    <div className="fixed bottom-[calc(5rem+var(--lm-bottom-bar,0rem)+env(safe-area-inset-bottom))] right-4 md:bottom-24 md:right-6 z-50 flex flex-col items-end">
       {/* Chat Window */}
       {isOpen && (
         <div

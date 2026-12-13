@@ -3,8 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Product } from '../../types';
 import { CartProvider, useCart } from '../../contexts/CartContext';
-import HomeProductPreview from '../HomeProductPreview';
-import CollectionProductPreview from '../CollectionProductPreview';
+import ProductQuickView from '../ProductQuickView';
 const fixture = vi.hoisted(() => ({
   product: null as Product | null,
   state: 'ready',
@@ -64,9 +63,9 @@ for (const presentation of ['home', 'collection']) {
     const node = (
       <CartProvider>
         {presentation === 'home' ? (
-          <HomeProductPreview productId="fixture" onClose={close} />
+          <ProductQuickView productId="fixture" onClose={close} />
         ) : (
-          <CollectionProductPreview
+          <ProductQuickView
             productId="fixture"
             collectionTitle="Furniture"
             onClose={close}
@@ -80,6 +79,7 @@ for (const presentation of ['home', 'collection']) {
     expect(screen.getByRole('button', { name: 'Sold out' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Walnut' }));
     expect(screen.getByText('$120')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'View Full Details' })).toHaveAttribute('href', '/products/fixture?variant=walnut');
     fixture.product = {
       ...fixture.product!,
       variants: fixture.product!.variants!.map((v) =>
@@ -89,9 +89,9 @@ for (const presentation of ['home', 'collection']) {
     view.rerender(
       <CartProvider>
         {presentation === 'home' ? (
-          <HomeProductPreview productId="fixture" onClose={close} />
+          <ProductQuickView productId="fixture" onClose={close} />
         ) : (
-          <CollectionProductPreview
+          <ProductQuickView
             productId="fixture"
             collectionTitle="Furniture"
             onClose={close}
@@ -111,9 +111,9 @@ for (const presentation of ['home', 'collection']) {
     const make = () => (
       <CartProvider>
         {presentation === 'home' ? (
-          <HomeProductPreview productId="fixture" onClose={close} />
+          <ProductQuickView productId="fixture" onClose={close} />
         ) : (
-          <CollectionProductPreview
+          <ProductQuickView
             productId="fixture"
             collectionTitle="Furniture"
             onClose={close}
@@ -136,7 +136,7 @@ it('honors an initial collection variant without enabling an unavailable one', (
   const close = vi.fn();
   const view = render(
     <CartProvider>
-      <CollectionProductPreview
+      <ProductQuickView
         key="valid"
         productId="fixture"
         initialVariantId="walnut"
@@ -149,7 +149,7 @@ it('honors an initial collection variant without enabling an unavailable one', (
   expect(screen.getByText('$120')).toBeTruthy();
   view.rerender(
     <CartProvider>
-      <CollectionProductPreview
+      <ProductQuickView
         key="unavailable"
         productId="fixture"
         initialVariantId="sold"

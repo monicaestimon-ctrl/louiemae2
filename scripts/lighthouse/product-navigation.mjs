@@ -171,8 +171,8 @@ try {
     await page.waitForFunction(
       () => document.querySelector('main h1')?.textContent === 'Marlowe Chair'
     );
-    await page.click('main a[href="/#shop"]');
-    await page.waitForFunction(() => location.pathname === '/' && location.hash === '#shop');
+    await page.click('main nav[aria-label="Breadcrumb"] a[href="/"]');
+    await page.waitForFunction(() => location.pathname === '/' && !location.hash);
     await page.waitForFunction(() => !document.getElementById('lm-live-product-structured-data'));
     await page.goto(
       'http://fixture.invalid/#collection/furniture?product=zuo-fixture&variant=zuo-walnut'

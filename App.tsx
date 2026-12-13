@@ -96,8 +96,8 @@ const PageFallback = ({ hidden }: { hidden: boolean }) => hidden ? null : (
   </main>
 );
 
-// The full desktop navigation only shows at 1600px and wider; narrower screens never build it.
-const WIDE_NAV = '(min-width: 1600px)';
+// Build desktop navigation only at the same breakpoint used by the header.
+const WIDE_NAV = '(min-width: 1024px)';
 const subscribeWideNav = (onChange: () => void) => {
   const mql = window.matchMedia(WIDE_NAV);
   mql.addEventListener('change', onChange);
@@ -388,14 +388,14 @@ const AppContent = () => {
               activePage.startsWith('#blog/')
                 ? `bg-cream border-earth/10 ${scrolled ? 'py-3' : 'py-6'}`
                 : scrolled
-                  ? 'bg-cream/85 lg:bg-white/30 backdrop-blur-3xl py-3 border-white/40 shadow-[0_15px_30px_rgba(139,90,43,0.1)]'
-                  : 'bg-transparent py-6 border-transparent'
+                  ? 'bg-cream/85 lg:bg-white/30 backdrop-blur-3xl py-3 lg:py-2 min-[1400px]:py-3 border-white/40 shadow-[0_15px_30px_rgba(139,90,43,0.1)]'
+                  : 'bg-transparent py-6 lg:py-2 min-[1400px]:py-6 border-transparent'
             }`}
           >
-            <div className="w-full px-6 md:px-12 relative flex justify-between items-center min-h-[50px]">
+            <div className="w-full px-5 md:px-8 2xl:px-12 relative flex justify-between items-center min-h-[50px]">
               {/* Mobile Menu Icon */}
               <button
-                className="min-[1600px]:hidden text-earth z-50 p-2 -ml-2 hover:opacity-70 transition-opacity"
+                className="lg:hidden text-earth z-50 p-2.5 -ml-2.5 hover:opacity-70 transition-opacity"
                 data-modal-return-focus
                 aria-label="Open menu"
                 aria-expanded={mobileMenuOpen}
@@ -408,7 +408,7 @@ const AppContent = () => {
               </button>
 
               {/* Desktop Navigation & Logo */}
-              <div className="hidden min-[1600px]:flex flex-1 min-w-0 justify-center items-center">
+              <div className="hidden lg:flex flex-1 min-w-0 justify-center items-center">
                 {wideNav && (
                   <DesktopNavigation
                     links={extendedNavLinks}
@@ -419,7 +419,7 @@ const AppContent = () => {
               </div>
 
               {/* Mobile Logo */}
-              <div className="min-[1600px]:hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center z-40 pointer-events-auto">
+              <div className="lg:hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center z-40 pointer-events-auto">
                 <p
                   className={`text-[0.45rem] uppercase tracking-[0.25em] text-muted-earth mb-0.5 transition-all ${scrolled ? 'hidden' : 'block'}`}
                 >
@@ -436,10 +436,10 @@ const AppContent = () => {
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-4 md:gap-6 ml-auto shrink-0 z-50 pl-6">
+              <div className="flex items-center gap-1 md:gap-2 min-[1400px]:gap-4 ml-auto shrink-0 z-50 pl-1 min-[1400px]:pl-4 lg:max-[1399px]:absolute lg:max-[1399px]:right-8 lg:max-[1399px]:top-0">
                 {/* Retail is this storefront; Trade opens House of Louie Mae */}
                 <div
-                  className="hidden md:flex items-center gap-2 text-[0.6rem] uppercase tracking-[0.15em] font-medium"
+                  className="hidden md:flex items-center gap-1 xl:gap-2 text-[0.6rem] uppercase tracking-[0.15em] font-medium"
                   aria-label="Shop as"
                 >
                   <span className="text-earth" aria-current="page">
@@ -456,7 +456,7 @@ const AppContent = () => {
                 <button
                   onClick={() => setSearchOpen(true)}
                   aria-label="Search"
-                  className="text-earth hover:text-bronze transition-colors p-1"
+                  className="grid h-11 w-11 place-items-center text-earth hover:text-bronze transition-colors"
                 >
                   <Search className="w-4 h-4 md:w-5 md:h-5" />
                 </button>

@@ -17,7 +17,7 @@ const formatter = (currency: string, whole: boolean) => {
  * One storefront money format: whole dollars drop `.00` ($1,250), cents always show two
  * decimals ($49.50). Amounts are rounded to cents first so float noise never shows.
  */
-export function formatPrice(amount: number, currency = 'USD') {
+export function formatPrice(amount: number, currency = 'USD', fixedCents = false) {
   const cents = Math.round(amount * 100);
-  return formatter(currency, cents % 100 === 0).format(cents / 100);
+  return formatter(currency, !fixedCents && cents % 100 === 0).format(cents / 100);
 }

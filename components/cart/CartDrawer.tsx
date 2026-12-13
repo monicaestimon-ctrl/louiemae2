@@ -1,3 +1,4 @@
+import { formatPrice } from '../../lib/formatPrice';
 import { Modal } from '../Modal';
 import { rememberCheckout, cartLines } from '../../lib/delivery/checkoutReturn';
 import React, { useEffect, useState, useMemo, useRef } from 'react';
@@ -230,16 +231,16 @@ export const CartDrawer: React.FC = () => {
                         {/* Subtotal */}
                         <div className="flex justify-between items-center mb-4">
                             <span className="text-[10px] uppercase tracking-widest text-muted-earth">{current.blocked ? 'Saved subtotal · review required' : 'Subtotal'}</span>
-                            <span className="font-serif text-xl text-earth">${subtotal.toFixed(2)}</span>
+                            <span className="font-serif text-xl text-earth">{formatPrice(subtotal, 'USD', true)}</span>
                         </div>
 
                         {!hasV2 && credit && credit.balanceCents > 0 && (
                             <label className="flex items-center justify-between gap-3 mb-3 text-xs text-earth">
                                 <span className="flex items-center gap-2">
                                     <input type="checkbox" disabled={isCheckingOut} checked={useCredit} onChange={(e) => setUseCredit(e.target.checked)} />
-                                    Use my ${(credit.balanceCents / 100).toFixed(2)} store credit
+                                    Use my {formatPrice((credit.balanceCents / 100), 'USD', true)} store credit
                                 </span>
-                                {creditOff > 0 && <span className="font-serif text-base">−${creditOff.toFixed(2)}</span>}
+                                {creditOff > 0 && <span className="font-serif text-base">−{formatPrice(creditOff, 'USD', true)}</span>}
                             </label>
                         )}
 
@@ -250,7 +251,7 @@ export const CartDrawer: React.FC = () => {
                             {creditPending && !creditTimedOut ? 'Checking your store credit…' : 'Store credit could not be verified. Close and reopen your cart to try again. Your items are saved.'}
                         </p>}
                         <p className="text-[10px] text-muted-earth mb-4 text-center">
-                            Economy delivery: ${delivery.toFixed(2)} · Total before tax: ${(subtotal - creditOff + delivery).toFixed(2)}. Delivery is charged per item; tax is calculated at checkout.{creditOff > 0 ? ' Store credit comes off the items, not delivery or tax.' : ''}
+                            Economy delivery: {formatPrice(delivery, 'USD', true)} · Total before tax: {formatPrice((subtotal - creditOff + delivery), 'USD', true)}. Delivery is charged per item; tax is calculated at checkout.{creditOff > 0 ? ' Store credit comes off the items, not delivery or tax.' : ''}
                         </p>
 
                         {/* Error Message */}

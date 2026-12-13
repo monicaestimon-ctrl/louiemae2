@@ -48,13 +48,12 @@ export type ProductCrumb = { name: string; path: string };
 export function productBreadcrumbs(
   id: string,
   product: { name: string; category?: string; collection?: string },
-  collectionTitle?: string
 ): ProductCrumb[] {
   const crumbs: ProductCrumb[] = [{ name: 'Home', path: '/' }];
   const collection = /^[a-z0-9-]{1,40}$/i.test(product.collection ?? '') ? product.collection! : '';
   if (collection) {
     const name =
-      collectionTitle || COLLECTION_LABELS[collection] || collection[0].toUpperCase() + collection.slice(1);
+      COLLECTION_LABELS[collection] || collection[0].toUpperCase() + collection.slice(1);
     crumbs.push({ name, path: `/collection/${collection}` });
     if (product.category)
       crumbs.push({
