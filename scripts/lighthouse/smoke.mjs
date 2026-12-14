@@ -1,5 +1,5 @@
 import { captureDocuments } from './document-identity.mjs';
-/* global window */
+/* global window, fetch, AbortSignal */
 import assert from 'node:assert/strict';
 import { URL } from 'node:url';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
