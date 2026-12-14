@@ -44,27 +44,52 @@ it('gives each changed search its own timeout and allows a manual retry', () => 
   expect(screen.getByText('Searching...')).toBeTruthy();
 });
 
-it('filters loaded results to orderable in-stock items consistently with unified search, formats cents and restores quick browse when cleared', () => {
+it('disables In Stock Only in fallback mode with a short note, renders real toStorefrontProduct results, formats cents, and restores quick browse when cleared', () => {
   state.result = [
-    { _id: 'available', name: 'Linen Chair', price: 149.5, inStock: true, fulfillmentProvider: 'ashcroft' },
-    { _id: 'preview', name: 'Preview Chair', price: 180, inStock: true },
-    { _id: 'unavailable', name: 'Oak Chair', price: 200, inStock: false, fulfillmentProvider: 'ashcroft' },
+    {
+      _id: 'available',
+      _creationTime: 1,
+      name: 'Linen Chair',
+      price: 149.5,
+      description: 'Linen chair',
+      images: [],
+      category: 'Chairs',
+      collection: 'furniture',
+      isNew: false,
+      inStock: true,
+    },
+    {
+      _id: 'unavailable',
+      _creationTime: 2,
+      name: 'Oak Chair',
+      price: 200,
+      description: 'Oak chair',
+      images: [],
+      category: 'Chairs',
+      collection: 'furniture',
+      isNew: false,
+      inStock: false,
+    },
   ];
-  render(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
+  const view = render(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
   expect(screen.getByRole('link', { name: 'New Arrivals' })).toHaveAttribute('href', '/#new-arrivals');
+  const stockFilter = screen.getByRole('checkbox', { name: /In Stock Only/ });
+  expect(stockFilter).toBeDisabled();
+  expect(stockFilter).toHaveAccessibleDescription(/Stock filter available shortly/);
+
   const input = screen.getByRole('textbox', { name: 'Search products' });
   fireEvent.change(input, { target: { value: 'chair' } });
   act(() => vi.advanceTimersByTime(250));
   expect(screen.getByRole('link', { name: /Linen Chair.*149\.50/ })).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: /Preview Chair/ })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Oak Chair/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('checkbox', { name: /In Stock Only/ }));
-  expect(screen.getByRole('link', { name: /Linen Chair/ })).toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: /Preview Chair/ })).toBeNull();
-  expect(screen.queryByRole('link', { name: /Oak Chair/ })).toBeNull();
-  expect(screen.getByRole('status')).toHaveTextContent('1 orderable result shown (of 3 loaded)');
+  expect(screen.getByRole('status')).toHaveTextContent('2 results found');
   fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
   expect(input).toHaveFocus();
   expect(input).toHaveValue('');
   expect(screen.getByRole('link', { name: 'Furniture' })).toBeInTheDocument();
+
+  // When unified search is ready, In Stock Only becomes enabled.
+  state.result = { ready: true };
+  view.rerender(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
+  expect(screen.getByRole('checkbox', { name: /In Stock Only/ })).toBeEnabled();
 });
