@@ -1,4 +1,4 @@
-/* global document, location, getComputedStyle */
+/* global document, location, getComputedStyle, requestAnimationFrame */
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import path from 'node:path';
@@ -21,7 +21,7 @@ const [mainCss, adminCss] = await Promise.all([
 
 const stubs = {
   auth: `export const useAuthActions=()=>({signIn:async()=>{throw Error('No auth permitted')},signOut:async()=>{throw Error('No auth permitted')}});export const useAuthToken=()=>null;`,
-  convex: `import{getFunctionName}from'convex/server';export const useConvexAuth=()=>({isLoading:false,isAuthenticated:false});export const useQuery=(ref,args)=>{if(args==='skip')return undefined;const name=getFunctionName(ref);if(name==='customPages:list')return[];if(name==='blogPosts:publicSummaries')return[];return undefined;};export const useQueries=()=>({});export const useMutation=()=>async()=>{throw Error('No mutation permitted')};export const useAction=useMutation;export const useConvex=()=>({query:async()=>{throw Error('No direct query')}});export const usePaginatedQuery=()=>({results:[],status:'Exhausted',loadMore(){}});`,
+  convex: `import{getFunctionName}from'convex/server';export const useConvexAuth=()=>({isLoading:false,isAuthenticated:false});export const useQuery=(ref,args)=>{if(args==='skip')return undefined;const name=getFunctionName(ref);if(name==='customPages:list')return[];if(name==='blogPosts:publicSummaries')return[];if(name==='catalogReadiness:status')return{ready:true};return undefined;};const card=i=>({_id:'fixture-'+i,name:'Fixture Lounge Chair With A Long Name '+i,images:['data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'],price:1290,category:'Chairs',isNew:i<2,variantCount:2,inStock:true,collection:'furniture'});export const useQueries=q=>Object.fromEntries(Object.entries(q).map(([k,v])=>[k,getFunctionName(v.query)==='retailLaunch:storefrontPreview'?Array.from({length:v.args.limit},(_,i)=>card(i)):undefined]));export const useMutation=()=>async()=>{throw Error('No mutation permitted')};export const useAction=useMutation;export const useConvex=()=>({query:async()=>{throw Error('No direct query')}});export const usePaginatedQuery=()=>({results:[],status:'Exhausted',loadMore(){}});`,
 };
 
 const bundle = await build({
@@ -202,13 +202,49 @@ try {
   await page.screenshot({ path: 'artifacts/lighthouse/admin-css-isolation-1280.png' });
   await page.screenshot({ path: 'outputs/admin-css-isolation-1280.png' });
   const report = {
-    scope: 'Built storefront main-*.css + lazy AdminPage-*.css isolation across / -> #admin -> / at 1280px',
+    scope: 'Built storefront main-*.css + lazy AdminPage-*.css isolation across / -> #admin -> / at 1280px; .below-fold-tall home sections measured at 320/390/412/600/767/1350px',
     mainCssFile,
     adminCssFile,
     before,
     adminMetrics,
     after,
   };
+  // Tall homepage sections (Recommended Products, Louie Kids & Co.) must stay shorter than the
+  // .below-fold-tall placeholder at every phone width, down to 320px, so a skipped section never
+  // reports a box smaller than its real content (and never overlaps the next section's targets).
+  const tallSections = [];
+  for (const [width, height] of [[320, 740], [390, 844], [412, 823], [600, 900], [767, 900], [1350, 940]]) {
+    const home = await browser.newPage();
+    await home.setViewport({ width, height });
+    const homeErrors = [];
+    home.on('pageerror', (e) => homeErrors.push(e.message));
+    await home.setRequestInterception(true);
+    home.on('request', (req) => {
+      if (req.url().startsWith(origin) || req.url().startsWith('data:')) req.continue();
+      else req.abort();
+    });
+    await home.goto(`${origin}/`, { waitUntil: 'networkidle2' });
+    await home.waitForSelector('[data-catalog-ready="true"]');
+    const measured = await home.evaluate(async () => {
+      const sections = [...document.querySelectorAll('section.below-fold-tall')];
+      const out = [];
+      for (const section of sections) {
+        section.scrollIntoView({ block: 'start' });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const placeholder = parseFloat(getComputedStyle(section).containIntrinsicHeight.replace('auto', ''));
+        out.push({ heading: section.querySelector('h2')?.textContent?.trim().slice(0, 24), height: Math.round(section.getBoundingClientRect().height), placeholder });
+      }
+      return out;
+    });
+    assert.equal(measured.length, 2, 'Expected Recommended Products and Kids as the two .below-fold-tall sections');
+    for (const section of measured)
+      assert.ok(section.height * 1.05 <= section.placeholder, `${section.heading} at ${width}px is ${section.height}px; .below-fold-tall (${section.placeholder}px) must exceed it by 5%`);
+    assert.deepEqual(homeErrors, []);
+    if (width === 320) await home.screenshot({ path: 'outputs/retail-home-tall-sections-320.png' });
+    tallSections.push({ width, sections: measured });
+    await home.close();
+  }
+  report.tallSections = tallSections;
   await writeFile('artifacts/lighthouse/admin-css-isolation-browser.json', JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
 } finally {
