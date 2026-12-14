@@ -102,7 +102,7 @@ export function RoomWidthCalibration({
             type="button"
             className={units === key ? 'on' : ''}
             aria-pressed={units === key}
-            onClick={() => onUnitsChange(key)}
+            onClick={() => { setOutOfRange(false); onUnitsChange(key); }}
           >
             {label}
           </button>

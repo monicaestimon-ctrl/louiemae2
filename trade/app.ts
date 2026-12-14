@@ -1432,7 +1432,7 @@ function Boards({ctx}){
     ${tab==='boards'&&html`<div className="boards">
       ${bs.map(b=>html`<button key=${b.id} className="bcard" onClick=${()=>{ctx.setBoard(b.id);ctx.go('board')}}>
         <div className="cov">${[0,1,2].map(i=>html`<div key=${i} style=${{backgroundImage:b.pins[i]&&productFor(b.pins[i])?`url(${productFor(b.pins[i]).img})`:'none'}}></div>`)}</div>
-        <h2>${b.title}</h2><p>${b.pins.length} pins${b.sections.length?` · ${b.sections.length} sections`:''}${b.secret?' · Secret':''}${b.collab?` · ${b.collab} collaborator${b.collab>1?'s':''}`:''}</p></button>`)}
+        <h2>${b.title}</h2><p>${b.pins.length} pins${b.sections.length?` · ${b.sections.length} section${b.sections.length===1?"":"s"}`:''}${b.secret?' · Secret':''}${b.collab?` · ${b.collab} collaborator${b.collab>1?'s':''}`:''}</p></button>`)}
       <button className="newboard" onClick=${()=>setMk(true)}><span>${I('plus',{width:22})}<br/>New board</span></button>
     </div>`}
     ${reviewCount>0&&html`<p role="status">${savedCatalog.pending?'Checking saved products…':savedCatalog.failed?'Some saved products could not be checked. Reload to try again.':'Some saved products need review.'} Your boards and collages are preserved.</p>`}
@@ -1460,7 +1460,7 @@ function BoardDetail({ctx}){
   const unavailable=b.pins.some(identity=>!productFor(identity).lid);
   return html`<main className="wrap">
     <div className="ph-head" style=${{alignItems:'flex-start'}}><div><button className="btn btn-line btn-sm" onClick=${()=>ctx.go('boards')}>${I('back',{width:15})} Boards</button>
-      <h1 style=${{marginTop:18}}>${b.title}</h1><p className="mute" style=${{marginTop:8}}>${b.pins.length} pins · ${b.sections.length} sections${b.secret?' · Secret board':''}</p></div>
+      <h1 style=${{marginTop:18}}>${b.title}</h1><p className="mute" style=${{marginTop:8}}>${b.pins.length} pins · ${b.sections.length} section${b.sections.length===1?"":"s"}${b.secret?' · Secret board':''}</p></div>
       <div className="row" style=${{flexWrap:'wrap'}}><button className="btn btn-line" onClick=${()=>ctx.toStudio(b.pins.slice(0,6).map(x=>({pid:x.pid,lid:x.lid,vid:x.vid})),b.title)}>${I('brush',{width:16})} Open in Studio</button><button className="btn btn-line manage-trigger" onClick=${()=>setEdit(true)}>Edit board</button><button className="btn btn-cog" onClick=${()=>setShare(true)}>${I('share',{width:16})} Share</button></div></div>
     ${[...savedCatalog.states.values()].some(row=>row.status!=='resolved')&&html`<div role="status" className="note">${savedCatalog.pending?'Checking saved products.':savedCatalog.preparing?'Saved products need verification.':savedCatalog.failed?'Saved products could not be checked. Reload to try again.':'Some saved products are unavailable or have conflicting identities.'} Your pins are preserved; unavailable pieces cannot be added to a project.</div>`}
     <div className="row" style=${{justifyContent:'space-between',flexWrap:'wrap',borderBottom:'1px solid var(--line)'}}>
