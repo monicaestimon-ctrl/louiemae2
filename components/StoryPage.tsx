@@ -113,7 +113,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Chapter 2 — From Garage Sparks to Boutique Dreams */}
-               <FadeIn delay={200} className="relative z-10">
+               <FadeIn delay={200} className="below-fold relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter II</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.twoTitle}</h2>
@@ -127,7 +127,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Chapter 3 — A New Chapter: Love & Legacy */}
-               <FadeIn delay={300} className="relative z-10">
+               <FadeIn delay={300} className="below-fold relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter III</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.threeTitle}</h2>
@@ -141,7 +141,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Chapter 4 — A Pause That Prepared Me */}
-               <FadeIn delay={400} className="relative z-10">
+               <FadeIn delay={400} className="below-fold relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter IV</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.fourTitle}</h2>
@@ -154,7 +154,7 @@ export const StoryPage: React.FC = () => {
                   </div>
 
                   {/* Manifesto Box */}
-                  <div className="my-20 p-10 md:p-14 bg-earth text-cream text-center rounded-sm relative shadow-xl max-w-2xl mx-auto">
+                  <div className="mt-20 p-10 md:p-14 bg-earth text-cream text-center rounded-sm relative shadow-xl max-w-2xl mx-auto">
                      <div className="absolute top-3 left-3 right-3 bottom-3 border border-white/10"></div>
                      <p className="font-serif text-3xl md:text-4xl italic mb-6 leading-tight">
                         "We're more than a brand—<br />we're a story."

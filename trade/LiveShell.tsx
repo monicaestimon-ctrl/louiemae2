@@ -39,7 +39,15 @@ export class TradeBoundary extends React.Component<{ children: React.ReactNode }
 }
 
 /** Own a fresh pagination subscription for each verified viewer identity and pricing role. */
-function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof api.holm.me>; suspended?: boolean }) {
+function CatalogShell({
+  me,
+  accountReady = true,
+  suspended = false,
+}: {
+  me: FunctionReturnType<typeof api.holm.me> | undefined;
+  accountReady?: boolean;
+  suspended?: boolean;
+}) {
   const { results, status, loadMore } = usePaginatedQuery(api.holm.catalogPage, {}, { initialNumItems: 24 });
   const curatedRows = useQuery(api.holm.catalogItems, { productIds: CURATED_IDS });
   const references = useMemo(() => curatedRows === undefined ? null : liveProducts(curatedRows.flatMap(row => row.item ? [row.item] : []) as LiveItem[]), [curatedRows]);
@@ -49,8 +57,8 @@ function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof
   // Fill empty candidate pages to find a real first selection. Beyond that,
   // discovery/compose intent requests the full legacy dataset until server discovery replaces it.
   useEffect(() => {
-    if (status === 'CanLoadMore' && (catalogDemand.requested || results.length === 0)) loadMore(24);
-  }, [status, loadMore, catalogDemand.requested, results.length]);
+    if (accountReady && status === 'CanLoadMore' && (catalogDemand.requested || results.length === 0)) loadMore(24);
+  }, [accountReady, status, loadMore, catalogDemand.requested, results.length]);
   const [installed, setInstalled] = useState(false);
   const [visibleIds, setVisibleIds] = useState<readonly string[] | null>(null);
   // A settled page may replace every previously displayed row after a live withdrawal.
@@ -68,9 +76,9 @@ function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof
   const [empty, setEmpty] = useState(false);
   // The legacy app reads a module-level catalog. Install only committed data,
   // Clear on viewer teardown; refreshing the same viewer must not remount project state.
-  useLayoutEffect(() => () => setProducts([]), []);
+  useLayoutEffect(() => () => { if (previousInstallation.current) setProducts([]); }, []);
   useLayoutEffect(() => {
-    if (mapped === null || references === null) return;
+    if (!accountReady || mapped === null || references === null) return;
     const signature = JSON.stringify([mapped, references, status === 'Exhausted']);
     if (previousInstallation.current === signature) return;
     previousInstallation.current = signature;
@@ -80,8 +88,8 @@ function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof
     setInstalled(true);
     setEmpty(previous => mapped.length === 0 ? status === 'Exhausted' || previous : false);
     if (mapped.length) setHasContent(true);
-  }, [mapped, references, visibleIds, status, results, replaceSelection]);
-  const ready = installed;
+  }, [accountReady, mapped, references, visibleIds, status, results, replaceSelection]);
+  const ready = accountReady && installed;
   const timedOut = usePendingTimeout(!ready);
   const shell = document.getElementById('holm-shell');
   useLayoutEffect(() => { if (ready) shell?.remove(); }, [ready, shell]);
@@ -92,6 +100,9 @@ function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof
   return <>{empty && <Recovery empty retry={() => window.location.reload()} />}
     <div hidden={empty} inert={empty}><ModalSuspensionContext.Provider value={empty || suspended}>{hasContent && <CatalogApp suspended={suspended} serverDiscovery={serverDiscovery} key={me?.signedIn ? `${me.email}:${me.verified ? 'trade' : 'retail'}` : 'retail'} catalogComplete={status === 'Exhausted'} onCatalogIntent={catalogDemand.request} />}</ModalSuspensionContext.Provider></div></>;
 }
+
+const isIndependentEntryRoute = (route: string) =>
+  route === 'account' || route === 'welcome' || route === 'hub' || route === 'trade' || route === 'admin' || route === 'partner-terms';
 
 /** Resolve account access before starting a viewer-specific catalog subscription. */
 export function LiveShell() {
@@ -105,31 +116,49 @@ export function LiveShell() {
   const auth = useConvexAuth();
   const me = useQuery(api.holm.me);
   const accountPending = auth.isLoading || me === undefined || auth.isAuthenticated !== me.signedIn;
+  const [settledOnce, setSettledOnce] = useState(false);
+  if (!settledOnce && !accountPending && me !== undefined) setSettledOnce(true);
   const timedOut = usePendingTimeout(accountPending);
+  const independent = isIndependentEntryRoute(entryRoute);
   if (accountPending || me === undefined) {
     if (timedOut) return <Recovery retry={() => window.location.reload()} />;
+    // On first public load of catalog routes (e.g. /trade/), subscribe to the anonymous
+    // catalog in parallel with holm.me once auth confirms the visitor is not signed in.
+    // CatalogShell withholds installing/rendering until accountReady is confirmed, and
+    // any signed-in viewer remounts under its own viewerKey with a fresh pagination id.
+    if (!settledOnce && !independent && !auth.isLoading && !auth.isAuthenticated && me === undefined) {
+      return <ViewerRoutes key="anonymous:false" me={undefined} accountReady={false} route={entryRoute} />;
+    }
     return document.getElementById('holm-shell') ? null : <main className="holm-boot" aria-busy="true"><p role="status">Verifying account access…</p></main>;
   }
   // Remounting creates a fresh Convex pagination id. A previous account's
   // cached trade rows must never be reused after logout or a role change.
   const viewerKey = me.signedIn ? `${me.email}:${me.verified ? 'trade' : 'retail'}` : 'anonymous';
-  return <ViewerRoutes key={`${viewerKey}:${Boolean(me.admin)}`} me={me} route={entryRoute} />;
+  return <ViewerRoutes key={`${viewerKey}:${Boolean(me.admin)}`} me={me} accountReady route={entryRoute} />;
 }
 
 /** Keep draft owners alive across entry routes, but never across viewer changes. */
-function ViewerRoutes({ me, route }: { me: FunctionReturnType<typeof api.holm.me>; route: string }) {
-  const independent = route === 'account' || route === 'welcome' || route === 'hub' || route === 'trade' || route === 'admin' || route === 'partner-terms';
+function ViewerRoutes({
+  me,
+  accountReady = true,
+  route,
+}: {
+  me: FunctionReturnType<typeof api.holm.me> | undefined;
+  accountReady?: boolean;
+  route: string;
+}) {
+  const independent = isIndependentEntryRoute(route);
   const [openedCatalog, setOpenedCatalog] = useState(!independent);
   if (!independent && !openedCatalog) setOpenedCatalog(true);
   return <>
     {(openedCatalog || !independent) && <div hidden={independent} inert={independent}>
       <TradeBoundary><ModalSuspensionContext.Provider value={independent}>
-        <CatalogShell me={me} suspended={independent} />
+        <CatalogShell me={me} accountReady={accountReady} suspended={independent} />
       </ModalSuspensionContext.Provider></TradeBoundary>
     </div>}
-    {(route === 'welcome' || route === 'account' || route === 'hub' || route === 'trade') && <AccountEntry me={me} route={route} />}
-    {route === 'admin' && <StaffEntry admin={Boolean(me.admin)} signedIn={me.signedIn} Turntable={Turntable} />}
-    {route === 'partner-terms' && <TermsEntry />}
+    {accountReady && me && (route === 'welcome' || route === 'account' || route === 'hub' || route === 'trade') && <AccountEntry me={me} route={route} />}
+    {accountReady && me && route === 'admin' && <StaffEntry admin={Boolean(me.admin)} signedIn={me.signedIn} Turntable={Turntable} />}
+    {accountReady && route === 'partner-terms' && <TermsEntry />}
   </>;
 }
 

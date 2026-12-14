@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react';
 import { SafeImage } from './SafeImage';
+import { imageEntry } from '../lib/responsiveImage';
+import { normalizeImageUrl } from '../lib/imageUrls';
 import type { ProductImageMedia } from '../types';
 
 type Props = {
@@ -40,11 +42,44 @@ export function ProductGallery({
   const list = galleryImages(images, lead);
   const count = list.length;
   const [picked, setPicked] = useState<{ lead?: string | null; index: number } | null>(null);
+  const [deferredThumbsReady, setDeferredThumbsReady] = useState(false);
   const index =
     picked && picked.lead === lead && picked.index < count
       ? picked.index
       : Math.max(0, lead ? list.indexOf(lead) : 0);
-  const go = (next: number) => setPicked({ lead, index: (next + count) % count });
+  const hasUnoptimizedThumb =
+    thumbs &&
+    count > 1 &&
+    list.some((src, i) => {
+      if (i === index) return false;
+      const normalized = normalizeImageUrl(src);
+      const hasMediaRenditions = Boolean(
+        media?.find((m) => normalizeImageUrl(m.url) === normalized)?.renditions?.length
+      );
+      return !hasMediaRenditions && !imageEntry(normalized);
+    });
+  // Unoptimized full-resolution gallery uploads can exceed 2-3 MB each; defer non-active
+  // raw thumbnails until idle or gallery interaction so initial mobile paint and decode stay fast.
+  useEffect(() => {
+    if (!hasUnoptimizedThumb || deferredThumbsReady) return;
+    const win = window as typeof window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(() => setDeferredThumbsReady(true), { timeout: 3000 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setDeferredThumbsReady(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [hasUnoptimizedThumb, deferredThumbsReady]);
+  const revealThumbs = () => {
+    if (!deferredThumbsReady) setDeferredThumbsReady(true);
+  };
+  const go = (next: number) => {
+    revealThumbs();
+    setPicked({ lead, index: (next + count) % count });
+  };
   const start = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
   const label = count > 1 ? `${alt}, image ${index + 1} of ${count}` : alt;
@@ -139,26 +174,49 @@ export function ProductGallery({
         <ul
           className="mt-3 flex gap-2 overflow-x-auto pb-1 no-scrollbar"
           aria-label="Product images"
+          onPointerEnter={revealThumbs}
+          onTouchStart={revealThumbs}
+          onFocus={revealThumbs}
         >
-          {list.map((src, i) => (
-            <li key={src} className="shrink-0">
-              <button
-                type="button"
-                aria-label={`Show image ${i + 1} of ${count}`}
-                aria-current={i === index ? 'true' : undefined}
-                onClick={() => go(i)}
-                className={`block h-16 w-16 overflow-hidden bg-white border transition motion-reduce:transition-none md:h-20 md:w-20 ${i === index ? 'border-earth' : 'border-earth/15 hover:border-earth/40'}`}
-              >
-                <SafeImage
-                  src={src}
-                  alt=""
-                  media={media}
-                  sizes="80px"
-                  className="h-full w-full object-contain"
-                />
-              </button>
-            </li>
-          ))}
+          {list.map((src, i) => {
+            const normalized = normalizeImageUrl(src);
+            const hasOptimized =
+              i === index ||
+              Boolean(imageEntry(normalized)) ||
+              Boolean(
+                media?.find((m) => normalizeImageUrl(m.url) === normalized)?.renditions?.length
+              );
+            const showImage = hasOptimized || deferredThumbsReady;
+            return (
+              <li key={src} className="shrink-0">
+                <button
+                  type="button"
+                  aria-label={`Show image ${i + 1} of ${count}`}
+                  aria-current={i === index ? 'true' : undefined}
+                  onClick={() => go(i)}
+                  className={`block h-16 w-16 overflow-hidden bg-[#f3efe8] border transition motion-reduce:transition-none md:h-20 md:w-20 ${i === index ? 'border-earth' : 'border-earth/15 hover:border-earth/40'}`}
+                >
+                  {showImage ? (
+                    <SafeImage
+                      src={src}
+                      alt=""
+                      media={media}
+                      sizes="80px"
+                      fetchPriority="low"
+                      className="h-full w-full bg-white object-contain"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="grid h-full w-full place-items-center text-[11px] font-medium tracking-wider text-muted-earth"
+                    >
+                      {i + 1}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

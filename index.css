@@ -118,25 +118,28 @@ body {
   --lm-scrollbar-thumb-hover: rgba(140, 107, 81, 0.78);
 }
 
-html,
-* {
+/* Standard scrollbar properties inherit from html; avoid universal * pseudo-element matching on every DOM node. */
+html {
   scrollbar-width: thin;
   scrollbar-color: var(--lm-scrollbar-thumb) var(--lm-scrollbar-track);
 }
 
-*::-webkit-scrollbar {
+html::-webkit-scrollbar,
+.custom-scrollbar::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-*::-webkit-scrollbar-track {
+html::-webkit-scrollbar-track,
+.custom-scrollbar::-webkit-scrollbar-track {
   background: var(--lm-scrollbar-track);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
   box-shadow: inset 0 0 8px rgba(74, 59, 50, 0.05);
 }
 
-*::-webkit-scrollbar-thumb {
+html::-webkit-scrollbar-thumb,
+.custom-scrollbar::-webkit-scrollbar-thumb {
   min-height: 36px;
   background: linear-gradient(180deg, rgba(230, 210, 185, 0.88), var(--lm-scrollbar-thumb));
   background-clip: padding-box;
@@ -145,23 +148,27 @@ html,
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 3px 10px rgba(74, 59, 50, 0.16);
 }
 
-*::-webkit-scrollbar-thumb:hover {
+html::-webkit-scrollbar-thumb:hover,
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, rgba(244, 226, 203, 0.96), var(--lm-scrollbar-thumb-hover));
   background-clip: padding-box;
 }
 
-*::-webkit-scrollbar-thumb:active {
+html::-webkit-scrollbar-thumb:active,
+.custom-scrollbar::-webkit-scrollbar-thumb:active {
   background: rgba(140, 107, 81, 0.9);
   background-clip: padding-box;
 }
 
-*::-webkit-scrollbar-button {
+html::-webkit-scrollbar-button,
+.custom-scrollbar::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
 
-*::-webkit-scrollbar-corner {
+html::-webkit-scrollbar-corner,
+.custom-scrollbar::-webkit-scrollbar-corner {
   background: transparent;
 }
 
@@ -185,15 +192,15 @@ html,
 }
 
 @media (pointer: coarse) {
-  *::-webkit-scrollbar {
+  html::-webkit-scrollbar,
+  .custom-scrollbar::-webkit-scrollbar {
     width: 5px;
     height: 5px;
   }
 }
 
 @media (forced-colors: active) {
-  html,
-  * {
+  html {
     scrollbar-color: auto;
   }
 }
@@ -203,24 +210,6 @@ html,
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-/* TipTap Rich Text Editor Styles */
-.tiptap {
-  outline: none;
-}
-
-.tiptap p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  float: left;
-  color: rgba(74, 59, 50, 0.25);
-  font-style: italic;
-  pointer-events: none;
-  height: 0;
-}
-
-.tiptap:focus {
-  outline: none;
 }
 
 /* Rich text content styles (editor + blog display) */
@@ -348,6 +337,28 @@ html,
 .below-fold {
   content-visibility: auto;
   contain-intrinsic-size: auto 900px;
+}
+
+/* Tall homepage sections (Recommended Products, Louie Kids & Co.), sized above their measured
+   heights with >=5% margin so a skipped section never reports descendant boxes overlapping the
+   next section's interactive targets. Below 640px Kids is one 4:3 column, so its height tracks
+   the viewport (measured 1,488px at 320, 1,813px at 412, 2,518px at 600); the container caps it
+   from 640px; 768-1023px keeps a two-column recommendations grid (tallest band), and from
+   1024px both sections stay under 1,720px. Guarded by scripts/lighthouse/admin-css-isolation.mjs
+   at 320/390/412/600/700/767/900/1023/1350px. */
+.below-fold-tall {
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(380vw + 420px);
+}
+@media (min-width: 640px) {
+  .below-fold-tall { contain-intrinsic-size: auto 3100px; }
+}
+@media (min-width: 768px) {
+  /* Recommendations stay two columns (three rows) until lg, so 768-1023px is the tallest band. */
+  .below-fold-tall { contain-intrinsic-size: auto 2150px; }
+}
+@media (min-width: 1024px) {
+  .below-fold-tall { contain-intrinsic-size: auto 1900px; }
 }
 
 html :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
