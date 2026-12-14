@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { productDocument, type PublicProductDocument } from './serverProductDocument';
+import { productBreadcrumbs } from './productMetadata';
 const template = readFileSync('index.html', 'utf8');
 const product: PublicProductDocument = {
   _id: 'fixture',
@@ -64,5 +65,22 @@ describe('initial public product document', () => {
   it('fails on missing build template and invalid prices', () => {
     expect(() => productDocument('', product)).toThrow('template');
     expect(() => productDocument(template, { ...product, price: NaN })).toThrow('price');
+  });
+  it('reuses isCollectionId for breadcrumb collection trails including underscores and 41-80 char ids', () => {
+    const customId = 'holiday_living_room_curated_furniture_edit_2026_extended';
+    expect(customId.length).toBeGreaterThan(40);
+    expect(customId.length).toBeLessThanOrEqual(80);
+    expect(productBreadcrumbs('fixture', { name: 'Rowan Chair', category: 'Chairs', collection: customId })).toEqual([
+      { name: 'Home', path: '/' },
+      { name: customId[0].toUpperCase() + customId.slice(1), path: `/collection/${customId}` },
+      { name: 'Chairs', path: `/collection/${customId}?cat=Chairs` },
+      { name: 'Rowan Chair', path: '/products/fixture' },
+    ]);
+    for (const invalid of ['../escape', 'UpperCase', '_leading', 'a'.repeat(81)]) {
+      expect(productBreadcrumbs('fixture', { name: 'Rowan Chair', category: 'Chairs', collection: invalid })).toEqual([
+        { name: 'Home', path: '/' },
+        { name: 'Rowan Chair', path: '/products/fixture' },
+      ]);
+    }
   });
 });

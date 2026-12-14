@@ -1,3 +1,5 @@
+import { isCollectionId } from './collectionId.js';
+
 export const STOREFRONT_ORIGIN = 'https://www.louiemae.com';
 /** Gallery width on the product page; the server preload uses the same candidates. */
 export const PRODUCT_IMAGE_SIZES =
@@ -50,7 +52,8 @@ export function productBreadcrumbs(
   product: { name: string; category?: string; collection?: string },
 ): ProductCrumb[] {
   const crumbs: ProductCrumb[] = [{ name: 'Home', path: '/' }];
-  const collection = /^[a-z0-9-]{1,40}$/i.test(product.collection ?? '') ? product.collection! : '';
+  const collection =
+    product.collection && isCollectionId(product.collection) ? product.collection : '';
   if (collection) {
     const name =
       COLLECTION_LABELS[collection] || collection[0].toUpperCase() + collection.slice(1);
