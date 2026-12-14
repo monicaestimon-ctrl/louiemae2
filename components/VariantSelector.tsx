@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 import type { ProductVariant } from '../types';
 import { SafeImage } from './SafeImage';
 
@@ -11,6 +11,8 @@ interface VariantSelectorProps {
   activeImageGroupKey: string | null;
   onSelectVariant: (v: ProductVariant | undefined) => void;
   onSetGroupKey: (key: string | null) => void;
+  /** Allow selecting out-of-stock options for delivery planning (e.g. planning-only Zuo listings). */
+  allowPlanningSelection?: boolean;
 }
 
 export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
@@ -19,7 +21,15 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
   activeImageGroupKey,
   onSelectVariant,
   onSetGroupKey,
+  allowPlanningSelection = false,
 }) => {
+  const planningNoteId = useId();
+  const hasPlanningOptions = allowPlanningSelection && variants.some(v => !v.inStock);
+  const planningNote = hasPlanningOptions ? (
+    <p id={planningNoteId} className="mb-3 text-xs text-muted-earth">
+      Planning only — available for delivery estimates; not currently available to order.
+    </p>
+  ) : null;
   // Memoize image grouping so it only recalculates when variants change
   const { groupEntries, imageGroups, hasMultipleGroups } = useMemo(() => {
     const groups = new Map<string, ProductVariant[]>();
@@ -49,7 +59,9 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
         ? 'border-earth bg-earth text-cream'
         : v.inStock
           ? 'border-earth/20 text-earth hover:border-earth'
-          : 'border-earth/10 text-muted-earth cursor-not-allowed line-through'
+          : allowPlanningSelection
+            ? 'border-dashed border-earth/30 text-muted-earth hover:border-earth/60 hover:text-earth'
+            : 'border-earth/10 text-muted-earth cursor-not-allowed line-through'
     }`;
 
   if (!hasMultipleGroups) {
@@ -57,13 +69,16 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
     return (
       <>
         <span className="text-[10px] uppercase tracking-widest text-muted-earth block mb-3">Select Option</span>
+        {planningNote}
         <div className="flex flex-wrap gap-2">
           {variants.map(v => (
             <button
               key={v.id}
+              type="button"
               aria-pressed={selectedVariant?.id === v.id}
+              aria-describedby={allowPlanningSelection && !v.inStock ? planningNoteId : undefined}
               onClick={() => onSelectVariant(v.id === selectedVariant?.id ? undefined : v)}
-              disabled={!v.inStock}
+              disabled={!(v.inStock || allowPlanningSelection)}
               className={variantBtnClass(v)}
             >
               {v.name}
@@ -79,6 +94,7 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
     <>
       {/* Tier 1: Color/Style */}
       <span className="text-[10px] uppercase tracking-widest text-muted-earth block mb-3">Select Style</span>
+      {planningNote}
       <div className="flex gap-2 mb-4 overflow-x-auto pb-2 scrollbar-hide">
         {groupEntries.map(([imageKey, groupVariants]) => {
           const isActive = hasChosenGroup && currentGroupKey === imageKey;
@@ -86,27 +102,33 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
           const firstVariant = groupVariants[0];
           const inStockVariants = groupVariants.filter(v => v.inStock);
           const anyInStock = inStockVariants.length > 0;
+          const selectableVariants = allowPlanningSelection ? groupVariants : inStockVariants;
+          const anySelectable = selectableVariants.length > 0;
 
           return (
             <button
               key={imageKey}
+              type="button"
               aria-pressed={isActive}
               aria-label={`Style: ${firstVariant.name}`}
+              aria-describedby={!anyInStock && anySelectable ? planningNoteId : undefined}
               onClick={() => {
                 onSetGroupKey(imageKey);
-                if (inStockVariants.length === 1) {
-                  onSelectVariant(inStockVariants[0]);
+                if (selectableVariants.length === 1) {
+                  onSelectVariant(selectableVariants[0]);
                 } else if (selectedVariant && (selectedVariant.image || NO_IMAGE_KEY) !== imageKey) {
                   onSelectVariant(undefined);
                 }
               }}
-              disabled={!anyInStock}
+              disabled={!anySelectable}
               className={`flex-shrink-0 rounded-lg overflow-hidden border-2 motion-safe:transition-all duration-200
                 ${isActive
                   ? 'border-earth ring-2 ring-earth/20 shadow-md motion-safe:scale-[1.02]'
                   : anyInStock
                     ? 'border-earth/15 hover:border-earth/40 hover:shadow-sm'
-                    : 'border-earth/10 opacity-40 cursor-not-allowed'}`}
+                    : anySelectable
+                      ? 'border-dashed border-earth/30 opacity-80 hover:border-earth/60'
+                      : 'border-earth/10 opacity-40 cursor-not-allowed'}`}
             >
               {hasImage ? (
                 <SafeImage src={imageKey} alt={firstVariant.name} className="w-14 h-14 md:w-16 md:h-16 object-cover" />
@@ -132,9 +154,11 @@ export const VariantSelector: React.FC<VariantSelectorProps> = React.memo(({
             {activeGroup.map(v => (
               <button
                 key={v.id}
-              aria-pressed={selectedVariant?.id === v.id}
+                type="button"
+                aria-pressed={selectedVariant?.id === v.id}
+                aria-describedby={allowPlanningSelection && !v.inStock ? planningNoteId : undefined}
                 onClick={() => onSelectVariant(v.id === selectedVariant?.id ? undefined : v)}
-                disabled={!v.inStock}
+                disabled={!(v.inStock || allowPlanningSelection)}
                 className={variantBtnClass(v)}
               >
                 {v.name}

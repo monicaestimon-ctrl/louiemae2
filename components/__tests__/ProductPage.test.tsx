@@ -297,6 +297,68 @@ it('lets Zuo delivery planning decide eligibility for planning-only listings whi
   expect(screen.queryByRole('group', { name: 'Quantity' })).not.toBeInTheDocument();
 });
 
+it('allows selecting among multiple planning-only Zuo variants for delivery planning while keeping Add to Cart unavailable and non-Zuo out-of-stock disabled', async () => {
+  state.product = {
+    ...product,
+    inStock: false,
+    fulfillmentProvider: 'zuo',
+    variants: [
+      { id: 'plan-1', name: 'Natural', inStock: false, quantityRules: { minimum: 2, increment: 2 }, priceAdjustment: 0 },
+      { id: 'plan-2', name: 'Walnut', inStock: false, quantityRules: { minimum: 2, increment: 2 }, priceAdjustment: 25 },
+    ],
+  };
+  const view = render(<ProductPage id="stable-id" />);
+  expect(screen.getByRole('img', { name: 'Rowan Chair' })).toBeInTheDocument();
+  expect(screen.getByText('Select an option to estimate delivery.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Out of Stock' })).toBeDisabled();
+  const natural = screen.getByRole('button', { name: 'Natural' });
+  const walnut = screen.getByRole('button', { name: 'Walnut' });
+  expect(natural).toBeEnabled();
+  expect(walnut).toBeEnabled();
+  expect(natural).toHaveAccessibleDescription(/Planning only/i);
+  expect(walnut).toHaveAccessibleDescription(/Planning only/i);
+
+  fireEvent.click(walnut);
+  expect(window.location.search).toBe('?variant=plan-2');
+  view.rerender(<ProductPage id="stable-id" variantId="plan-2" />);
+  expect(screen.getByRole('button', { name: 'Walnut' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('$125')).toBeInTheDocument();
+  expect(await screen.findByText('Estimate option: plan-2 packs:none')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Out of Stock' })).toBeDisabled();
+  expect(screen.queryByRole('group', { name: 'Quantity' })).not.toBeInTheDocument();
+
+  // Multi-group (separate finish images) planning-only Zuo also allows choosing a style swatch.
+  state.product = {
+    ...product,
+    inStock: false,
+    fulfillmentProvider: 'zuo',
+    variants: [
+      { id: 'plan-1', name: 'Natural', image: '/natural.jpg', inStock: false, quantityRules: { minimum: 2, increment: 2 }, priceAdjustment: 0 },
+      { id: 'plan-2', name: 'Walnut', image: '/walnut.jpg', inStock: false, quantityRules: { minimum: 2, increment: 2 }, priceAdjustment: 25 },
+    ],
+  };
+  view.rerender(<ProductPage id="stable-id" />);
+  const walnutStyle = screen.getByRole('button', { name: 'Style: Walnut' });
+  expect(walnutStyle).toBeEnabled();
+  expect(walnutStyle).toHaveAccessibleDescription(/Planning only/i);
+  fireEvent.click(walnutStyle);
+  expect(window.location.search).toBe('?variant=plan-2');
+
+  // Normal non-Zuo out-of-stock options remain disabled.
+  state.product = {
+    ...product,
+    inStock: false,
+    fulfillmentProvider: 'ashcroft',
+    variants: [
+      { id: 'ash-1', name: 'Natural', inStock: false, priceAdjustment: 0 },
+      { id: 'ash-2', name: 'Walnut', inStock: false, priceAdjustment: 25 },
+    ],
+  };
+  view.rerender(<ProductPage id="stable-id" />);
+  expect(screen.getByRole('button', { name: 'Natural' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Walnut' })).toBeDisabled();
+});
+
 it('latches Related Pieces once near and provides a dismissible lightbox error fallback', async () => {
   const callbacks: globalThis.IntersectionObserverCallback[] = [];
   const origIO = globalThis.IntersectionObserver;

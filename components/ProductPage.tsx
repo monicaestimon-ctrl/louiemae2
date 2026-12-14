@@ -16,6 +16,8 @@ import {
   DELIVERY_CHARGES,
   DELIVERY_TIMING,
   DELIVERY_TIMING_CAVEAT,
+  PRODUCT_AVAILABLE_TO_ORDER,
+  PRODUCT_UNAVAILABLE_TO_ORDER,
   RETURNS_SHIPPING,
   RETURNS_WINDOW,
 } from '../lib/customerCopy';
@@ -146,8 +148,15 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
   const heading = useRef<globalThis.HTMLHeadingElement>(null);
   const requested = product?.variants?.find((option) => option.id === variantId);
   const inStockVariants = product?.variants?.filter((option) => option.inStock) ?? [];
-  const groupInStock = imageGroup
-    ? inStockVariants.filter((option) => (option.image || NO_IMAGE_KEY) === imageGroup)
+  const planningOnlyZuo = Boolean(
+    product?.fulfillmentProvider === 'zuo' &&
+      !product.inStock &&
+      product.variants?.length &&
+      !inStockVariants.length
+  );
+  const selectableVariants = planningOnlyZuo ? (product?.variants ?? []) : inStockVariants;
+  const groupSelectable = imageGroup
+    ? selectableVariants.filter((option) => (option.image || NO_IMAGE_KEY) === imageGroup)
     : [];
   const selected = variantId
     ? requested
@@ -155,8 +164,8 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
       ? product.variants[0]
       : inStockVariants.length === 1
         ? inStockVariants[0]
-        : groupInStock.length === 1
-          ? groupInStock[0]
+        : groupSelectable.length === 1
+          ? groupSelectable[0]
           : undefined;
   const invalidVariant = Boolean(variantId && product && !requested);
   const confirmedByTeam = Boolean(
@@ -450,6 +459,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                       variants={product.variants}
                       selectedVariant={selected}
                       activeImageGroupKey={imageGroup}
+                      allowPlanningSelection={planningOnlyZuo}
                       onSetGroupKey={(value) => setImageSelection({ key: selectionKey, value })}
                       onSelectVariant={(option) => {
                         setImageSelection((previous) => ({
@@ -473,8 +483,8 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                     : needsSelection
                       ? 'Select an available option to check ordering and delivery.'
                       : purchasable
-                        ? 'Available to order'
-                        : 'Currently unavailable to order'}
+                        ? PRODUCT_AVAILABLE_TO_ORDER
+                        : PRODUCT_UNAVAILABLE_TO_ORDER}
                 </p>
                 <div ref={buyRef} className="flex items-stretch gap-3">
                   {purchasable && rules && (
@@ -552,7 +562,11 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                         </Suspense>
                       </ErrorBoundary>
                     ) : (
-                      <p>Select an available option to estimate delivery.</p>
+                      <p>
+                        {planningOnlyZuo
+                          ? 'Select an option to estimate delivery.'
+                          : 'Select an available option to estimate delivery.'}
+                      </p>
                     ))}
                 </div>
                 <div className="mt-2 flex items-center gap-4">
