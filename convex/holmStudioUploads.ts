@@ -1,6 +1,6 @@
 import { ConvexError, v } from 'convex/values';
 import { getAuthUserId } from '@convex-dev/auth/server';
-import { httpAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
+import { httpAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 
@@ -340,7 +340,22 @@ export const studioPhotoOptions = httpAction(async (_ctx, request) => {
 export const studioPhotoUpload = httpAction(async (ctx, request) => {
   const origin = corsOrigin(request);
   if (request.headers.has('origin') && !origin) return reply(403, null, { code: 'FORBIDDEN', error: 'Origin not allowed.' });
-  const userId = await getAuthUserId(ctx);
+  // Every answer past the origin check carries CORS headers, so the client never mistakes a
+  // server-side failure for an absent route and silently falls back to the unrecorded path.
+  try {
+    return await storeStudioPhoto(ctx, request, origin);
+  } catch {
+    return reply(503, origin, { code: 'UNAVAILABLE', error: 'The photo could not be saved right now. Try again.' });
+  }
+});
+
+async function storeStudioPhoto(ctx: ActionCtx, request: Request, origin: string | null): Promise<Response> {
+  let userId: Awaited<ReturnType<typeof getAuthUserId>> = null;
+  try {
+    userId = await getAuthUserId(ctx);
+  } catch {
+    userId = null; // An expired or malformed token is an auth failure, not a server error.
+  }
   if (!userId) return reply(401, origin, { code: 'UNAUTHENTICATED', error: 'Sign in to keep this photo with your collage.' });
   const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (!(PHOTO_TYPES as readonly string[]).includes(type)) return reply(415, origin, { code: 'UNSUPPORTED_PHOTO', error: UNUSABLE });
@@ -367,4 +382,4 @@ export const studioPhotoUpload = httpAction(async (ctx, request) => {
       return reply(429, origin, { code: 'RATE_LIMITED', error: RATE_LIMITED });
     return reply(503, origin, { code: 'UNAVAILABLE', error: 'The photo could not be saved right now. Try again.' });
   }
-});
+}

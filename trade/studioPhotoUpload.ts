@@ -57,6 +57,7 @@ export async function uploadStudioPhoto(blob: Blob, server: StudioPhotoServer, s
       typeof body?.error === 'string' ? body.error : 'Photo upload failed'
     );
   }
+  if (signal.aborted) throw replaced();
   const legacy = await fetch(await server.uploadUrl(), {
     method: 'POST',
     headers: { 'Content-Type': blob.type },
