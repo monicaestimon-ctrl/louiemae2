@@ -359,6 +359,19 @@ export const holmTables = {
     createdAt: v.number(),
   }).index('by_storage', ['storageId']),
 
+  // Studio room photos claimed by holmSync.claimStudioUpload. A photo no saved collage ever uses is
+  // removed by the daily holmStudioUploads.sweep after 7 days; files not listed here are never touched.
+  holmStudioUploads: defineTable({
+    userId: v.id('users'),
+    storageId: v.id('_storage'),
+    url: v.string(),
+    createdAt: v.number(),
+    adoptedAt: v.optional(v.number()),
+  })
+    .index('by_storage', ['storageId'])
+    .index('by_user_adopted', ['userId', 'adoptedAt'])
+    .index('by_adopted_created', ['adoptedAt', 'createdAt']),
+
   // What each product needs to work everywhere: true dimensions, a seamless cutout and a 3D model.
   // One row per product (variantId empty) or per colour variant when materials differ.
   holmAssets: defineTable({

@@ -5,6 +5,7 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { requireUser, viewer } from './holmAccess';
 import { insertClick } from './holmPartners';
+import { adoptStudioUploads, claimStudioUploadFor } from './holmStudioUploads';
 
 // Projects, boards, collages, inspiration and quiz results follow the account across devices.
 const KEYS = ['tray', 'boards', 'collages', 'inspo', 'quiz'] as const;
@@ -82,6 +83,8 @@ export const save = mutation({
     const patch = { value: a.value, updatedAt: Date.now(), version, ...(tombstones.length ? { tombstones } : {}) };
     if (row) await ctx.db.patch(row._id, patch);
     else await ctx.db.insert('holmUserState', { userId: me.userId, key: a.key, ...patch });
+    // A saved collage keeps its Studio room photo from the daily sweep of unused uploads.
+    if (a.key === 'collages') await adoptStudioUploads(ctx, me.userId, a.value);
     return { ok: true as const, version };
   },
 });
@@ -113,6 +116,18 @@ export const inspoUrl = mutation({
     const url = await ctx.storage.getUrl(a.fileId);
     if (!url) throw new Error('The image did not upload. Try again.');
     return url;
+  },
+});
+
+/**
+ * Records a Studio room photo the caller just uploaded, so the daily sweep can remove it if no saved
+ * collage ever uses it. Best effort: without this record (older clients) the photo is kept, as before.
+ */
+export const claimStudioUpload = mutation({
+  args: { fileId: v.id('_storage') },
+  handler: async (ctx, a) => {
+    const me = await requireUser(ctx);
+    return claimStudioUploadFor(ctx, me.userId, a.fileId, MAX_PHOTO_BYTES);
   },
 });
 
@@ -195,6 +210,7 @@ export const shareBoard = mutation({
     // Presentation links never carry a partner code.
     const refCode = a.mode === 'shop' && me.profile?.partnerStatus === 'active' ? me.profile.refCode : undefined;
     const now = Date.now();
+    if (a.doc !== undefined) await adoptStudioUploads(ctx, me.userId, a.doc);
     const existing = a.boardKey
       ? await ctx.db
           .query('holmSharedBoards')

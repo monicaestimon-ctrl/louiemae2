@@ -277,6 +277,7 @@ function Studio({ctx}){
   // A photo of the space goes to account file storage, like Inspo uploads, so the collage keeps it on every device.
   const bgUploadUrl = useMutation(api.holmSync.inspoUploadUrl);
   const bgUrlOf = useMutation(api.holmSync.inspoUrl);
+  const bgClaim = useMutation(api.holmSync.claimStudioUpload);
   const [bgSync, setBgSync] = useState('');
   const [bgTry, setBgTry] = useState(0);
   const bgPick = useRef(0);
@@ -304,8 +305,9 @@ function Studio({ctx}){
         if (!response.ok) throw new Error('Photo upload failed');
         const { storageId } = await response.json();
         if (abort.signal.aborted) throw new Error('Replaced');
-        // The server answers null when it refuses the file.
-        const url = await bgUrlOf({ fileId: storageId });
+        // The server answers null when it refuses the file. The claim lets the server clear the photo
+        // if no saved collage ever uses it; it is best effort, so a server without it changes nothing.
+        const [url] = await Promise.all([bgUrlOf({ fileId: storageId }), bgClaim({ fileId: storageId }).catch(() => false)]);
         if (!url) throw new Error('Photo refused');
         return url;
       })();

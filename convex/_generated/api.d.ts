@@ -120,6 +120,7 @@ import type * as holmRender from "../holmRender.js";
 import type * as holmRenderAI from "../holmRenderAI.js";
 import type * as holmRenderEmail from "../holmRenderEmail.js";
 import type * as holmSourcing from "../holmSourcing.js";
+import type * as holmStudioUploads from "../holmStudioUploads.js";
 import type * as holmSync from "../holmSync.js";
 import type * as holmTables from "../holmTables.js";
 import type * as http from "../http.js";
@@ -326,6 +327,7 @@ declare const fullApi: ApiFromModules<{
   holmRenderAI: typeof holmRenderAI;
   holmRenderEmail: typeof holmRenderEmail;
   holmSourcing: typeof holmSourcing;
+  holmStudioUploads: typeof holmStudioUploads;
   holmSync: typeof holmSync;
   holmTables: typeof holmTables;
   http: typeof http;
