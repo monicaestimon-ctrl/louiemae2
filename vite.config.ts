@@ -35,7 +35,30 @@ export default defineConfig(() => {
         host: '0.0.0.0',
       },
       plugins: [furniturePlugin(), prelaunchPlugin(), react(), inlineEntryCss(['index.html', 'trade/index.html'])],
-      build: { rollupOptions: { input: { main: path.resolve(__dirname, 'index.html'), furniture: path.resolve(__dirname, 'furniture/index.html'), trade: path.resolve(__dirname, 'trade/index.html') } } },
+      build: {
+        rollupOptions: {
+          input: {
+            main: path.resolve(__dirname, 'index.html'),
+            furniture: path.resolve(__dirname, 'furniture/index.html'),
+            trade: path.resolve(__dirname, 'trade/index.html'),
+          },
+          output: {
+            manualChunks(id) {
+              if (
+                /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/.test(id)
+              ) {
+                return 'react-vendor';
+              }
+              if (
+                /[\\/]node_modules[\\/](?:convex|@convex-dev)[\\/]/.test(id)
+              ) {
+                return 'convex-vendor';
+              }
+              return undefined;
+            },
+          },
+        },
+      },
       resolve: {
         alias: {
           '@': path.resolve(__dirname, '.'),
