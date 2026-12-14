@@ -1,3 +1,4 @@
+/* global setTimeout */
 export const smokeRoutes = ['retail-home', 'collection-furniture', 'holm-home'];
 export const smokeDevices = [
   { name: 'mobile', width: 320 },
@@ -17,6 +18,9 @@ export const VALID_VERCEL_EDGE_CACHE_STATES = new Set([
   'PRERENDER',
   'REVALIDATED',
 ]);
+
+/** States on a repeat request that prove the edge served a cached copy rather than the origin. */
+export const EDGE_CACHE_PROOF_STATES = new Set(['HIT', 'STALE']);
 
 const normalizeCacheControl = (value) =>
   typeof value === 'string'
@@ -135,6 +139,52 @@ export function assessCacheControl({
   return { passed: errors.length === 0, errors };
 }
 
+/**
+ * Live proof that edge caching is on: the second request for a public SSR route must be served
+ * from the edge (`x-vercel-cache` HIT|STALE) or carry a positive `Age`, and never BYPASS.
+ */
+export function assessEdgeCacheProof(second) {
+  if (!second) return { passed: false, errors: ['Missing second fetch for edge-cache proof'] };
+  const errors = [];
+  if (second.status !== 200) errors.push(`Second fetch must return 200 (got ${second.status})`);
+  const vc = normalizeVercelCache(second.vercelCache);
+  const ageText = typeof second.age === 'string' ? second.age.trim() : '';
+  const age = /^\d+$/.test(ageText) ? Number(ageText) : 0;
+  // BYPASS means the edge refused to cache this response; an Age header cannot outweigh that.
+  if (vc === 'BYPASS') errors.push('Second fetch bypassed the edge cache (x-vercel-cache: BYPASS)');
+  else if (!(vc && EDGE_CACHE_PROOF_STATES.has(vc)) && !(age > 0)) {
+    errors.push(
+      `Second fetch must be an edge cache hit (x-vercel-cache HIT|STALE or Age > 0; got ${vc ?? 'none'}, Age ${ageText || 'none'})`
+    );
+  }
+  return { passed: errors.length === 0, errors };
+}
+
+/** Extra attempts after a second fetch answers MISS (a cold region or a just-evicted copy). */
+export const EDGE_PROOF_MISS_RETRIES = 2;
+export const EDGE_PROOF_RETRY_DELAY_MS = 1500;
+
+/**
+ * Repeats the anonymous GET through `fetchOnce` (the same client every time) until the edge
+ * proves a cached copy. Only a MISS is retried, at most `retries` more times after a short delay;
+ * BYPASS, errors and non-200 answers are returned at once, so they fail the smoke as they are.
+ * Returns the last answer with the number of attempts it took.
+ */
+export async function fetchEdgeCacheProof(
+  fetchOnce,
+  { retries = EDGE_PROOF_MISS_RETRIES, delayMs = EDGE_PROOF_RETRY_DELAY_MS, sleep } = {}
+) {
+  const wait = sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  let attempts = 0;
+  for (;;) {
+    const second = await fetchOnce();
+    attempts++;
+    const miss = second?.status === 200 && normalizeVercelCache(second?.vercelCache) === 'MISS';
+    if (assessEdgeCacheProof(second).passed || !miss || attempts > retries) return { ...second, attempts };
+    await wait(delayMs);
+  }
+}
+
 /** Synthetic availability only: never describe these checks as Lighthouse or field scores. */
 export function assessSmoke(report) {
   const errors = [];
@@ -162,6 +212,11 @@ export function assessSmoke(report) {
       vercelCache: row.vercelCache ?? null,
       setCookie: row.setCookie === true,
     });
+    // Public SSR routes must also prove a cached second response; other routes are not edge-cached.
+    if (expectedPublicSsrCacheControl(row.route)) {
+      const proof = assessEdgeCacheProof(row.secondFetch);
+      if (!proof.passed) errors.push(`Edge cache not proven: ${key} (${proof.errors.join('; ')})`);
+    }
     if (
       row.documentIdentity?.commit !== commit ||
       row.status !== 200 ||

@@ -66,6 +66,8 @@ crons.cron('update-partner-tiers', '17 7 * * *', internal.holmPartners.updateTie
 crons.interval('settle-store-credit-holds', { hours: 1 }, internal.holmCredit.settleStaleHolds, {});
 // Partner payouts through Stripe Connect on the 15th (does nothing until PARTNER_PAYOUTS_ENABLED is on).
 crons.monthly('partner-payouts', { day: 15, hourUTC: 17, minuteUTC: 11 }, internal.holmConnect.runMonthlyPayouts, {});
+// Studio room photos proven unused (30+ days old, a later collage save without them) are removed; one user per transaction.
+crons.cron('sweep-studio-uploads', '41 9 * * *', internal.holmStudioUploads.sweep, {});
 
 // Sync CJ tracking information every 4 hours
 // This checks orders with CJ status "confirmed" or "processing" for tracking updates

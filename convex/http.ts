@@ -1,4 +1,5 @@
 import { qualityConfig, qualityOptions, qualityRecord } from './qualityHttp';
+import { STUDIO_PHOTO_PATH, studioPhotoOptions, studioPhotoUpload } from './holmStudioUploads';
 import { readDeliveryJson } from '../lib/delivery/requestBounds';
 import { publicDeliveryError } from '../lib/delivery/publicErrors';
 import { httpRouter } from "convex/server";
@@ -28,6 +29,9 @@ http.route({ path: '/quality/config', method: 'GET', handler: qualityConfig });
 http.route({ path: '/quality/config', method: 'OPTIONS', handler: qualityOptions });
 http.route({ path: '/quality', method: 'POST', handler: qualityRecord });
 http.route({ path: '/quality', method: 'OPTIONS', handler: qualityOptions });
+// Studio room photos: the raw image is the request body, so no large value passes through function args.
+http.route({ path: STUDIO_PHOTO_PATH, method: 'POST', handler: studioPhotoUpload });
+http.route({ path: STUDIO_PHOTO_PATH, method: 'OPTIONS', handler: studioPhotoOptions });
 
 // Add Convex Auth routes
 auth.addHttpRoutes(http);

@@ -1,5 +1,5 @@
 import { captureDocuments } from './document-identity.mjs';
-/* global window */
+/* global window, fetch, AbortSignal */
 import assert from 'node:assert/strict';
 import { URL } from 'node:url';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -7,7 +7,13 @@ import puppeteer from 'puppeteer-core';
 import axe from 'axe-core';
 import { verifyDeployment } from './deployment.mjs';
 import { captureRouteReadiness, inspectRouteHealth, readinessTimeoutReason } from './health.mjs';
-import { assessSmoke, smokeRoutes, smokeDevices } from './smoke-policy.mjs';
+import {
+  assessSmoke,
+  expectedPublicSsrCacheControl,
+  fetchEdgeCacheProof,
+  smokeRoutes,
+  smokeDevices,
+} from './smoke-policy.mjs';
 
 const origin = 'https://www.louiemae.com';
 const expectedCommit = process.env.AUDIT_DEPLOYMENT_COMMIT;
@@ -51,6 +57,7 @@ try {
         cacheControl: null,
         cdnCacheControl: null,
         vercelCache: null,
+        secondFetch: null,
         setCookie: false,
         sameUrl: false,
         healthy: false,
@@ -98,6 +105,24 @@ try {
         result.vercelCache = headers['x-vercel-cache'] ?? null;
         result.setCookie = Boolean(headers['set-cookie']);
         result.sameUrl = page.url() === url;
+        if (expectedPublicSsrCacheControl(route.id)) {
+          // Repeat the anonymous GET: a public SSR route must now be served from the edge cache.
+          // A MISS (cold region, just-evicted copy) is retried briefly on the same client.
+          result.stage = 'edge-cache';
+          result.secondFetch = await fetchEdgeCacheProof(async () => {
+            const second = await fetch(url, {
+              redirect: 'manual',
+              headers: { accept: 'text/html' },
+              signal: AbortSignal.timeout(30000),
+            });
+            await second.arrayBuffer();
+            return {
+              status: second.status,
+              vercelCache: second.headers.get('x-vercel-cache'),
+              age: second.headers.get('age'),
+            };
+          });
+        }
         result.stage = 'readiness';
         await page.waitForSelector(route.readySelector, { visible: true, timeout: 20000 });
         result.readiness = await inspectRouteHealth(page, route, await captureRouteReadiness(page, route));

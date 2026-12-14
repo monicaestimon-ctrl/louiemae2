@@ -359,6 +359,24 @@ export const holmTables = {
     createdAt: v.number(),
   }).index('by_storage', ['storageId']),
 
+  // Studio room photos stored by the POST /holm/studio-photo route (never any other file). The daily
+  // holmStudioUploads.sweep deletes one only with proof nothing uses it; see holmStudioUploads.ts.
+  holmStudioUploads: defineTable({
+    userId: v.id('users'),
+    storageId: v.id('_storage'),
+    url: v.string(),
+    createdAt: v.number(),
+    // When the sweep may next look at this photo: 30 days after upload, pushed ahead on each deferral.
+    sweepAfter: v.number(),
+    adoptedAt: v.optional(v.number()),
+  })
+    .index('by_storage', ['storageId'])
+    .index('by_url', ['url'])
+    // The per-account daily upload limit.
+    .index('by_user_created', ['userId', 'createdAt'])
+    .index('by_adopted_sweep', ['adoptedAt', 'sweepAfter'])
+    .index('by_user_adopted_sweep', ['userId', 'adoptedAt', 'sweepAfter']),
+
   // What each product needs to work everywhere: true dimensions, a seamless cutout and a 3D model.
   // One row per product (variantId empty) or per colour variant when materials differ.
   holmAssets: defineTable({

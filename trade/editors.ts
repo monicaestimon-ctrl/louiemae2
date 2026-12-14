@@ -10,6 +10,7 @@ import { TradeAccount, TradeWelcome, TradeApplication, ProjectDeliveryPanel, Pro
 import { DeliveryCalculatorDisclosure } from './DeliveryCalculatorDisclosure';
 import { TradeNewsletter } from './TradeNewsletter';
 import { ProgressiveSections } from './ProgressiveSections';
+import { uploadStudioPhoto, studioPhotoEndpoint } from './studioPhotoUpload';
 import { DiscoverCatalog } from './DiscoverCatalog';
 import { SaveBoardMenu } from './SaveBoardMenu';
 import { CatalogProductCard } from './CatalogProductCard';
@@ -40,7 +41,7 @@ import { useQuery, useMutation, useAction } from 'convex/react';
 import { SPLIT_MAY } from '../lib/customerCopy';
 import { partnerCopy, partnerTerms, rateRows } from '../lib/holmPartners';
 import { activeRef, captureRefFromUrl, pieceShareUrl, rememberRef, shareOrigin, visitorId } from '../lib/partnerLink';
-import { useAuthActions } from '@convex-dev/auth/react';
+import { useAuthActions, useAuthToken } from '@convex-dev/auth/react';
 import { api } from '../convex/_generated/api';
 import { phoneCut } from './phoneCut.mjs';
 import {LazyDeliveryQuoteAccess as DeliveryQuoteAccess} from '../components/delivery/LazyDeliveryQuoteAccess';
@@ -277,6 +278,10 @@ function Studio({ctx}){
   // A photo of the space goes to account file storage, like Inspo uploads, so the collage keeps it on every device.
   const bgUploadUrl = useMutation(api.holmSync.inspoUploadUrl);
   const bgUrlOf = useMutation(api.holmSync.inspoUrl);
+  // The photo goes to the authenticated /holm/studio-photo route as the raw request body.
+  const authToken = useAuthToken();
+  const bgToken = useRef(authToken);
+  bgToken.current = authToken;
   const [bgSync, setBgSync] = useState('');
   const [bgTry, setBgTry] = useState(0);
   const bgPick = useRef(0);
@@ -300,14 +305,7 @@ function Studio({ctx}){
         // A photo saved before uploads were checked (a GIF, HEIC or very large file) is re-encoded first.
         if (!bgUsable(blob)) blob = await dataUrlBlob(await fitPhoto(src));
         if (!bgUsable(blob)) throw new Error('Unsupported photo');
-        const response = await fetch(await bgUploadUrl(), { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob, signal: abort.signal });
-        if (!response.ok) throw new Error('Photo upload failed');
-        const { storageId } = await response.json();
-        if (abort.signal.aborted) throw new Error('Replaced');
-        // The server answers null when it refuses the file.
-        const url = await bgUrlOf({ fileId: storageId });
-        if (!url) throw new Error('Photo refused');
-        return url;
+        return uploadStudioPhoto(blob, { endpoint: studioPhotoEndpoint(String(import.meta.env.VITE_CONVEX_URL || '')), token: () => bgToken.current, uploadUrl: bgUploadUrl, urlOf: bgUrlOf }, abort.signal);
       })();
       const entry = { url, abort };
       job = entry;
@@ -330,8 +328,8 @@ function Studio({ctx}){
         setDoc(swap);
       }
       if (current) setBgSync('');
-    }, () => {
-      if (current && mounted.current) setBgSync('failed');
+    }, error => {
+      if (current && mounted.current) setBgSync(error?.code === 'RATE_LIMITED' ? 'limited' : 'failed');
     });
     return () => {
       current = false;
@@ -519,7 +517,7 @@ function Studio({ctx}){
       <div className="swatches">${BGS.map(([n,c])=>html`<button key=${c} title=${n} aria-label=${n+' background'} className=${bg.color===c&&!bg.img?'on':''} style=${{background:c}} onClick=${()=>setBg({color:c,grid:bg.grid})}></button>`)}</div>
       <button className="toggle" disabled=${!!bg.img} onClick=${()=>setBg({...bg,grid:!bg.grid})}><span>Dot grid</span><span className=${'sw'+(bg.grid&&!bg.img?' on':'')}></span></button>
       <button className="btn btn-line btn-sm" style=${{justifySelf:'start'}} onClick=${()=>bgRef.current.click()}>${I('upload',{width:15})} Use a photo of my space</button>
-      ${bgSync&&html`<p className="sx-note" role=${bgSync==='failed'?'alert':'status'}>${bgSync==='saving'?'Saving the photo to your account…':html`The photo could not be saved to your account, so it shows on this device only. <button className="btn btn-line btn-sm" style=${{minHeight:44}} onClick=${()=>setBgTry(n=>n+1)}>Retry</button>`}</p>`}
+      ${bgSync&&html`<p className="sx-note" role=${bgSync==='saving'?'status':'alert'}>${bgSync==='saving'?'Saving the photo to your account…':bgSync==='limited'?'You have saved a lot of room photos today, so this one shows on this device only. You can save it to your account again tomorrow.':html`The photo could not be saved to your account, so it shows on this device only. <button className="btn btn-line btn-sm" style=${{minHeight:44}} onClick=${()=>setBgTry(n=>n+1)}>Retry</button>`}</p>`}
       <input ref=${bgRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange=${e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const pick=++bgPick.current;
         if(!BG_TYPES.test(f.type)||f.size>BG_MAX_INPUT)return ctx.toast('Choose a JPEG, PNG or WebP photo under 25 MB.');
         const fail=()=>{if(pick===bgPick.current)ctx.toast('That photo could not be opened. Try another.')};

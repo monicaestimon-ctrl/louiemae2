@@ -5,6 +5,7 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { requireUser, viewer } from './holmAccess';
 import { insertClick } from './holmPartners';
+import { adoptStudioUploads } from './holmStudioUploads';
 
 // Projects, boards, collages, inspiration and quiz results follow the account across devices.
 const KEYS = ['tray', 'boards', 'collages', 'inspo', 'quiz'] as const;
@@ -82,6 +83,8 @@ export const save = mutation({
     const patch = { value: a.value, updatedAt: Date.now(), version, ...(tombstones.length ? { tombstones } : {}) };
     if (row) await ctx.db.patch(row._id, patch);
     else await ctx.db.insert('holmUserState', { userId: me.userId, key: a.key, ...patch });
+    // A saved collage keeps its Studio room photo from the daily sweep of unused uploads.
+    if (a.key === 'collages') await adoptStudioUploads(ctx, a.value);
     return { ok: true as const, version };
   },
 });
@@ -195,6 +198,7 @@ export const shareBoard = mutation({
     // Presentation links never carry a partner code.
     const refCode = a.mode === 'shop' && me.profile?.partnerStatus === 'active' ? me.profile.refCode : undefined;
     const now = Date.now();
+    if (a.doc !== undefined) await adoptStudioUploads(ctx, a.doc);
     const existing = a.boardKey
       ? await ctx.db
           .query('holmSharedBoards')
