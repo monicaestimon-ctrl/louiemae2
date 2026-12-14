@@ -1,8 +1,15 @@
 import { publicQuantityRules } from './orderQuantity.js';
 import type { Product, ProductVariant } from '../types';
 import { publicProductImage } from './productMetadata.js';
+import { PUBLIC_CACHE_MAX_SERVED_AGE_MS } from './serverCachePolicy.js';
 
-export const PRODUCT_BOOTSTRAP_TTL = 30_000;
+/**
+ * Display-only handoff window derived from the catalog edge cache window (s-maxage + SWR).
+ * Live Convex products:getStorefrontDetail supersedes bootstrap on arrival, cart review
+ * (api.retailLaunch.cartReview) gates checkout, and both checkout endpoints recompute
+ * authoritative price, stock, and eligibility on the server.
+ */
+export const PRODUCT_BOOTSTRAP_TTL = PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog;
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const money = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 

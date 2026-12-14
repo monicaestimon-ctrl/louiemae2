@@ -31,7 +31,7 @@ it('includes only public canonical paths, follows empty candidate pages and dedu
   expect(fetchMock.mock.calls.every(([,options])=>options.headers.Authorization===undefined)).toBe(true);
 });
 it('supports HEAD and rejects methods before querying',async()=>{
-  const head=await request('HEAD');expect(head.status).toBe(200);expect(head.body).toBe('');expect(head.headers['Cache-Control']).toBe('public, s-maxage=300, stale-while-revalidate=86400');fetchMock.mockClear();
+  const head=await request('HEAD');expect(head.status).toBe(200);expect(head.body).toBe('');expect(head.headers['Cache-Control']).toBe('no-store');fetchMock.mockClear();
   const result=await request('POST');expect(result.status).toBe(405);expect(result.headers.Allow).toBe('GET, HEAD');expect(result.headers['Cache-Control']).toBe('no-store');expect(fetchMock).not.toHaveBeenCalled();
 });
 it('never turns an unavailable source into a partial successful sitemap',async()=>{

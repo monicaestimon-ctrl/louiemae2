@@ -96,7 +96,7 @@ it('serves sanitized article text and direct canonical metadata from an anonymou
   });
   const head = await request('story1', 'HEAD');
   expect(head.status).toBe(200);
-  expect(head.headers['Cache-Control']).toBe('public, s-maxage=300, stale-while-revalidate=86400');
+  expect(head.headers['Cache-Control']).toBe('no-store');
   expect(head.body).toBe('');
 });
 it('renders index links and a genuine empty archive distinctly from source failure', async () => {

@@ -72,7 +72,7 @@ it('does not turn a product-source failure into a successful empty collection', 
 it('supports HEAD and rejects business methods without querying', async () => {
   const head = await request({ id: 'furniture' }, 'HEAD');
   expect(head.code).toBe(200); expect(head.body).toBe('');
-  expect(head.headers['Cache-Control']).toBe('public, s-maxage=60, stale-while-revalidate=300');
+  expect(head.headers['Cache-Control']).toBe('no-store');
   fetchMock.mockClear();
   const denied = await request({ id: 'furniture' }, 'POST');
   expect(denied.code).toBe(405); expect(denied.headers['Cache-Control']).toBe('no-store');

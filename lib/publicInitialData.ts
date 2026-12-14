@@ -1,4 +1,5 @@
 import { kidsInitialPreview, type KidsInitialPreview } from './kidsInitialPreview.js';
+import { PUBLIC_CACHE_MAX_SERVED_AGE_MS } from './serverCachePolicy.js';
 import type { FunctionReturnType } from 'convex/server';
 import type { api } from '../convex/_generated/api';
 export type PublicSiteData = Pick<
@@ -161,7 +162,22 @@ function publicPost(value: unknown, article: boolean) {
         Number.isFinite(value._creationTime) &&
         value.content === '';
 }
-/** Initial response data is usable only on its original path and briefly during the first connection. */
+/** Per-route hydration acceptance window derived from the matching CDN edge cache profile. */
+export function publicInitialDataMaxAgeMs(path: string): number {
+  if (/^\/collection\/[a-z0-9][a-z0-9_-]{0,79}$/.test(path)) {
+    return PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog;
+  }
+  if (
+    path === '/shop' ||
+    path === '/story' ||
+    path === '/blog' ||
+    /^\/blog\/[a-zA-Z0-9_-]{1,128}$/.test(path)
+  ) {
+    return PUBLIC_CACHE_MAX_SERVED_AGE_MS.editorial;
+  }
+  return PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog;
+}
+/** Initial response data is usable only on its original path within its edge-cache window during the first connection. */
 export function parsePublicInitialData(
   text: string,
   path: string,
@@ -170,6 +186,7 @@ export function parsePublicInitialData(
   if (text.length > LIMIT) return;
   try {
     const parsed: unknown = JSON.parse(text);
+    const maxAgeMs = publicInitialDataMaxAgeMs(path);
     if (
       !record(parsed) ||
       parsed.version !== 1 ||
@@ -179,7 +196,7 @@ export function parsePublicInitialData(
       typeof parsed.at !== 'number' ||
       !Number.isFinite(parsed.at) ||
       parsed.at > now + 5000 ||
-      now - parsed.at > 30_000 ||
+      now - parsed.at > maxAgeMs ||
       !record(parsed.data)
     )
       return;

@@ -54,6 +54,10 @@
     { "source": "/admin", "destination": "/index.html" },
     { "source": "/products", "destination": "/index.html" },
     { "source": "/r/:linkId([a-z0-9]{8,24})", "destination": "/index.html" },
+    { "source": "/((?!api/).*\\.[pP][hH][pP])", "destination": "/api/not-found?probe=1" },
+    { "source": "/(wp-admin|wp-login|\\.env|\\.git)", "destination": "/api/not-found?probe=1" },
+    { "source": "/(wp-admin|wp-login|\\.git)/(.*)", "destination": "/api/not-found?probe=1" },
+    { "source": "/(\\.env\\.[^/]+)", "destination": "/api/not-found?probe=1" },
     {
       "source": "/((?!api).*)",
       "destination": "/api/not-found"

@@ -1,6 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { parsePublicInitialData, publicSiteData, PUBLIC_INITIAL_ID } from './publicInitialData';
+import {
+  parsePublicInitialData,
+  publicInitialDataMaxAgeMs,
+  publicSiteData,
+  PUBLIC_INITIAL_ID,
+} from './publicInitialData';
+import { PUBLIC_CACHE_CONTROL, PUBLIC_CACHE_MAX_SERVED_AGE_MS } from './serverCachePolicy';
 import { withPublicInitialData } from './serverPublicInitialData';
 const site = {
   navLinks: [],
@@ -34,7 +40,12 @@ it('escapes embedded script terminators, excludes unrelated fields, and binds so
 it('rejects wrong path, expired, future, malformed and oversized input', () => {
   const { text } = encoded();
   expect(parsePublicInitialData(text, '/shop', 1000)).toBeUndefined();
-  expect(parsePublicInitialData(text, '/story', 31_001)).toBeUndefined();
+  expect(
+    parsePublicInitialData(text, '/story', 1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.editorial)
+  )?.toBeDefined();
+  expect(
+    parsePublicInitialData(text, '/story', 1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.editorial + 1)
+  ).toBeUndefined();
   expect(parsePublicInitialData(encoded('/story', 7000).text, '/story', 1000)).toBeUndefined();
   expect(parsePublicInitialData('{', '/story')).toBeUndefined();
   expect(parsePublicInitialData('x'.repeat(300001), '/story')).toBeUndefined();
@@ -156,7 +167,20 @@ it('binds collection configuration to its exact valid route without seeding prod
   const { text } = encoded('/collection/furniture');
   expect(parsePublicInitialData(text, '/collection/furniture', 1000)?.site).toBeDefined();
   expect(parsePublicInitialData(text, '/collection/decor', 1000)).toBeUndefined();
-  expect(parsePublicInitialData(text, '/collection/furniture', 31_001)).toBeUndefined();
+  expect(
+    parsePublicInitialData(
+      text,
+      '/collection/furniture',
+      1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog
+    )?.site
+  ).toBeDefined();
+  expect(
+    parsePublicInitialData(
+      text,
+      '/collection/furniture',
+      1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog + 1
+    )
+  ).toBeUndefined();
   expect(parsePublicInitialData(encoded('/collection/INVALID').text, '/collection/INVALID', 1000)).toEqual({});
 });
 
@@ -166,9 +190,34 @@ it('decodes bounded Kids display data only on its exact initial route', () => {
   const text = new globalThis.DOMParser().parseFromString(html, 'text/html').getElementById(PUBLIC_INITIAL_ID)!.textContent!;
   expect(parsePublicInitialData(text, '/collection/kids', 1000)?.kids).toEqual(kids);
   expect(parsePublicInitialData(text, '/collection/fashion', 1000)).toBeUndefined();
-  expect(parsePublicInitialData(text, '/collection/kids', 31_001)).toBeUndefined();
+  expect(
+    parsePublicInitialData(text, '/collection/kids', 1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog)
+      ?.kids
+  ).toEqual(kids);
+  expect(
+    parsePublicInitialData(
+      text,
+      '/collection/kids',
+      1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog + 1
+    )
+  ).toBeUndefined();
   const envelope = JSON.parse(text); envelope.path = '/story';
   expect(parsePublicInitialData(JSON.stringify(envelope), '/story', 1000)?.kids).toBeUndefined();
   envelope.path = '/collection/kids'; envelope.data.kids.version = 4;
   expect(parsePublicInitialData(JSON.stringify(envelope), '/collection/kids', 1000)?.kids).toBeUndefined();
+});
+
+it('ties per-profile hydration acceptance windows directly to server edge cache directives', () => {
+  const parseHeaderWindowMs = (header: string) => {
+    const sMaxAge = Number(header.match(/s-maxage=(\d+)/)?.[1] ?? 0);
+    const swr = Number(header.match(/stale-while-revalidate=(\d+)/)?.[1] ?? 0);
+    return (sMaxAge + swr) * 1000;
+  };
+  const catalogWindowMs = parseHeaderWindowMs(PUBLIC_CACHE_CONTROL.catalog);
+  const editorialWindowMs = parseHeaderWindowMs(PUBLIC_CACHE_CONTROL.editorial);
+  expect(publicInitialDataMaxAgeMs('/collection/furniture')).toBe(catalogWindowMs);
+  expect(publicInitialDataMaxAgeMs('/collection/kids')).toBe(catalogWindowMs);
+  for (const editorialPath of ['/shop', '/story', '/blog', '/blog/story1']) {
+    expect(publicInitialDataMaxAgeMs(editorialPath)).toBe(editorialWindowMs);
+  }
 });

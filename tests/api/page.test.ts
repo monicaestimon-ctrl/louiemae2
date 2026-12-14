@@ -89,7 +89,7 @@ it('provides native shop collection links and handles HEAD without a body', asyn
   expect(result.body).toContain('href="/blog"');
   const head = await request('shop', 'HEAD');
   expect(head.status).toBe(200);
-  expect(head.headers['Cache-Control']).toBe('public, s-maxage=300, stale-while-revalidate=86400');
+  expect(head.headers['Cache-Control']).toBe('no-store');
   expect(head.body).toBe('');
 });
 it('rejects invalid paths and business methods before public reads', async () => {

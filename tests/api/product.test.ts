@@ -86,7 +86,7 @@ it('reads only the anonymous public query and returns real product content', asy
   expect(options.headers.Authorization).toBeUndefined();
   const head = await request({ id: 'fixture' }, 'HEAD');
   expect(head.status).toHaveBeenCalledWith(200);
-  expect(head.headers['Cache-Control']).toBe('public, s-maxage=60, stale-while-revalidate=300');
+  expect(head.headers['Cache-Control']).toBe('no-store');
   expect(head.send).toHaveBeenCalledWith('');
 });
 it('keeps non-200 and deliveryQuote responses uncached', async () => {
