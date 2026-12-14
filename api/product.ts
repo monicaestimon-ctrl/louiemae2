@@ -3,6 +3,7 @@ import type { VercelRequest, VercelResponse } from '../lib/serverHttp.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { productDocument, type PublicProductDocument } from '../lib/serverProductDocument.js';
+import { applyPublicCacheControl, NO_STORE_CACHE_CONTROL } from '../lib/serverCachePolicy.js';
 
 function failure(res: VercelResponse, status: number, title: string) {
   res.setHeader('X-Robots-Tag', 'noindex');
@@ -15,7 +16,7 @@ function failure(res: VercelResponse, status: number, title: string) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', NO_STORE_CACHE_CONTROL);
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -64,6 +65,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       typeof variant === 'string' ? variant : undefined
     );
     if (!html) return failure(res, 404, 'Product option not found');
+    applyPublicCacheControl(req, res, 'catalog');
     return res.status(200).send(req.method === 'HEAD' ? '' : html);
   } catch {
     return failure(res, 503, 'Products temporarily unavailable');

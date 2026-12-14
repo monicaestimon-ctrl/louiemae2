@@ -33,7 +33,9 @@ async function request(query: Record<string, unknown>, method = 'GET') {
 }
 it('renders escaped public collection content and bounded matching product previews', async () => {
   const result = await request({ id: 'furniture', ref: 'PARTNER', view: 'products' });
-  expect(result.code).toBe(200); expect(result.headers['Cache-Control']).toBe('no-store');
+  expect(result.code).toBe(200);
+  expect(result.headers['Cache-Control']).toBe('public, s-maxage=60, stale-while-revalidate=300');
+  expect(result.headers['Set-Cookie']).toBeUndefined();
   expect(new globalThis.DOMParser().parseFromString(result.body, 'text/html').querySelector('h1')?.textContent).toBe('Furniture & objects');
   expect(result.body).toContain('/products/chair'); expect(result.body).not.toContain('/products/lamp');
   expect(result.body).toContain('Chair &lt;/script&gt;'); expect(result.body).not.toContain('javascript:bad');
@@ -53,10 +55,12 @@ it.each([{ id: ['furniture'] }, { id: '<script>' }, { id: '' }])('rejects malfor
   expect((await request(query)).code).toBe(404); expect(fetchMock).not.toHaveBeenCalled();
 });
 it('distinguishes a confirmed missing collection from unavailable configuration', async () => {
-  expect((await request({ id: 'missing' })).code).toBe(404);
+  const missing = await request({ id: 'missing' });
+  expect(missing.code).toBe(404); expect(missing.headers['Cache-Control']).toBe('no-store');
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ status: 'success', value: null }) });
   const result = await request({ id: 'furniture' });
-  expect(result.code).toBe(503); expect(result.headers['Retry-After']).toBe('60');
+  expect(result.code).toBe(503); expect(result.headers['Cache-Control']).toBe('no-store');
+  expect(result.headers['Retry-After']).toBe('60');
   expect(result.headers['X-Robots-Tag']).toBe('noindex');
 });
 it('does not turn a product-source failure into a successful empty collection', async () => {
@@ -66,8 +70,12 @@ it('does not turn a product-source failure into a successful empty collection', 
   expect(result.code).toBe(503); expect(result.body).not.toContain('private diagnostic');
 });
 it('supports HEAD and rejects business methods without querying', async () => {
-  expect((await request({ id: 'furniture' }, 'HEAD')).body).toBe('');
-  fetchMock.mockClear(); expect((await request({ id: 'furniture' }, 'POST')).code).toBe(405);
+  const head = await request({ id: 'furniture' }, 'HEAD');
+  expect(head.code).toBe(200); expect(head.body).toBe('');
+  expect(head.headers['Cache-Control']).toBe('no-store');
+  fetchMock.mockClear();
+  const denied = await request({ id: 'furniture' }, 'POST');
+  expect(denied.code).toBe(405); expect(denied.headers['Cache-Control']).toBe('no-store');
   expect(fetchMock).not.toHaveBeenCalled();
 });
 it('applies the same category identity filter to both product sources', async () => {

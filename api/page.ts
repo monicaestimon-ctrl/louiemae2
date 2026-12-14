@@ -5,6 +5,7 @@ import type { VercelRequest, VercelResponse } from '../lib/serverHttp.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pageDocument, type PublicPageDocument } from '../lib/serverPageDocument.js';
+import { applyPublicCacheControl, NO_STORE_CACHE_CONTROL } from '../lib/serverCachePolicy.js';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -28,7 +29,7 @@ function failure(res: VercelResponse, status: number) {
     );
 }
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', NO_STORE_CACHE_CONTROL);
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -108,15 +109,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       };
     }
     const template = await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8');
-    return res
-      .status(200)
-      .send(
-        req.method === 'HEAD'
-          ? ''
-          : withPublicInitialData(pageDocument(template, page), `/${id}`, {
-              site: publicSiteData(site),
-            })
-      );
+    const body =
+      req.method === 'HEAD'
+        ? ''
+        : withPublicInitialData(pageDocument(template, page), `/${id}`, {
+            site: publicSiteData(site),
+          });
+    applyPublicCacheControl(req, res, 'editorial');
+    return res.status(200).send(body);
   } catch {
     return failure(res, 503);
   }

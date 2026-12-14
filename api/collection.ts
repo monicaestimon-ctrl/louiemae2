@@ -9,6 +9,7 @@ import type { CollectionConfig } from '../types';
 import { kidsInitialPreview } from '../lib/kidsInitialPreview.js';
 import { publicSiteData } from '../lib/publicInitialData.js';
 import { withPublicInitialData } from '../lib/serverPublicInitialData.js';
+import { applyPublicCacheControl, NO_STORE_CACHE_CONTROL } from '../lib/serverCachePolicy.js';
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -28,7 +29,7 @@ function failure(res: VercelResponse, status: number, title: string) {
   return res.status(status).send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} | Louie Mae</title></head><body><main><h1>${title}</h1><a href="/">Return to Louie Mae</a></main></body></html>`);
 }
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', NO_STORE_CACHE_CONTROL);
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -84,6 +85,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       categories: collection.subcategories.map(record).flatMap(category => category && typeof category.id === 'string' && typeof category.title === 'string'
         ? [{ id: category.id.slice(0, 200), title: category.title.slice(0, 200) }] : []).slice(0, 100), cards };
     const template = await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8');
-    return res.status(200).send(req.method === 'HEAD' ? '' : withPublicInitialData(collectionDocument(template, document), `/collection/${id}`, { site: publicSiteData(site), ...(kids ? { kids } : {}) }));
+    const body = req.method === 'HEAD' ? '' : withPublicInitialData(collectionDocument(template, document), `/collection/${id}`, { site: publicSiteData(site), ...(kids ? { kids } : {}) });
+    applyPublicCacheControl(req, res, 'catalog');
+    return res.status(200).send(body);
   } catch { return failure(res, 503, 'Collections temporarily unavailable'); }
 }

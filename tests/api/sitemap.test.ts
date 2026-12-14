@@ -21,7 +21,8 @@ async function request(method='GET') {
 }
 it('includes only public canonical paths, follows empty candidate pages and deduplicates identities',async()=>{
   const result=await request();expect(result.status).toBe(200);
-  expect(result.headers['Cache-Control']).toBe('no-store');
+  expect(result.headers['Cache-Control']).toBe('public, s-maxage=300, stale-while-revalidate=86400');
+  expect(result.headers['Set-Cookie']).toBeUndefined();
   expect(result.body).toContain('https://www.louiemae.com/collection/decor');
   expect(result.body).toContain('https://www.louiemae.com/blog/published');
   expect(result.body.match(/\/products\/visible/g)).toHaveLength(1);
@@ -30,12 +31,12 @@ it('includes only public canonical paths, follows empty candidate pages and dedu
   expect(fetchMock.mock.calls.every(([,options])=>options.headers.Authorization===undefined)).toBe(true);
 });
 it('supports HEAD and rejects methods before querying',async()=>{
-  expect((await request('HEAD')).body).toBe('');fetchMock.mockClear();
-  const result=await request('POST');expect(result.status).toBe(405);expect(result.headers.Allow).toBe('GET, HEAD');expect(fetchMock).not.toHaveBeenCalled();
+  const head=await request('HEAD');expect(head.status).toBe(200);expect(head.body).toBe('');expect(head.headers['Cache-Control']).toBe('no-store');fetchMock.mockClear();
+  const result=await request('POST');expect(result.status).toBe(405);expect(result.headers.Allow).toBe('GET, HEAD');expect(result.headers['Cache-Control']).toBe('no-store');expect(fetchMock).not.toHaveBeenCalled();
 });
 it('never turns an unavailable source into a partial successful sitemap',async()=>{
   fetchMock.mockResolvedValueOnce({ok:true,json:async()=>({status:'success',value:null})});
-  const result=await request();expect(result.status).toBe(503);expect(result.headers['Retry-After']).toBe('60');expect(result.body).not.toContain('urlset');
+  const result=await request();expect(result.status).toBe(503);expect(result.headers['Cache-Control']).toBe('no-store');expect(result.headers['Retry-After']).toBe('60');expect(result.body).not.toContain('urlset');
 });
 it('rejects private or cross-origin paths and loops in source cursors',async()=>{
   for(const value of [{page:['https://private.example'],isDone:true,continueCursor:''},{page:[],isDone:false,continueCursor:'same'}]) {

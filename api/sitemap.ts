@@ -2,6 +2,7 @@
 import type { VercelRequest, VercelResponse } from '../lib/serverHttp.js';
 import { STOREFRONT_ORIGIN } from '../lib/productMetadata.js';
 import { isCollectionId } from '../lib/collectionId.js';
+import { applyPublicCacheControl, NO_STORE_CACHE_CONTROL } from '../lib/serverCachePolicy.js';
 
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const escape = (value: string) => value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]!);
@@ -9,7 +10,7 @@ const BASE_PATHS = ['/', '/shop', '/story', '/blog', '/trade/', '/privacy', '/te
 
 /** Current public identities only. A partial or unavailable source is never a successful sitemap. */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', NO_STORE_CACHE_CONTROL);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const failure = (status: number) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -65,6 +66,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...paths].map(path => `  <url><loc>${escape(STOREFRONT_ORIGIN + path)}</loc></url>`).join('\n')}\n</urlset>\n`;
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    applyPublicCacheControl(req, res, 'editorial');
     return res.status(200).send(req.method === 'HEAD' ? '' : xml);
   } catch { return failure(503); }
 }

@@ -81,6 +81,8 @@ it('serves sanitized article text and direct canonical metadata from an anonymou
   });
   const result = await request('story1');
   expect(result.status).toBe(200);
+  expect(result.headers['Cache-Control']).toBe('public, s-maxage=300, stale-while-revalidate=86400');
+  expect(result.headers['Set-Cookie']).toBeUndefined();
   expect(result.body).toContain('A &lt;story&gt;');
   expect(result.body).toContain('<p>A real story</p>');
   expect(result.body).toContain('https://www.louiemae.com/blog/story1');
@@ -92,7 +94,10 @@ it('serves sanitized article text and direct canonical metadata from an anonymou
     path: 'blogPosts:publicDetail',
     args: { id: 'story1' },
   });
-  expect((await request('story1', 'HEAD')).body).toBe('');
+  const head = await request('story1', 'HEAD');
+  expect(head.status).toBe(200);
+  expect(head.headers['Cache-Control']).toBe('no-store');
+  expect(head.body).toBe('');
 });
 it('renders index links and a genuine empty archive distinctly from source failure', async () => {
   fetchMock.mockResolvedValueOnce({
@@ -112,6 +117,7 @@ it('renders index links and a genuine empty archive distinctly from source failu
   fetchMock.mockRejectedValueOnce(new Error('offline'));
   const failed = await request();
   expect(failed.status).toBe(503);
+  expect(failed.headers['Cache-Control']).toBe('no-store');
   expect(failed.headers['X-Robots-Tag']).toBe('noindex');
 });
 it('keeps archive metadata and image geometry in the initial public document', async () => {
@@ -143,19 +149,25 @@ it('never publishes missing, draft, mismatched or malformed article records', as
     ok: true,
     json: async () => ({ status: 'success', value: null }),
   });
-  expect((await request('story1')).status).toBe(404);
+  const missing = await request('story1');
+  expect(missing.status).toBe(404);
+  expect(missing.headers['Cache-Control']).toBe('no-store');
   for (const value of [
     { ...article, status: 'draft' },
     { ...article, _id: 'different' },
     { ...article, contentHtml: undefined },
   ]) {
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'success', value }) });
-    expect((await request('story1')).status).toBe(503);
+    const bad = await request('story1');
+    expect(bad.status).toBe(503);
+    expect(bad.headers['Cache-Control']).toBe('no-store');
   }
   fetchMock.mockClear();
   expect((await request(['story1'])).status).toBe(404);
   expect((await request('../private')).status).toBe(404);
-  expect((await request('story1', 'POST')).status).toBe(405);
+  const post = await request('story1', 'POST');
+  expect(post.status).toBe(405);
+  expect(post.headers['Cache-Control']).toBe('no-store');
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

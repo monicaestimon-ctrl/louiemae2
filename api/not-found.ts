@@ -1,13 +1,15 @@
 import type { VercelRequest, VercelResponse } from '../lib/serverHttp.js';
+import { applyNotFoundCacheControl, NO_STORE_CACHE_CONTROL } from '../lib/serverCachePolicy.js';
 
 /** Deliberately independent of catalog, authentication and application JavaScript. */
 export default function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', NO_STORE_CACHE_CONTROL);
   res.setHeader('X-Robots-Tag', 'noindex');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const allowed = req.method === 'GET' || req.method === 'HEAD';
   if (!allowed) res.setHeader('Allow', 'GET, HEAD');
+  else applyNotFoundCacheControl(req, res);
   const title = allowed ? 'Page not found' : 'Method not allowed';
   return res.status(allowed ? 404 : 405).send(req.method === 'HEAD' ? '' : `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

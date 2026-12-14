@@ -71,6 +71,8 @@ it('reads only the anonymous public query and returns real product content', asy
   });
   const response = await request({ id: 'fixture' });
   expect(response.status).toHaveBeenCalledWith(200);
+  expect(response.headers['Cache-Control']).toBe('public, s-maxage=60, stale-while-revalidate=300');
+  expect(response.headers['Set-Cookie']).toBeUndefined();
   expect(response.send.mock.calls[0][0]).toContain('Currently unavailable');
   expect(response.send.mock.calls[0][0]).toContain('id="lm-product-bootstrap"');
   expect(response.send.mock.calls[0][0]).not.toContain('supplierCost');
@@ -82,7 +84,48 @@ it('reads only the anonymous public query and returns real product content', asy
     format: 'json',
   });
   expect(options.headers.Authorization).toBeUndefined();
-  expect((await request({ id: 'fixture' }, 'HEAD')).send).toHaveBeenCalledWith('');
+  const head = await request({ id: 'fixture' }, 'HEAD');
+  expect(head.status).toHaveBeenCalledWith(200);
+  expect(head.headers['Cache-Control']).toBe('no-store');
+  expect(head.send).toHaveBeenCalledWith('');
+});
+it('keeps non-200 and deliveryQuote responses uncached', async () => {
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({ status: 'success', value: null }),
+  });
+  const missing = await request({ id: 'missing' });
+  expect(missing.status).toHaveBeenCalledWith(404);
+  expect(missing.headers['Cache-Control']).toBe('no-store');
+
+  const methodDenied = await request({ id: 'fixture' }, 'POST');
+  expect(methodDenied.status).toHaveBeenCalledWith(405);
+  expect(methodDenied.headers['Cache-Control']).toBe('no-store');
+
+  vi.stubEnv('VITE_PRELAUNCH_MODE', 'true');
+  const prelaunch = await request({ id: 'fixture' });
+  expect(prelaunch.redirect).toHaveBeenCalledWith(307, '/');
+  expect(prelaunch.headers['Cache-Control']).toBe('no-store');
+  vi.stubEnv('VITE_PRELAUNCH_MODE', 'false');
+
+  fetchMock.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      status: 'success',
+      value: {
+        _id: 'fixture',
+        name: 'Chair',
+        price: 10,
+        description: 'Oak',
+        category: 'Furniture',
+        images: [],
+      },
+    }),
+  });
+  const privateQuote = await request({ id: 'fixture', deliveryQuote: 'dq_1' });
+  expect(privateQuote.status).toHaveBeenCalledWith(200);
+  expect(privateQuote.headers['Cache-Control']).toBe('private, no-store');
+  expect(privateQuote.headers['X-Robots-Tag']).toBe('noindex, nofollow');
 });
 it('rejects malformed requests without querying the catalog', async () => {
   expect((await request({ id: ['one', 'two'] })).status).toHaveBeenCalledWith(404);

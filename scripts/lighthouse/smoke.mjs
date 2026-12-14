@@ -48,6 +48,10 @@ try {
         route: route.id,
         device: device.name,
         status: null,
+        cacheControl: null,
+        cdnCacheControl: null,
+        vercelCache: null,
+        setCookie: false,
         sameUrl: false,
         healthy: false,
         commands: 0,
@@ -86,7 +90,13 @@ try {
         documents = captureDocuments(page, url, expectedCommit);
         result.stage = 'navigation';
         const response = await page.goto(url, { waitUntil: 'networkidle2', timeout: 45000 });
+        const headers = response?.headers() ?? {};
         result.status = response?.status() ?? null;
+        result.cacheControl = headers['cache-control'] ?? null;
+        result.cdnCacheControl =
+          headers['cdn-cache-control'] ?? headers['vercel-cdn-cache-control'] ?? null;
+        result.vercelCache = headers['x-vercel-cache'] ?? null;
+        result.setCookie = Boolean(headers['set-cookie']);
         result.sameUrl = page.url() === url;
         result.stage = 'readiness';
         await page.waitForSelector(route.readySelector, { visible: true, timeout: 20000 });

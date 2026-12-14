@@ -61,6 +61,8 @@ async function request(id: unknown, method = 'GET') {
 it('serves public story text and safe metadata without redirecting or leaking unrelated fields', async () => {
   const result = await request('story');
   expect(result.status).toBe(200);
+  expect(result.headers['Cache-Control']).toBe('public, s-maxage=300, stale-while-revalidate=86400');
+  expect(result.headers['Set-Cookie']).toBeUndefined();
   expect(
     new globalThis.DOMParser().parseFromString(result.body, 'text/html').querySelector('h1')
       ?.textContent
@@ -82,20 +84,31 @@ it('serves public story text and safe metadata without redirecting or leaking un
 it('provides native shop collection links and handles HEAD without a body', async () => {
   const result = await request('shop');
   expect(result.status).toBe(200);
+  expect(result.headers['Cache-Control']).toBe('public, s-maxage=300, stale-while-revalidate=86400');
   expect(result.body).toContain('href="/collection/furniture"');
   expect(result.body).toContain('href="/blog"');
-  expect((await request('shop', 'HEAD')).body).toBe('');
+  const head = await request('shop', 'HEAD');
+  expect(head.status).toBe(200);
+  expect(head.headers['Cache-Control']).toBe('no-store');
+  expect(head.body).toBe('');
 });
 it('rejects invalid paths and business methods before public reads', async () => {
-  expect((await request(['story'])).status).toBe(404);
-  expect((await request('missing')).status).toBe(404);
-  expect((await request('shop', 'POST')).status).toBe(405);
+  const arr = await request(['story']);
+  expect(arr.status).toBe(404);
+  expect(arr.headers['Cache-Control']).toBe('no-store');
+  const missing = await request('missing');
+  expect(missing.status).toBe(404);
+  expect(missing.headers['Cache-Control']).toBe('no-store');
+  const post = await request('shop', 'POST');
+  expect(post.status).toBe(405);
+  expect(post.headers['Cache-Control']).toBe('no-store');
   expect(fetchMock).not.toHaveBeenCalled();
 });
 it('keeps source failure distinct from a valid empty story', async () => {
   fetchMock.mockResolvedValue({ ok: true, json: async () => ({ status: 'success', value: null }) });
   const result = await request('story');
   expect(result.status).toBe(503);
+  expect(result.headers['Cache-Control']).toBe('no-store');
   expect(result.headers['X-Robots-Tag']).toBe('noindex');
   expect(result.headers['Retry-After']).toBe('60');
 });
