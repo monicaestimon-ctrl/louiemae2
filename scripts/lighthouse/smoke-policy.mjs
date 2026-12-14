@@ -4,6 +4,96 @@ export const smokeDevices = [
   { name: 'desktop', width: 1440 },
 ];
 
+export const PUBLIC_SSR_CACHE_POLICY = {
+  catalog: 'public, s-maxage=60, stale-while-revalidate=300',
+  editorial: 'public, s-maxage=300, stale-while-revalidate=86400',
+  botProbeNotFound: 'public, s-maxage=60',
+};
+
+const normalizeCacheControl = (value) =>
+  typeof value === 'string'
+    ? value
+        .split(',')
+        .map((part) => part.trim().toLowerCase())
+        .filter(Boolean)
+    : [];
+
+/** Expected Cache-Control header for a public 200 SSR route (or null for static HTML entrypoints). */
+export function expectedPublicSsrCacheControl(routeOrPath) {
+  if (
+    routeOrPath === 'collection-furniture' ||
+    routeOrPath === 'collection-decor' ||
+    routeOrPath === 'collection-fashion' ||
+    routeOrPath === 'collection-kids' ||
+    routeOrPath === 'ashcroft-sofa' ||
+    routeOrPath === 'unavailable-lighting' ||
+    /^\/(?:products|collection)\//.test(routeOrPath ?? '')
+  ) {
+    return PUBLIC_SSR_CACHE_POLICY.catalog;
+  }
+  if (
+    routeOrPath === 'public-shop' ||
+    routeOrPath === 'public-story' ||
+    routeOrPath === 'public-journal' ||
+    routeOrPath === 'public-journal-article' ||
+    /^\/(?:shop|story|blog(?:\/|$)|sitemap\.xml$)/.test(routeOrPath ?? '')
+  ) {
+    return PUBLIC_SSR_CACHE_POLICY.editorial;
+  }
+  return null;
+}
+
+/** Validate Cache-Control and Set-Cookie boundaries for public SSR, private, and error responses. */
+export function assessCacheControl({
+  route,
+  path,
+  status,
+  cacheControl,
+  setCookie = false,
+  isPrivate = false,
+  isStaticBotProbe = false,
+}) {
+  const errors = [];
+  const directives = normalizeCacheControl(cacheControl);
+  if (isPrivate) {
+    if (!directives.includes('private') || !directives.includes('no-store')) {
+      errors.push('Private response must carry private, no-store');
+    }
+    if (directives.includes('public') || directives.some((d) => d.startsWith('s-maxage='))) {
+      errors.push('Private response must never be publicly edge-cached');
+    }
+    return { passed: errors.length === 0, errors };
+  }
+  if (status !== 200) {
+    if (status === 404 && isStaticBotProbe) {
+      if (cacheControl !== PUBLIC_SSR_CACHE_POLICY.botProbeNotFound) {
+        errors.push('Static bot-probe 404 must use bounded public, s-maxage=60');
+      }
+      if (setCookie) errors.push('Cached 404 must not emit Set-Cookie');
+      return { passed: errors.length === 0, errors };
+    }
+    if (!directives.includes('no-store')) {
+      errors.push(`Non-200 response (${status}) must carry no-store`);
+    }
+    if (directives.includes('public') || directives.some((d) => d.startsWith('s-maxage='))) {
+      errors.push(`Non-200 response (${status}) must not be edge-cached`);
+    }
+    return { passed: errors.length === 0, errors };
+  }
+  const expected = expectedPublicSsrCacheControl(path ?? route);
+  if (expected) {
+    if (cacheControl !== expected) {
+      errors.push(`Public SSR 200 must carry "${expected}"`);
+    }
+    if (setCookie) {
+      errors.push('Cached public SSR 200 must not emit Set-Cookie');
+    }
+  } else if (setCookie) {
+    errors.push('Public 200 response must not emit Set-Cookie');
+  }
+  return { passed: errors.length === 0, errors };
+}
+
 /** Synthetic availability only: never describe these checks as Lighthouse or field scores. */
 export function assessSmoke(report) {
   const errors = [];
@@ -23,6 +113,12 @@ export function assessSmoke(report) {
     const key = `${row.route}:${row.device}`;
     if (!expected.has(key) || seen.has(key)) errors.push(`Unexpected or duplicate case: ${key}`);
     seen.add(key);
+    const cacheCheck = assessCacheControl({
+      route: row.route,
+      status: row.status,
+      cacheControl: row.cacheControl,
+      setCookie: row.setCookie === true,
+    });
     if (
       row.documentIdentity?.commit !== commit ||
       row.status !== 200 ||
@@ -32,7 +128,8 @@ export function assessSmoke(report) {
       !Array.isArray(row.errors) ||
       row.errors.length ||
       !Array.isArray(row.axe) ||
-      row.axe.length
+      row.axe.length ||
+      !cacheCheck.passed
     )
       errors.push(`Unhealthy case: ${key}`);
   }

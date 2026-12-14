@@ -6,6 +6,17 @@ import assert from 'node:assert/strict';
 import puppeteer from 'puppeteer-core';
 const config = JSON.parse(await readFile('vercel.json', 'utf8'));
 const headers = Object.fromEntries(config.headers.find(rule => rule.source === '/(.*)' && !rule.has && !rule.missing).headers.map(header => [header.key, header.value]));
+assert.equal(headers['Cache-Control'], undefined, 'Catch-all security headers must not override public SSR Cache-Control');
+for (const privateRule of [
+  config.headers.find(rule => rule.source === '/(admin|furniture/admin|furniture/index.html)'),
+  config.headers.find(rule => rule.has?.some(h => h.type === 'query' && h.key === 'deliveryQuote')),
+]) {
+  assert.ok(privateRule, 'Missing private Cache-Control rule in vercel.json');
+  assert.equal(
+    privateRule.headers.find(h => h.key === 'Cache-Control')?.value,
+    'private, no-store'
+  );
+}
 const server = createServer((request, response) => {
   response.writeHead(200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
   response.end('<!doctype html><html lang="en"><head><title>Header fixture</title></head><body><h1>Header fixture</h1><script>window.inlineScriptRan=true;document.addEventListener("securitypolicyviolation",event=>{window.violations=(window.violations||[]).concat(event.effectiveDirective)});</script></body></html>');

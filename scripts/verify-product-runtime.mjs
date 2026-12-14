@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 assert.ok(existsSync('dist/index.html'), 'Missing dist/index.html: run npm run build before the product runtime check.');
 
 const output = 'artifacts/lighthouse/product-runtime';
-await build({ entryPoints: ['lib/orderQuantity.ts', 'lib/catalogVersion.ts', 'lib/kidsInitialPreview.ts', 'lib/serverPublicInitialData.ts', 'lib/publicInitialData.ts', 'components/JournalLead.ts', 'components/CollectionRootHero.ts', 'components/CollectionCategoryImage.ts', 'api/journal.ts', 'lib/serverJournalDocument.ts', 'lib/journalContent.ts', 'lib/journalUrl.ts', 'api/product.ts', 'api/collection.ts', 'api/page.ts', 'lib/serverPageDocument.ts', 'lib/serverCollectionDocument.ts', 'lib/collectionId.ts', 'lib/productCategories.ts', 'lib/serverProductDocument.ts', 'lib/formatPrice.ts', 'lib/publicProductBootstrap.ts', 'lib/responsiveImage.ts', 'lib/productMetadata.ts', 'lib/customerCopy.ts'],
+await build({ entryPoints: ['lib/orderQuantity.ts', 'lib/catalogVersion.ts', 'lib/kidsInitialPreview.ts', 'lib/serverPublicInitialData.ts', 'lib/publicInitialData.ts', 'lib/serverCachePolicy.ts', 'components/JournalLead.ts', 'components/CollectionRootHero.ts', 'components/CollectionCategoryImage.ts', 'api/journal.ts', 'lib/serverJournalDocument.ts', 'lib/journalContent.ts', 'lib/journalUrl.ts', 'api/product.ts', 'api/collection.ts', 'api/page.ts', 'lib/serverPageDocument.ts', 'lib/serverCollectionDocument.ts', 'lib/collectionId.ts', 'lib/productCategories.ts', 'lib/serverProductDocument.ts', 'lib/formatPrice.ts', 'lib/publicProductBootstrap.ts', 'lib/responsiveImage.ts', 'lib/productMetadata.ts', 'lib/customerCopy.ts'],
   outbase: '.', outdir: output, bundle: false, platform: 'node', format: 'esm', target: 'node24' });
 await mkdir(`${output}/lib`, { recursive: true });
 for (const file of ['imageManifest.json', 'productImageManifest.json', 'editorialImageManifest.json']) {
@@ -39,7 +39,7 @@ try {
     const response = { status(code) { this.code = code; return this; }, send(body) { this.body = body; }, setHeader(key, val) { headers[key] = val; } };
     await handler({ method: 'GET', query: { id: 'fixture' } }, response);
     assert.equal(response.code, expected);
-    assert.equal(headers['Cache-Control'], 'no-store');
+    assert.equal(headers['Cache-Control'], expected === 200 ? 'public, s-maxage=60, stale-while-revalidate=300' : 'no-store');
     if (expected === 200) {
       assert.ok(response.body.includes('Runtime chair'));
       assert.ok(response.body.includes('id="lm-product-document"'));
@@ -57,9 +57,11 @@ try {
       const value = request.path === 'siteContent:get' ? configuration : { page: [{ _id: 'fixture', collection: 'furniture', name: 'Runtime chair', price: 200, images: [] }] };
       return { ok: true, json: async () => ({ status: 'success', value }) };
     };
-    const response = { status(code) { this.code = code; return this; }, send(body) { this.body = body; }, setHeader() {} };
+    const headers = {};
+    const response = { status(code) { this.code = code; return this; }, send(body) { this.body = body; }, setHeader(k, v) { headers[k] = v; } };
     await collectionHandler({ method: 'GET', query: { id: 'furniture' } }, response);
     assert.equal(response.code, expected);
+    assert.equal(headers['Cache-Control'], expected === 200 ? 'public, s-maxage=60, stale-while-revalidate=300' : 'no-store');
     if (expected === 200) {
       assert.ok(response.body.includes('Runtime furniture'));
       assert.ok(response.body.includes('id="lm-collection-document"'));
@@ -76,9 +78,10 @@ try {
       home: { categoryImages: { furniture: '/public-fixture.png' } },
       story: { hero: { title: 'Runtime story' }, prologue: {}, chapters: {} },
     } }) });
-    const response = { status(code) { this.code = code; return this; }, send(body) { this.body = body; }, setHeader() {} };
+    const headers = {};
+    const response = { status(code) { this.code = code; return this; }, send(body) { this.body = body; }, setHeader(k, v) { headers[k] = v; } };
     await pageHandler({ method: 'GET', query: { id } }, response);
-    assert.equal(response.code, 200); assert.ok(response.body.includes('id="lm-page-document"'));
+    assert.equal(response.code, 200); assert.equal(headers['Cache-Control'], 'public, s-maxage=300, stale-while-revalidate=86400'); assert.ok(response.body.includes('id="lm-page-document"'));
     assert.ok(response.body.includes('/assets/'));
     assert.equal(initialData(response.body, `/${id}`).site.story.hero.title, 'Runtime story');
     results.push({ name: id, status: response.code });
@@ -86,9 +89,10 @@ try {
   const article = { _id: 'fixture', _creationTime: 1, title: 'Runtime story', excerpt: 'Public', contentHtml: '<p>Readable article</p><script>unsafe()</script>', image: '', category: 'Home', date: 'November 17, 2026', status: 'published' };
   for (const id of [undefined, 'fixture']) {
     globalThis.fetch = async () => ({ ok: true, json: async () => ({ status: 'success', value: id ? article : [article] }) });
-    const response = { status(code) { this.code = code; return this; }, send(body) { this.body = body; }, setHeader() {} };
+    const headers = {};
+    const response = { status(code) { this.code = code; return this; }, send(body) { this.body = body; }, setHeader(k, v) { headers[k] = v; } };
     await journalHandler({ method: 'GET', query: { id } }, response);
-    assert.equal(response.code, 200); assert.ok(response.body.includes('Runtime story')); assert.ok(!response.body.includes('unsafe()'));
+    assert.equal(response.code, 200); assert.equal(headers['Cache-Control'], 'public, s-maxage=300, stale-while-revalidate=86400'); assert.ok(response.body.includes('Runtime story')); assert.ok(!response.body.includes('unsafe()'));
     const initial = initialData(response.body, id ? `/blog/${id}` : '/blog');
     assert.equal(id ? initial.article.contentHtml : initial.posts[0].title, id ? '<p>Readable article</p>' : 'Runtime story');
     results.push({ name: id ? 'article' : 'journal', status: response.code });
@@ -108,7 +112,7 @@ try {
     };
     const headers={};const response={status(code){this.code=code;return this;},send(body){this.body=body;},setHeader(k,v){headers[k]=v;}};
     await collectionHandler({method:'GET',query:{id:'kids'}},response);
-    assert.equal(response.code,expected);assert.equal(headers['Cache-Control'],'no-store');
+    assert.equal(response.code,expected);assert.equal(headers['Cache-Control'],expected===200?'public, s-maxage=60, stale-while-revalidate=300':'no-store');
     if(expected===200) assert.deepEqual(initialData(response.body,'/collection/kids').kids,preview);
     else {assert.equal(headers['X-Robots-Tag'],'noindex');assert.ok(!response.body.includes('lm-public-initial-data'));}
     results.push({name,status:response.code});

@@ -48,6 +48,8 @@ try {
         route: route.id,
         device: device.name,
         status: null,
+        cacheControl: null,
+        setCookie: false,
         sameUrl: false,
         healthy: false,
         commands: 0,
@@ -87,6 +89,8 @@ try {
         result.stage = 'navigation';
         const response = await page.goto(url, { waitUntil: 'networkidle2', timeout: 45000 });
         result.status = response?.status() ?? null;
+        result.cacheControl = response?.headers()?.['cache-control'] ?? null;
+        result.setCookie = Boolean(response?.headers()?.['set-cookie']);
         result.sameUrl = page.url() === url;
         result.stage = 'readiness';
         await page.waitForSelector(route.readySelector, { visible: true, timeout: 20000 });
