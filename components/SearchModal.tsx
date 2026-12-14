@@ -34,6 +34,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onPro
     }, [normalizedSearchTerm]);
     const readiness = useRecoverableQuery(api.publicSearch.status, isOpen ? {} : 'skip');
     const unified = readiness.data?.ready === true;
+    const stockFilterUnavailable = readiness.data?.ready === false;
     const search = useRecoverableQuery(
         api.products.searchStorefront,
         isOpen && !unified && debouncedSearchTerm.length >= 2
@@ -115,32 +116,38 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onPro
                         </button>
                     )}
                 </div>
-                <label
-                    className={`mx-auto mt-3 flex min-h-11 max-w-2xl items-center gap-3 text-sm ${
-                        unified ? 'cursor-pointer text-cream' : 'cursor-not-allowed text-muted-cream'
-                    }`}
-                >
-                    <input
-                        type="checkbox"
-                        checked={unified && inStockOnly}
-                        disabled={!unified}
-                        aria-describedby={!unified ? stockFilterNoteId : undefined}
-                        onChange={(event) => setInStockOnly(event.target.checked)}
-                        className="h-4 w-4 accent-[#D6B99C] disabled:opacity-50"
-                    />
-                    <span>
-                        In Stock Only{' '}
-                        {unified ? (
-                            <span className="text-xs text-muted-cream">
-                                (filters loaded results to orderable items)
-                            </span>
-                        ) : (
-                            <span id={stockFilterNoteId} className="text-xs text-muted-cream">
-                                (Stock filter available shortly)
-                            </span>
-                        )}
-                    </span>
-                </label>
+                <div className="mx-auto mt-3 flex min-h-11 max-w-2xl flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    <label
+                        className={`inline-flex min-h-11 items-center gap-3 ${
+                            unified ? 'cursor-pointer text-cream' : 'cursor-not-allowed text-muted-cream'
+                        }`}
+                    >
+                        <input
+                            type="checkbox"
+                            checked={unified && inStockOnly}
+                            disabled={!unified}
+                            aria-describedby={stockFilterUnavailable ? stockFilterNoteId : undefined}
+                            onChange={(event) => setInStockOnly(event.target.checked)}
+                            className="h-4 w-4 accent-[#D6B99C] disabled:opacity-50"
+                        />
+                        <span>
+                            In Stock Only
+                            {unified && (
+                                <>
+                                    {' '}
+                                    <span className="text-xs text-muted-cream">
+                                        (filters loaded results to orderable items)
+                                    </span>
+                                </>
+                            )}
+                        </span>
+                    </label>
+                    {stockFilterUnavailable && (
+                        <span id={stockFilterNoteId} className="text-xs text-muted-cream">
+                            (Stock filter available shortly)
+                        </span>
+                    )}
+                </div>
             </div>
 
             {/* Results */}

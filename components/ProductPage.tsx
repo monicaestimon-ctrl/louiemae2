@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import { Check, Link2, Minus, Plus, Share2 } from 'lucide-react';
 import { useStorefrontProductDetail } from './useStorefrontProductDetail';
 import { VariantSelector, NO_IMAGE_KEY } from './VariantSelector';
+import { isPlanningOnlyZuo } from '../lib/planningOnlyZuo';
 import { AddToCartButton } from './cart/AddToCartButton';
 import { ProductGallery } from './ProductGallery';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -148,12 +149,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
   const heading = useRef<globalThis.HTMLHeadingElement>(null);
   const requested = product?.variants?.find((option) => option.id === variantId);
   const inStockVariants = product?.variants?.filter((option) => option.inStock) ?? [];
-  const planningOnlyZuo = Boolean(
-    product?.fulfillmentProvider === 'zuo' &&
-      !product.inStock &&
-      product.variants?.length &&
-      !inStockVariants.length
-  );
+  const planningOnlyZuo = isPlanningOnlyZuo(product);
   const selectableVariants = planningOnlyZuo ? (product?.variants ?? []) : inStockVariants;
   const groupSelectable = imageGroup
     ? selectableVariants.filter((option) => (option.image || NO_IMAGE_KEY) === imageGroup)

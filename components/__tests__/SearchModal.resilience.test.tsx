@@ -1,11 +1,27 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getFunctionName, type FunctionReference } from 'convex/server';
 import { Modal } from '../Modal';
 import { SearchModal } from '../SearchModal';
-const state = vi.hoisted(() => ({ result: undefined as unknown }));
-vi.mock('convex/react', () => ({ useQueries: () => ({ result: state.result }) }));
-beforeEach(() => { state.result = undefined; vi.useFakeTimers(); });
+const state = vi.hoisted(() => ({
+  readiness: undefined as unknown,
+  result: undefined as unknown,
+}));
+vi.mock('convex/react', () => ({
+  useQueries: (queries: Record<string, { query: FunctionReference<'query'> }>) => {
+    const query = queries.result?.query;
+    if (!query) return {};
+    return {
+      result: getFunctionName(query) === 'publicSearch:status' ? state.readiness : state.result,
+    };
+  },
+}));
+beforeEach(() => {
+  state.readiness = undefined;
+  state.result = undefined;
+  vi.useFakeTimers();
+});
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it('keeps the shell and search text through failure and recovers without showing false empty results', () => {
@@ -73,7 +89,16 @@ it('disables In Stock Only in fallback mode with a short note, renders real toSt
   ];
   const view = render(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
   expect(screen.getByRole('link', { name: 'New Arrivals' })).toHaveAttribute('href', '/#new-arrivals');
-  const stockFilter = screen.getByRole('checkbox', { name: /In Stock Only/ });
+  // While readiness is loading, keep checkbox disabled without showing the fallback note.
+  const loadingStockFilter = screen.getByRole('checkbox', { name: 'In Stock Only' });
+  expect(loadingStockFilter).toBeDisabled();
+  expect(loadingStockFilter).not.toHaveAttribute('aria-describedby');
+  expect(screen.queryByText(/Stock filter available shortly/)).toBeNull();
+
+  // Once readiness loads as not ready, show the note outside the label so it is announced once.
+  state.readiness = { ready: false };
+  view.rerender(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
+  const stockFilter = screen.getByRole('checkbox', { name: 'In Stock Only' });
   expect(stockFilter).toBeDisabled();
   expect(stockFilter).toHaveAccessibleDescription(/Stock filter available shortly/);
 
@@ -89,7 +114,7 @@ it('disables In Stock Only in fallback mode with a short note, renders real toSt
   expect(screen.getByRole('link', { name: 'Furniture' })).toBeInTheDocument();
 
   // When unified search is ready, In Stock Only becomes enabled.
-  state.result = { ready: true };
+  state.readiness = { ready: true };
   view.rerender(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
   expect(screen.getByRole('checkbox', { name: /In Stock Only/ })).toBeEnabled();
 });

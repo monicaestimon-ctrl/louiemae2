@@ -3,6 +3,7 @@ import { ArrowRight, X } from 'lucide-react';
 import type { ProductVariant } from '../types';
 import { useStorefrontProductDetail } from './useStorefrontProductDetail';
 import { VariantSelector, NO_IMAGE_KEY } from './VariantSelector';
+import { isPlanningOnlyZuo } from '../lib/planningOnlyZuo';
 import { AddToCartButton } from './cart/AddToCartButton';
 import { ProductGallery } from './ProductGallery';
 import ProductDeliveryEstimate from './delivery/ProductDeliveryEstimate';
@@ -29,11 +30,13 @@ export default function ProductQuickView({
   const [selectedVariantId, setSelectedVariantId] = useState<string | undefined>(initialVariantId);
   const [activeImageGroupKey, setActiveImageGroupKey] = useState<string | null>(null);
   // Price/stock changes and deleted options must not leave a stale cart selection.
+  const planningOnlyZuo = isPlanningOnlyZuo(product);
   const selectedVariant =
     product?.variants?.length === 1
       ? product.variants[0]
       : product?.variants?.find(
-          (variant) => variant.id === selectedVariantId && variant.inStock !== false
+          (variant) =>
+            variant.id === selectedVariantId && (planningOnlyZuo || variant.inStock !== false)
         );
   const price = (product?.price ?? 0) + (selectedVariant?.priceAdjustment ?? 0);
   const confirmedByTeam = product?.variants?.some((option) => option.id.startsWith('trendsi-'));
@@ -121,6 +124,7 @@ export default function ProductQuickView({
                   variants={product.variants!}
                   selectedVariant={selectedVariant}
                   activeImageGroupKey={activeImageGroupKey}
+                  allowPlanningSelection={planningOnlyZuo}
                   onSelectVariant={(variant: ProductVariant | undefined) =>
                     setSelectedVariantId(variant?.id)
                   }
@@ -155,7 +159,9 @@ export default function ProductQuickView({
                   variantId={selectedVariant?.id}
                   disabledMessage={
                     !selectedVariant
-                      ? 'Select an available option to estimate delivery.'
+                      ? planningOnlyZuo
+                        ? 'Select an option to estimate delivery.'
+                        : 'Select an available option to estimate delivery.'
                       : undefined
                   }
                 />

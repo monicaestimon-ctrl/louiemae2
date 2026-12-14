@@ -19,7 +19,13 @@ vi.mock('../useStorefrontProductDetail', () => ({
   }),
 }));
 vi.mock('../delivery/ProductDeliveryEstimate', () => ({
-  default: () => <p>Delivery estimate fixture</p>,
+  default: ({
+    variantId,
+    disabledMessage,
+  }: {
+    variantId?: string;
+    disabledMessage?: string;
+  }) => <p>{disabledMessage ?? `Delivery estimate fixture: ${variantId ?? 'none'}`}</p>,
 }));
 function CartReadout() {
   const { items } = useCart();
@@ -159,4 +165,60 @@ it('honors an initial collection variant without enabling an unavailable one', (
     </CartProvider>
   );
   expect(screen.getByRole('button', { name: 'Select Option First' })).toBeDisabled();
+});
+
+it('allows selecting planning-only Zuo variants in Quick View for delivery estimates while keeping Add to Cart gated', () => {
+  fixture.product = {
+    ...product(),
+    inStock: false,
+    fulfillmentProvider: 'zuo',
+    variants: [
+      { id: 'plan-1', name: 'Natural', inStock: false, quantityRules: { minimum: 2, increment: 2 }, priceAdjustment: 0 },
+      { id: 'plan-2', name: 'Walnut', inStock: false, quantityRules: { minimum: 2, increment: 2 }, priceAdjustment: 25 },
+    ],
+  };
+  const close = vi.fn();
+  const view = render(
+    <CartProvider>
+      <ProductQuickView productId="fixture" onClose={close} />
+      <CartReadout />
+    </CartProvider>
+  );
+  expect(screen.getByText('Select an option to estimate delivery.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Out of Stock' })).toBeDisabled();
+  const natural = screen.getByRole('button', { name: 'Natural' });
+  const walnut = screen.getByRole('button', { name: 'Walnut' });
+  expect(natural).toBeEnabled();
+  expect(walnut).toBeEnabled();
+  expect(walnut).toHaveAccessibleDescription(/Planning only/i);
+
+  fireEvent.click(walnut);
+  expect(walnut).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('$125')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'View Full Details' })).toHaveAttribute(
+    'href',
+    '/products/fixture?variant=plan-2'
+  );
+  expect(screen.getByText('Delivery estimate fixture: plan-2')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Out of Stock' })).toBeDisabled();
+  expect(screen.getByTestId('cart')).toHaveTextContent('');
+
+  // Non-Zuo out-of-stock listings keep options disabled.
+  fixture.product = {
+    ...product(),
+    inStock: false,
+    fulfillmentProvider: 'ashcroft',
+    variants: [
+      { id: 'ash-1', name: 'Natural', inStock: false, priceAdjustment: 0 },
+      { id: 'ash-2', name: 'Walnut', inStock: false, priceAdjustment: 25 },
+    ],
+  };
+  view.rerender(
+    <CartProvider>
+      <ProductQuickView productId="fixture" onClose={close} />
+      <CartReadout />
+    </CartProvider>
+  );
+  expect(screen.getByRole('button', { name: 'Natural' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Walnut' })).toBeDisabled();
 });
