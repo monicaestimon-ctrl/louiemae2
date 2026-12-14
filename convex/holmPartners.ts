@@ -85,11 +85,11 @@ export async function insertClick(
 }
 
 export const recordClick = mutation({
-  args: { refCode: v.string(), channel: v.string(), target: v.string(), visitorId: v.string(), userAgent: v.optional(v.string()) },
+  args: { refCode: v.string(), channel: v.string(), target: v.string(), visitorId: v.string(), userAgent: v.optional(v.string()), consent: v.optional(v.union(v.literal('granted'), v.literal('denied'), v.literal('unknown'))), referrerOrigin: v.optional(v.string()), landingPath: v.optional(v.string()) },
   handler: async (ctx, a) => {
-    const ok = await insertClick(ctx, a);
+    const ok = await insertClick(ctx, { refCode: a.refCode, channel: a.channel, target: a.target, visitorId: a.visitorId });
     // v2 (S27): the same visit also becomes an opaque, rate-protected click record.
-    if (ok && flag('ATTRIBUTION_V2_ENABLED')) await recordClickCore(ctx, { refCode: a.refCode, visitorKey: a.visitorId, userAgent: a.userAgent ?? 'browser', consent: 'unknown' });
+    if (ok && flag('ATTRIBUTION_V2_ENABLED')) await recordClickCore(ctx, { refCode: a.refCode, visitorKey: a.visitorId, userAgent: a.userAgent ?? 'browser', consent: a.consent ?? 'unknown', ...(a.referrerOrigin ? { referrerOrigin: a.referrerOrigin } : {}), ...(a.landingPath ? { landingPath: a.landingPath } : {}) });
     return ok;
   },
 });

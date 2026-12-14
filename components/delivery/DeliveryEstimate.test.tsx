@@ -1,6 +1,6 @@
 vi.mock('./useDeliveryRequest', () => ({
   useDeliveryRequest: (operation: string) =>
-    operation === 'estimate' ? mock.estimate : mock.request,
+    operation !== 'quote' ? mock.estimate : mock.request,
 }));
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -12,6 +12,7 @@ const mock = vi.hoisted(() => ({
   estimate: vi.fn(),
   request: vi.fn(),
   enabled: true,
+  planning: false,
   missing: false,
   projectQuote: false,
   pending: false,
@@ -26,6 +27,7 @@ vi.mock('convex/react', () => ({
         ? mock.missing
           ? null
           : {
+              planning: mock.planning,
               piecesPerPack: 2,
               minimumPacks: 3,
               incrementPacks: 2,
@@ -45,7 +47,8 @@ vi.mock('convex/react', () => ({
               : mock.missing
                 ? null
                 : {
-                    piecesPerPack: 2,
+                    planning: mock.planning,
+              piecesPerPack: 2,
                     minimumPacks: 3,
                     incrementPacks: 2,
                     requiresProjectQuote: mock.projectQuote,
@@ -60,6 +63,7 @@ beforeEach(() => {
   mock.estimate.mockReset();
   mock.request.mockReset();
   mock.enabled = true;
+  mock.planning = false;
   mock.missing = false;
   mock.projectQuote = false;
   mock.pending = false;
@@ -74,6 +78,15 @@ const response = (amount: number) => ({
   expiresAt: Date.now() + 60000,
 });
 describe('shared delivery product UI', () => {
+  it('labels Zuo planning as nonpayable and uses its independent estimate route', async () => {
+    mock.planning = true;
+    mock.estimate.mockResolvedValue(response(5999));
+    render(<ProductDeliveryEstimate productId="p" variantId="v" />);
+    fireEvent.change(screen.getByLabelText('ZIP code'), { target: { value: '95206' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Estimate delivery' }));
+    await screen.findByText('Curbside delivery: $59.99');
+    expect(screen.getByText(/this estimate cannot be used for payment/)).toBeInTheDocument();
+  });
   it('bounds pending availability without enabling an unverified estimate and supports retry', () => {
     vi.useFakeTimers();
     mock.pending = true;
@@ -291,4 +304,66 @@ it('allows retry after a failed estimate without retaining a stale submission lo
   fireEvent.submit(form);
   await screen.findByText('Curbside delivery: $59.99');
   expect(mock.estimate).toHaveBeenCalledTimes(2);
+});
+
+it('automatically recalculates selected quantity while preserving ZIP and ignoring stale results', async () => {
+  vi.useFakeTimers();
+  let resolveOld!: (value: unknown) => void;
+  mock.estimate
+    .mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveOld = r;
+        })
+    )
+    .mockResolvedValueOnce(response(8999));
+  const view = render(<ProductDeliveryEstimate productId="p" variantId="v" selectedPacks={5} />);
+  fireEvent.change(screen.getByLabelText('ZIP code'), { target: { value: '95206' } });
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(mock.estimate).toHaveBeenCalledTimes(1);
+  view.rerender(<ProductDeliveryEstimate productId="p" variantId="v" selectedPacks={7} />);
+  expect(screen.getByLabelText('ZIP code')).toHaveValue('95206');
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(mock.estimate.mock.calls[1][0].lines[0].packs).toBe(7);
+  await act(async () => resolveOld(response(5999)));
+  expect(screen.getByText('Curbside delivery: $89.99')).toBeInTheDocument();
+});
+
+it('debounces ZIP edits and does not repeat a completed manual request', async () => {
+  vi.useFakeTimers();
+  mock.estimate.mockResolvedValue(response(5999));
+  render(<ProductDeliveryEstimate productId="p" variantId="v" />);
+  fireEvent.change(screen.getByLabelText('ZIP code'), { target: { value: '9520' } });
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(mock.estimate).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('ZIP code'), { target: { value: '95206' } });
+  fireEvent.submit(screen.getByRole('form', { name: 'Estimate delivery' }));
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(mock.estimate).toHaveBeenCalledTimes(1);
+});
+
+it('does not automatically request an invalid selected pack quantity', async () => {
+  vi.useFakeTimers();
+  render(<ProductDeliveryEstimate productId="p" variantId="v" selectedPacks={4} />);
+  fireEvent.change(screen.getByLabelText('ZIP code'), { target: { value: '95206' } });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(mock.estimate).not.toHaveBeenCalled();
+});
+
+it('keeps focus after an automatic failure and waits for a manual retry', async () => {
+  vi.useFakeTimers();
+  mock.estimate
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce(response(5999));
+  render(<ProductDeliveryEstimate productId="p" variantId="v" />);
+  const zip = screen.getByLabelText('ZIP code');
+  zip.focus();
+  fireEvent.change(zip, { target: { value: '95206' } });
+  await act(async () => vi.advanceTimersByTimeAsync(600));
+  expect(zip).toHaveFocus();
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(mock.estimate).toHaveBeenCalledTimes(1);
+  fireEvent.submit(screen.getByRole('form', { name: 'Estimate delivery' }));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Curbside delivery: $59.99')).toBeInTheDocument();
 });

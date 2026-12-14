@@ -44,6 +44,27 @@ describe('typed board picker', () => {
     expect(opener).toHaveFocus();
     expect(boards[0].pins[0].vid).toBe('oak');
   });
+  it('marks boards that already hold this exact variant and removes it with Undo', () => {
+    const saved = [
+      { id: 'b1', title: 'Living room', pins: [{ pid: 42, lid: 'selected-source', vid: 'walnut' }] },
+      { id: 'b2', title: 'Kitchen', pins: [{ pid: 42, lid: 'selected-source', vid: 'oak' }] },
+    ];
+    const undo = vi.fn();
+    const onUnsave = vi.fn(() => undo);
+    const props = setup({ boards: saved, onUnsave });
+    const living = screen.getByRole('button', { name: /Living room/ });
+    expect(living).toHaveAttribute('aria-pressed', 'true');
+    expect(living).toHaveTextContent('Saved · Remove');
+    expect(screen.getByRole('button', { name: /Kitchen/ })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(living);
+    expect(onUnsave).toHaveBeenCalledExactlyOnceWith(selected, 'b1');
+    expect(props.onSave).not.toHaveBeenCalled();
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Removed from Living room.');
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(undo).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
   it('filters boards without losing saved references', () => {
     setup();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'SECRET' } });

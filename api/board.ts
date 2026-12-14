@@ -12,22 +12,26 @@ type Board = { title: string; mode: 'shop' | 'presentation'; by: string; product
 
 async function loadBoard(slug: string): Promise<Board | null> {
   const url = process.env.VITE_CONVEX_URL || process.env.CONVEX_URL;
-  if (!url) return null;
-  try {
+  if (!url) throw new Error('Board service unavailable');
     const r = await fetch(`${url.replace(/\/$/, '')}/api/query`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: 'holmSync:sharedBoard', args: { slug }, format: 'json' }),
+      signal: globalThis.AbortSignal.timeout(5000),
     });
-    if (!r.ok) return null;
+    if (!r.ok) throw new Error('Board service unavailable');
     const body = (await r.json()) as { status: string; value?: Board | null };
-    return body.status === 'success' ? (body.value ?? null) : null;
-  } catch {
-    return null;
-  }
+    if (body.status !== 'success' || body.value === undefined) throw new Error('Board service unavailable');
+    return body.value;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.setHeader('Allow', 'GET, HEAD');
+    return res.status(405).send('Method not allowed');
+  }
   const slug = String(req.query.slug || '').toLowerCase();
   const raw = String(req.query.c || 'link').toLowerCase();
   const channel = CHANNELS.includes(raw) ? raw : 'link';
@@ -36,8 +40,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.setHeader('Cache-Control', 'no-store');
     return res.redirect(307, '/trade');
   }
-  const board = await loadBoard(slug);
   const target = `/trade?c=${channel}#b/${slug}`;
+  const recovery = (message: string) => `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>House of Louie Mae</title></head><body><main><h1>House of Louie Mae</h1><p>${esc(message)}</p><p><a href="${esc(target)}">Open the board</a> &middot; <a href="/trade">Visit House of Louie Mae</a></p></main></body></html>`;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  let board: Board | null;
+  try { board = await loadBoard(slug); }
+  catch {
+    res.setHeader('X-Robots-Tag', 'noindex');
+    res.setHeader('Retry-After', '60');
+    return res.status(503).send(req.method === 'HEAD' ? '' : recovery('This board is temporarily unavailable. Please try again.'));
+  }
+  if (!board) {
+    res.setHeader('X-Robots-Tag', 'noindex');
+    return res.status(404).send(req.method === 'HEAD' ? '' : recovery('This board could not be found.'));
+  }
   const n = board?.productIds.length ?? 0;
   const title = board ? `${board.title} · House of Louie Mae` : 'A board on House of Louie Mae';
   const description = board
@@ -73,5 +89,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Re-sharing updates a board in place, so previews stay fresh: a minute at the edge, then revalidate.
   res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=600');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.status(board ? 200 : 404).send(html);
+  res.status(200).send(req.method === 'HEAD' ? '' : html);
 }

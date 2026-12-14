@@ -66,7 +66,11 @@ function Receipt() {
             ? 'Refund recorded'
             : unavailable
               ? 'Order access needed'
-              : 'Checking your order'}
+              : receipt?.state === 'not_completed'
+                ? 'Checkout not completed'
+                : receipt?.state === 'review_required'
+                  ? 'Payment needs review'
+                  : 'Checking your order'}
       </h1>
       <div aria-live="polite" role="status" className="space-y-4">
         {unavailable ? (
@@ -150,6 +154,9 @@ function Receipt() {
                 {order.shipments.map((group) => (
                   <section key={group.label} className="border-t pt-3">
                     <h3>{group.label}</h3>
+                    {order.shipments.length > 1 && typeof group.deliveryMinor === 'number' && (
+                      <p>Delivery share: {money(group.deliveryMinor)}</p>
+                    )}
                     {group.items.map((item, i) => (
                       <p key={i}>
                         {item.name} · {item.pieces} pieces · {item.status.replaceAll('_', ' ')}

@@ -805,3 +805,83 @@ Status: in progress: 06-release-checklist.md lists the owner actions; activation
 8. Any money-moving function whose verification is unauthorized or incomplete stays disabled, and the unmet gate is reported.
 
 **Exit criteria.** The definition of done in 05 §5.
+
+### S27/S28 follow-up: historical basket rates
+
+Generic retail links and other products in an attributed basket resolve the exact approved commission schedule recorded on the winning click, including a retired version. They use the SKU exception effective at the click and reconstruct audited category changes. A linked product retains its original product-rate snapshot. The applied rate remains the higher of the protected rate and the current eligible rate. Earlier click and attribution records are not rewritten.
+
+Exception schedules require exactly one entry for every tier. Future versions cannot hide the current exception; backdated/out-of-order writes, overlapping effective periods, incomplete schedules and missing or oversized history require review. Millisecond-equal schedule retirement retains the recorded click version; an ambiguous category transition at the exact click timestamp requires review.
+
+This closes the historical-rate calculation gap found during the release audit. It does not certify SKU economics, activate program flags or substitute for authenticated production acceptance. Interval-aware commission reserves and supplier-specific qualification remain separate audit work.
+
+### S27 follow-up: complete latest-click and account association
+
+Visitor and account lookups use descending eligible/time/click-ID indexes. Each source returns its proven latest valid click; an exhausted 200-row invalid prefix requires review rather than silently dropping attribution. The pure selector independently enforces exactly 30 days even if an older row contains a longer expiry. Configuration proposals, approvals and attribution reads reject unsupported window and attribution modes.
+
+Both retail and HOLM connect existing browser visits when the account signs in. The shared hook never creates a visitor identifier solely for association, honors denied consent, and passes unknown consent to the server's explicit policy. Each 50-row page checks the authenticated account, cutoff, expiry and prior ownership. Continuations use a stable index so assigning a user cannot skip later rows. The client yields after 20 pages, resumes larger histories after one minute, and cancels on sign-out/unmount. Rejected requests leave shopping usable and retry only on a later focus or storage event. Existing other-account ownership is never overwritten.
+
+These mechanics do not activate attribution or program flags, grant consent, or prove a real payment/commission lifecycle. The production rollout gates still apply.
+
+### S12/S27 follow-up: interval-aware commission reserve
+
+Delivery and SKU economics use the same current maximum commission reserve for direct and referred retail orders. A complete visible SKU exception replaces the category schedule during its effective period; it is not added to the category maximum. The reserve also covers the rates from still-valid eligible basket visits, including retired schedules and audited category changes. An expired visit cannot extend protection past exactly 30 days, even when its stored expiry is longer. No click history is invented before the first actual protected visit or before schedule approval.
+
+The service finds the earliest valid visit through an eligible/time index, then evaluates schedule, exception and category transition boundaries through the current time. At a millisecond-equal transition it conservatively funds either possible already-snapshotted product rate. Future approved schedule and exception boundaries shorten estimate validity. Category history uses an action-specific index so unrelated product audits cannot hide it. Unknown, overlapping, incomplete, missing or oversized required history produces a review error, never a silently reduced commission. A disabled referral product remains ineligible for new commission calculations; this service does not rewrite existing order snapshots or earned obligations.
+
+This change does not change approved merchandise prices, enable referrals, activate checkout, or qualify supplier evidence. Supplier-specific cost qualification and the Ashcroft trade adapter remain following phases.
+
+### S10/S12/S15 follow-up: current Zuo offer qualification
+
+The common Zuo sellability gate recomputes approved merchandise economics for publication, purchase, delivery estimates and new referral links. Clearing stored holds cannot bypass a current cost increase or a higher protected commission reserve. The pure calculation service is separate from hold writers, so these reads do not mutate catalog records or earned obligations.
+
+Cost records must belong to the exact variant, be current USD amounts with valid verification dates, have positive wholesale and nonnegative whole-cent expenses, and preserve a valid pack basis. A precise supplier cost must agree with its stored cents under either supported historical rounding convention (half-up or ceiling). Unknown expenses remain unknown. Current MAP, freshness and conflicts are checked before pricing. The assigned margin policy must match its restricted cohort; documented exceptions retain an explicit document reference. Missing exception documentation requires review rather than reconstructing authority from an arbitrary note.
+
+Only an approved price for the exact variant, channel and effective window establishes a payable offer. Simulation may show a candidate minimum, explicitly marked unapproved, but that candidate cannot enable referrals or satisfy channel approval. Missing retail approval does not block an independently approved, funded trade offer; all other applicable holds remain enforced. Price approval cannot supersede another variant's or channel's price through a corrupt pointer. Current trade prices fund their own cost and margin without a retail-referral commission; referral-enabled retail qualification funds the applicable maximum and its delivery allowance. Explicitly disabled referrals allow a funded direct-sale offer without reserving an unused commission, but never allow new referral links or silently qualify the SKU. Failed recomputation preserves the existing eligibility decision and commission requirement; it never silently opts the SKU out. Enabling referrals records one strict qualification in the same transaction, and any failure aborts eligibility and success-audit writes. Unknown eligibility still requires review.
+
+This phase protects the existing Zuo paths. It does not apply Zuo assumptions to Ashcroft, activate supplier checkout flags, approve missing evidence or finish the separate Ashcroft authenticated trade adapter.
+
+
+### Ashcroft foundation: canonical identities and selling-unit cost basis
+
+`catAshcroft.preview` pages through published retail listings one at a time, with a maximum of 20 variants per listing; oversized listings are explicitly reported for a scoped review. It checks retail/House SKU agreement and canonical product/legacy-variant ownership. Save the cursor and continue through empty pages until `isDone`. Review each ready row and commit 1–20 exact product/variant/fingerprint rows using the deployment-admin `catAshcroft.commit`; changed source rejects the transaction. Retries reuse the identity. The migration does not copy old prices, approve expenses, invent stock, publish listings or rewrite orders.
+
+The same identity validation runs when delivery resolves an Ashcroft item. New identities have unknown availability and cost/manual-review holds. Existing Ashcroft retail availability still comes from its independently dated supplier feed. Paid-order exception recovery requires fresh operator confirmation and the supplier listing check; unknown identity metadata cannot masquerade as stock evidence, and explicit out-of-stock/discontinued states still block recovery.
+
+Cost revisions record `wholesaleUnitBasis`: Zuo uses `piece` (including legacy omitted-basis records); Ashcroft requires explicit `selling_unit`. A two-chair set sold as one unit has one wholesale charge. Ashcroft's physical contents are not inferred from the legacy mirror's one-unit quantity. Its MAP must be recorded per selling unit. The finance form and source observations preserve these labels; unverified costs remain unverified. Existing Ashcroft per-piece MAP is cleared for a new selling-unit entry, and wholesale with incompatible or unconfirmed unit basis is not carried forward. Already confirmed selling-unit amounts remain unchanged. Zuo qualification rejects selling-unit costs rather than multiplying an incompatible number by pack contents.
+
+This foundation does not activate Ashcroft trade checkout. Supplier-specific economics, approved actual trade prices, policy versions, project floors, estimate dependency binding and production qualification remain the next integration phase.
+
+### Ashcroft estimate evidence binding
+
+V2 Ashcroft estimates now require the dated independent inventory feed, bind its source identity and SKU quantity to the resolved line, and expire no later than the feed in both supplier-only and mixed carts. Selling-unit order minimums/increments are enforced. Lighting resolves to décor in new transaction snapshots; unknown categories require review. The retained customer delivery formula remains unchanged. See [implementation and acceptance details](../delivery-ashcroft-inventory-binding.md). Supplier-specific economics, actual approved trade prices and activation remain incomplete.
+
+### Ashcroft selling-unit economics and approved-price qualification
+
+The supplier-specific simulator and approval service now use independently approved Ashcroft assumptions, exact selling-unit costs, retained per-item freight/customer-delivery funding, documented margin policy and protected retail commission reserve. Actual trade offers carry no referral commission and respect the approved base-discount cap; project reductions remain separately authorized. Simulation candidates cannot qualify a sale. Cost observations are scoped separately from stock history so inventory updates cannot hide wholesale/MAP conflicts. Scenario and price records preserve the supplier engine and selling-unit basis.
+
+See [calculation, evidence requirements and remaining integration](../ashcroft-economics-qualification.md). This phase does not install production pricing settings, approve unknown expenses, change legacy prices, publish canonical Ashcroft offers or enable trade checkout. Publication provenance, inventory reservations and basket/credit/tax revalidation follow before activation.
+
+### Ashcroft inventory reservations and paid obligations
+
+V2 estimates and checkout now deduct internal Ashcroft selling-unit commitments from the independently dated supplier feed. New holds retain their supplier SKU, selling-unit basis and feed ID. Payment revalidates both source and hold; failed stock validation preserves a paid exception and its obligation without initiating supplier fulfillment. Feed refresh alone never releases paid demand. Explicit supplier-allocation reconciliation requires a current newer feed, full acknowledged handoff, approver confirmation and an audit record. The admin panel uses selling-unit labels and rejects stale source selections. See [implementation and acceptance details](../ashcroft-inventory-reservations.md).
+
+This is an inventory prerequisite, not activation: legacy retail checkout, canonical publication, final approved-price provenance and Ashcroft trade enablement remain separate integration gates.
+
+### Ashcroft approved offer integration
+
+Explicit final-price publication now preserves legacy public IDs while routing qualified Ashcroft retail/HOLM offers through supplier-specific economics, inventory and v2 checkout. Saved carts review checkout-mode changes; old endpoints cannot bypass the new route. Independent delivery funding is checked after project reductions, credits and tax processing, and publication rollback preserves pricing provenance. See [scope, acceptance and remaining activation gates](../ashcroft-approved-checkout.md). Production evidence/configuration and permitted payment acceptance remain separate.
+
+
+### Finance workflow: reviewed SKU pricing and referral decisions
+
+The finance diagnostics selector now opens a dedicated pricing review alongside cost evidence. Approvers can assign eligible documented policies, save exact final retail/trade prices, enable only funded referrals and create visible four-tier product exceptions. Fingerprint-bound submissions reject stale evidence or terms; reactive forms freeze until refreshed. Prices remain distinct from published snapshots, and supplier-specific qualification is required for both Zuo and Ashcroft. Legacy Ashcroft base listings cannot generate new v2 referral links merely through a canonical price approval. See [review workflow and acceptance](../sku-pricing-approval.md). This does not approve missing production evidence or activate checkout/program flags.
+
+
+### Approved Ashcroft checkout lifecycle and calculator linkage
+
+Synthetic lifecycle verification now covers approved-price intents, selling-unit commitments, payment replay, frozen paid terms and mixed supplier children. The HOLM calculator accepts eligible legacy option IDs through the approved Ashcroft adapter, uses actual approved channel prices and the shared project tier, and keeps identical option IDs on different products independent. See [lifecycle acceptance and production limits](../ashcroft-approved-checkout.md). No production financial transaction, supplier transmission or evidence approval is implied.
+
+
+### Ledger migration integrity
+
+Financial page commits now require the exact reviewed dry-run source hash. Credit openings retain immutable source provenance and reconcile active holds plus native event projections. Complete read-only parity covers credit-only users and missing legacy owners, reports every page and explicit diagnostic limits, and never certifies a truncated prefix. Legacy commission sync handles refund/restoration cycles using all linked effects and transition-specific keys while preserving earned terms and paid amounts. See [financial migration review and cutover rules](06-release-checklist.md#financial-migration-review-and-integrity). Production financial migration and payout execution remain separate controlled gates.

@@ -1,4 +1,5 @@
-/* global document, window, location, localStorage, URL */
+import { EDITOR_ONLY_SELECTOR, editorStylesLoaded, editorStylesWithChunk, readHolmStyles } from './holm-css.mjs';
+/* global document, window, location, localStorage, URL, getComputedStyle */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import axe from 'axe-core';
@@ -11,7 +12,7 @@ const css = assets.find((file) => /^trade-.*\.css$/.test(file));
 assert.ok(css, 'Missing trade stylesheet. Run npm run build first.');
 const stubs = {
   auth: `export const useAuthActions=()=>({signIn:async()=>{throw Error('No auth permitted')},signOut:async()=>{throw Error('No auth permitted')}});export const useAuthToken=()=>null;`,
-  convex: `import{getFunctionName}from'convex/server';export const useQuery=(ref)=>getFunctionName(ref)==='holm:me'?{signedIn:true,verified:true,admin:false,tradeStatus:'approved',businessName:'',email:''}:getFunctionName(ref)==='holmSync:load'?window.fixtureRemote:getFunctionName(ref)==='holmSync:sharedBoard'?window.fixtureShared:undefined;export const useQueries=q=>Object.fromEntries(Object.entries(q).map(([k,v])=>[k,window.fixtureLookupPending?undefined:v.args.productIds?v.args.productIds.map(productId=>({productId,item:window.fixtureLookup?.id===productId?window.fixtureLookup:null})):{ready:true,items:v.args.legacyIds.map(legacyId=>({legacyId,status:'unavailable',item:null}))}]));export const useMutation=ref=>async()=>{if(getFunctionName(ref)==='holm:ensureProfile'||getFunctionName(ref)==='holmSync:save'||getFunctionName(ref)==='holmSync:boardOpened')return null;window.fixtureCommands=(window.fixtureCommands||0)+1;return new Promise((_,reject)=>{window.rejectFixtureQuote=()=>reject({data:{code:'RATE_LIMITED',message:'You have sent several requests. Please wait an hour before sending another.'}})})};export const usePaginatedQuery=()=>({results:[],status:'Exhausted',loadMore(){}});export const useAction=useMutation;export const useConvexAuth=()=>({isLoading:false,isAuthenticated:false});`,
+  convex: `import{getFunctionName}from'convex/server';import{useMemo}from'react';export const useQuery=(ref)=>getFunctionName(ref)==='holm:me'?{signedIn:true,verified:true,admin:false,tradeStatus:'approved',businessName:'',email:''}:getFunctionName(ref)==='holmSync:load'?window.fixtureRemote:getFunctionName(ref)==='holmSync:sharedBoard'?window.fixtureShared:undefined;export const useQueries=q=>Object.fromEntries(Object.entries(q).map(([k,v])=>[k,window.fixtureLookupPending?undefined:v.args.productIds?v.args.productIds.map(productId=>({productId,item:window.fixtureLookup?.id===productId?window.fixtureLookup:null})):{ready:true,items:v.args.legacyIds.map(legacyId=>({legacyId,status:'unavailable',item:null}))}]));export const useMutation=ref=>useMemo(()=>async()=>{if(getFunctionName(ref)==='prgAttribution:associateVisitor')return {associated:0,isDone:true,cursor:null,cutoff:null,userId:null};if(getFunctionName(ref)==='holm:ensureProfile'||getFunctionName(ref)==='holmSync:save'||getFunctionName(ref)==='holmSync:boardOpened')return null;window.fixtureCommands=(window.fixtureCommands||0)+1;return new Promise((_,reject)=>{window.rejectFixtureQuote=()=>reject({data:{code:'RATE_LIMITED',message:'You have sent several requests. Please wait an hour before sending another.'}})})},[getFunctionName(ref)]);export const usePaginatedQuery=()=>({results:[],status:'Exhausted',loadMore(){}});export const useAction=useMutation;export const useConvexAuth=()=>({isLoading:false,isAuthenticated:false});`,
 };
 const entry = `import React from'react';import{createRoot}from'react-dom/client';import{App,setProducts}from'./trade/app';import{holmLegacyId}from'./lib/holmProductIdentity';const image='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';const products=Array.from({length:24},(_,i)=>({id:i+1,lid:'fixture'+i,vid:'fixture'+i,variants:[],name:'Fixture '+(i+1),full:'Fixture '+(i+1),line:'Chair',type:'sofa',mat:'leather',tone:'#6B4A33',price:100,trade:80,seats:1,oos:false,note:'Fixture only',facts:'',img:image,imgs:[image],ar:1,sku:'FIXTURE',likes:0,widthCm:50,dimsCm:{w:50,d:50,h:50},dimsSource:'fixture',cutout:null,cutAR:null,model:null,modelLow:null,hangs:false,mountCm:null,minimum:1,increment:1,checkoutMode:'quote'}));if(window.fixtureHydrated){const source='saved-source';window.fixtureSavedPid=holmLegacyId(source);window.fixtureLookup={id:source,name:'Offpage Chair',description:'Verified fixture',category:'Chairs',images:[image],facts:'Overall dimensions (W x D x H): 50 x 50 x 80 cm',inStock:true,variants:[{id:'oak',name:'Oak',minimum:2,increment:2,retail:10000,trade:8000}]};localStorage.setItem('hol:tray',JSON.stringify({active:'offpage',projects:[{id:'offpage',name:'Offpage project',target:2,zones:['Main room'],items:[{pid:window.fixtureSavedPid,lid:source,vid:'oak',qty:2,zone:'Main room'}]}],later:[]}));}if(window.fixtureBoardHydrated){window.fixtureLookup.variants.unshift({id:'walnut',name:'Walnut',minimum:1,increment:1,retail:20000,trade:16000});localStorage.setItem('hol:boards',JSON.stringify([{id:'b1',title:'Verified saved board',sections:['Main'],pins:[{pid:window.fixtureSavedPid,lid:'saved-source',vid:'oak',sec:'Main'}]}]));if(window.fixtureTwoVariants){const boards=JSON.parse(localStorage.getItem('hol:boards'));boards[0].pins.push({pid:window.fixtureSavedPid,lid:'saved-source',vid:'walnut',sec:'Main'});localStorage.setItem('hol:boards',JSON.stringify(boards));}location.hash='board';}window.fixtureRefresh=()=>setProducts(products);setProducts(products);const root=createRoot(document.getElementById('root'));window.fixtureSetComplete=complete=>root.render(<App catalogComplete={complete}/>);window.fixtureSetComplete(true);`;
 const bundle = await build({
@@ -26,6 +27,7 @@ const bundle = await build({
     'import.meta.url': '"http://fixture.invalid/module.js"',
   },
   plugins: [
+    editorStylesWithChunk,
     {
       name: 'fixture',
       setup(b) {
@@ -89,9 +91,11 @@ try {
   await page.addStyleTag({ content: await readFile('dist/assets/' + css, 'utf8') });
   for (const f of bundle.outputFiles.filter((f) => f.path.endsWith('.css')))
     await page.addStyleTag({ content: f.text });
-  await page.addStyleTag({ content: await readFile('trade/style.css', 'utf8') });
+  await page.addStyleTag({ content: await readHolmStyles() });
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
   await page.waitForSelector('.pin-open');
+  // Startup screens run on critical.css + app.css only; editors.css arrives with the editors chunk.
+  assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false, 'editors.css loaded before any editor opened');
   await page.addScriptTag({ content: axe.source });
   const results = [];
   // Use a browse-page product so the surrounding left/right shortcut is active.
@@ -170,6 +174,16 @@ try {
     await page.waitForFunction(
       () => document.activeElement?.textContent === 'Project tray · Delivery'
     );
+    // Delivery options are .modecard buttons styled by app.css: bordered cards, the chosen one ringed.
+    const cards = await page.$$eval('.tv-opts .modecard', nodes => nodes.map(node => {
+      const style = getComputedStyle(node);
+      return { on: node.classList.contains('on'), border: style.borderTopWidth + ' ' + style.borderTopStyle, radius: style.borderTopLeftRadius, padding: style.paddingTop, ring: style.boxShadow };
+    }));
+    assert.equal(cards.length, 6);
+    for (const card of cards) assert.deepEqual([card.border, card.radius, card.padding], ['1px solid', '16px', '14px'], 'delivery option lost its card styles');
+    assert.ok(cards.some(card => card.on), 'no delivery option is selected');
+    for (const card of cards) assert.equal(/inset/.test(card.ring), card.on, 'only the selected delivery option carries the ring');
+    assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false);
     await clickText('Review request');
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'alert');
     assert.equal(await page.$$eval('[role=alert] a', (nodes) => nodes.length), 5);
@@ -257,7 +271,7 @@ try {
     }, source);
     await page.addStyleTag({ content: await readFile('dist/assets/' + css, 'utf8') });
     for (const f of bundle.outputFiles.filter((f) => f.path.endsWith('.css'))) await page.addStyleTag({ content: f.text });
-    await page.addStyleTag({ content: await readFile('trade/style.css', 'utf8') });
+    await page.addStyleTag({ content: await readHolmStyles() });
     await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('hol:tray') || '{}').projects?.some(p => p.id === 'saved'));
     await page.click('#trayBtn');
@@ -313,7 +327,7 @@ try {
   await page.evaluate(() => { localStorage.clear(); location.hash='discover'; window.fixtureHydrated=true; });
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForSelector('#trayBtn');
   await page.click('#trayBtn');
@@ -388,7 +402,7 @@ try {
   await page.evaluate(()=>{localStorage.clear();window.fixtureHydrated=true;window.fixtureBoardHydrated=true;});
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
   await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent==='Shop').click());
@@ -428,9 +442,31 @@ try {
   await page.evaluate(()=>{localStorage.clear();window.fixtureHydrated=true;window.fixtureBoardHydrated=true;window.fixtureTwoVariants=true;});
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
+  // Manage and Create board are shared sheets (.sheet.share) that must be styled before any editor loads.
+  const sheetStyle=()=>page.$eval('form.sheet.share',form=>{const style=getComputedStyle(form);return{padding:style.padding,display:style.display,gap:style.rowGap,width:form.getBoundingClientRect().width};});
+  await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent==='Edit board').click());
+  await page.waitForSelector('form.sheet.share.manage');
+  const manageSheet=await sheetStyle();
+  assert.deepEqual([manageSheet.padding,manageSheet.display,manageSheet.gap],['28px','grid','18px'],'Manage sheet lost its styles');
+  assert.ok(manageSheet.width<=560,`Manage sheet is ${manageSheet.width}px wide`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.querySelector('form.sheet.share'));
+  await page.evaluate(()=>{location.hash='boards';});
+  await page.waitForFunction(()=>[...document.querySelectorAll('main button')].some(button=>button.textContent.trim()==='Create'));
+  await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent.trim()==='Create').click());
+  await page.waitForSelector('form.sheet.share #bn');
+  const createSheet=await sheetStyle();
+  assert.deepEqual([createSheet.padding,createSheet.display,createSheet.gap],['28px','grid','18px'],'Create board sheet lost its styles');
+  assert.ok(createSheet.width<=560,`Create board sheet is ${createSheet.width}px wide`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.querySelector('form.sheet.share'));
+  assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false, 'editors.css loaded before any editor opened');
+  await page.evaluate(()=>{location.hash='board';});
+  await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
+  results.push({manageSheetStyledWithoutEditors:true,createBoardSheetStyledWithoutEditors:true,businessCommands:0});
   await page.waitForFunction(()=>document.querySelectorAll('main .pin-open').length===2);
   await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent==='Shop').click());
   await page.waitForFunction(()=>[...document.querySelectorAll('main button')].some(button=>button.textContent==='Add all to tray'&&!button.disabled));
@@ -443,6 +479,7 @@ try {
   assert.deepEqual(both.map(row=>[row.vid,row.qty]),[['oak',4],['walnut',1]]);
   await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent.includes('Open in Studio')).click());
   await page.waitForSelector('.sx-canvas .el img');
+  assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), true, 'editors.css did not arrive with the editors chunk');
   await page.waitForFunction(()=>[...document.querySelectorAll('.sx-canvas .el img')].filter(img=>img.alt==='Offpage').length===2);
   await page.waitForFunction(()=>{const button=document.querySelector('.sx-pill');const r=button.getBoundingClientRect();return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
   await page.click('.sx-pill');
@@ -528,13 +565,19 @@ try {
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length===2);
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('hol:boards'))[0].pins.map(pin=>pin.vid)),['oak','walnut']);
   await page.evaluate(()=>[...document.querySelectorAll('dialog button')].find(button=>button.textContent.trim()==='Save').click());
-  await page.waitForSelector('.boardpick .bp');await page.click('.boardpick .bp');
-  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length),2);
-  results.push({savingSecondOptionPreservesFirst:true,repeatedSaveIsIdempotent:true,businessCommands:0});
+  await page.waitForSelector('.boardpick .bp[aria-pressed="true"]');
+  assert.match(await page.$eval('.boardpick .bp[aria-pressed="true"]', button => button.textContent), /Saved.*Remove/);
+  await page.click('.boardpick .bp[aria-pressed="true"]');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length === 1);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.map(pin => pin.vid)), ['walnut']);
+  await page.locator('.boardpick ::-p-xpath(.//button[normalize-space(.)="Undo"])').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length === 2);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.map(pin => pin.vid)), ['oak', 'walnut']);
+  results.push({savingSecondOptionPreservesFirst:true,savedOptionTogglesWithUndo:true,businessCommands:0});
 
   await page.goto('http://fixture.invalid');
   await page.evaluate(()=>{localStorage.clear();localStorage.setItem('hol:boards','[]');location.hash='board';});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Board unavailable');
   results.push({deletedBoardRecovery:true,businessCommands:0});

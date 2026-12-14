@@ -367,7 +367,7 @@ function Earnings() {
       {tier && (
         <p style={{ margin: 0 }}>
           Tier: <b>{TIER_LABEL[tier.tier]}</b>
-          {tier.next
+          {tier.reviewRequired ? ' · Sales progress is under review; your previous tier is retained.' : tier.next
             ? ` · ${money(tier.toNextMinor)} more in eligible sales to reach ${TIER_LABEL[tier.next]}`
             : ' · Top of the program'}
         </p>
@@ -455,6 +455,7 @@ function Earnings() {
       <p style={{ margin: 0, fontSize: 12, color: 'inherit' }}>
         Click counts are informational; only paid, eligible orders earn commission.
       </p>
+      {credit?.reviewRequired && <p role="status">{credit.reviewMessage}</p>}
       {credit && (credit.availableMinor > 0 || credit.pendingAwardMinor > 0) && (
         <p style={{ margin: 0 }}>
           Store credit: {money(credit.availableMinor)} available

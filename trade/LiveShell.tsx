@@ -7,7 +7,10 @@ import { StaffEntry } from './admin/StaffEntry';
 import { useCatalogDemand } from './useCatalogDemand';
 import { usePendingTimeout } from '../contexts/usePendingTimeout';
 import { liveProducts, type LiveItem } from './catalog';
-import { App, setProducts, Turntable } from './app';
+import { App, setProducts } from './app';
+import { deferredFeature } from './deferredFeature';
+const PartnerTerms = deferredFeature(() => import('./PartnerTerms').then(m => ({ default: m.PartnerTerms })), 'Partner terms');
+const Turntable = deferredFeature(() => import('./Turntable').then(m => ({ default: m.Turntable })), '3D preview');
 import { CURATED_SOURCES } from './curatedSources';
 const CURATED_IDS = Object.keys(CURATED_SOURCES);
 const CatalogApp = React.memo(App);
@@ -20,7 +23,7 @@ function Recovery({ retry, empty = false }: { retry: () => void; empty?: boolean
     <h1 id="holm-recovery-title">House of Louie Mae</h1>
     <p role="status">{empty ? 'No products are available to browse right now. Please contact us for help.' : 'The trade catalog is temporarily unavailable. We cannot verify current account pricing or availability.'}</p>
     <button onClick={retry}>Try again</button>
-    <nav aria-label="Recovery navigation"><a href="#account">My account / sign in</a>{' · '}<a href="/">Louie Mae retail</a>{' · '}<a href="/#support/contact">Contact support</a></nav>
+    <nav aria-label="Recovery navigation"><a href="#account">My account / sign in</a>{' · '}<a href="#hub">Quotes and trade pass</a>{' · '}<a href="/">Louie Mae retail</a>{' · '}<a href="/#support/contact">Contact support</a></nav>
   </main>;
 }
 
@@ -40,7 +43,9 @@ function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof
   const { results, status, loadMore } = usePaginatedQuery(api.holm.catalogPage, {}, { initialNumItems: 24 });
   const curatedRows = useQuery(api.holm.catalogItems, { productIds: CURATED_IDS });
   const references = useMemo(() => curatedRows === undefined ? null : liveProducts(curatedRows.flatMap(row => row.item ? [row.item] : []) as LiveItem[]), [curatedRows]);
-  const catalogDemand = useCatalogDemand();
+  const discoveryReadiness = useQuery(api.holmDiscoveryQuery.readiness);
+  const serverDiscovery = discoveryReadiness?.ready === true;
+  const catalogDemand = useCatalogDemand(discoveryReadiness === undefined ? 'pending' : serverDiscovery ? 'server' : 'legacy');
   // Fill empty candidate pages to find a real first selection. Beyond that,
   // discovery/compose intent requests the full legacy dataset until server discovery replaces it.
   useEffect(() => {
@@ -85,7 +90,7 @@ function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof
     return shell ? null : <main className="holm-boot" aria-busy="true"><p role="status">Opening House of Louie Mae…</p></main>;
   }
   return <>{empty && <Recovery empty retry={() => window.location.reload()} />}
-    <div hidden={empty} inert={empty}><ModalSuspensionContext.Provider value={empty || suspended}>{hasContent && <CatalogApp suspended={suspended} key={me?.signedIn && me.verified ? 'trade' : 'retail'} catalogComplete={status === 'Exhausted'} onCatalogIntent={catalogDemand.request} />}</ModalSuspensionContext.Provider></div></>;
+    <div hidden={empty} inert={empty}><ModalSuspensionContext.Provider value={empty || suspended}>{hasContent && <CatalogApp suspended={suspended} serverDiscovery={serverDiscovery} key={me?.signedIn ? `${me.email}:${me.verified ? 'trade' : 'retail'}` : 'retail'} catalogComplete={status === 'Exhausted'} onCatalogIntent={catalogDemand.request} />}</ModalSuspensionContext.Provider></div></>;
 }
 
 /** Resolve account access before starting a viewer-specific catalog subscription. */
@@ -113,7 +118,7 @@ export function LiveShell() {
 
 /** Keep draft owners alive across entry routes, but never across viewer changes. */
 function ViewerRoutes({ me, route }: { me: FunctionReturnType<typeof api.holm.me>; route: string }) {
-  const independent = route === 'account' || route === 'welcome' || route === 'admin';
+  const independent = route === 'account' || route === 'welcome' || route === 'hub' || route === 'trade' || route === 'admin' || route === 'partner-terms';
   const [openedCatalog, setOpenedCatalog] = useState(!independent);
   if (!independent && !openedCatalog) setOpenedCatalog(true);
   return <>
@@ -122,7 +127,13 @@ function ViewerRoutes({ me, route }: { me: FunctionReturnType<typeof api.holm.me
         <CatalogShell me={me} suspended={independent} />
       </ModalSuspensionContext.Provider></TradeBoundary>
     </div>}
-    {(route === 'welcome' || route === 'account') && <AccountEntry me={me} route={route} />}
+    {(route === 'welcome' || route === 'account' || route === 'hub' || route === 'trade') && <AccountEntry me={me} route={route} />}
     {route === 'admin' && <StaffEntry admin={Boolean(me.admin)} signedIn={me.signedIn} Turntable={Turntable} />}
+    {route === 'partner-terms' && <TermsEntry />}
   </>;
+}
+
+function TermsEntry() {
+  useLayoutEffect(() => { document.getElementById('holm-shell')?.remove(); }, []);
+  return <><nav className="wrap" aria-label="Terms navigation"><a href="#home">House of Louie Mae</a></nav><PartnerTerms /></>;
 }

@@ -17,10 +17,24 @@ export async function inspectRouteHealth(page, route, markers) {
   }
   const markerVisible = readyAtAuditEnd && await markers[0].isVisible();
   const body = await page.$eval('body', element => element.innerText);
+  const requiredTextPresent = body.includes(route.requiredText);
+  const failureContentPresent = /Something went wrong|temporarily unavailable|Opening House of Louie Mae|restocked\. Please/i.test(body);
   return {
     readyAtAuditEnd,
     markerVisible,
-    ok: markerVisible && body.includes(route.requiredText)
-      && !/Something went wrong|temporarily unavailable|Opening House of Louie Mae|restocked\. Please/i.test(body),
+    requiredTextPresent,
+    failureContentPresent,
+    ok: markerVisible && requiredTextPresent && !failureContentPresent,
   };
+}
+
+/** Classify a known public recovery state without retaining any page text. */
+export async function readinessTimeoutReason(page, route) {
+  if (route.id !== 'holm-home') return 'readiness-marker-timeout';
+  return page.$eval('body', body => {
+    const status = body.querySelector('#root main[aria-labelledby="holm-recovery-title"] [role="status"]');
+    if (status?.textContent?.startsWith('No products are available to browse right now.'))
+      return 'holm-catalog-empty';
+    return status ? 'holm-recovery' : 'readiness-marker-timeout';
+  }).catch(() => 'readiness-marker-timeout');
 }

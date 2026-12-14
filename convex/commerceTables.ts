@@ -83,12 +83,29 @@ export const commerceTables = {
   retailCheckouts: defineTable({
     items: v.array(v.object({ productId: v.string(), variantId: v.string(), variantName: v.string(), name: v.string(), price: v.number(), quantity: v.number(), image: v.optional(v.string()), supplierSku: v.string(), fulfillmentProvider: v.literal('ashcroft') })),
     subtotal: v.number(), shipping: v.number(), createdAt: v.number(),
+    stripeSessionId: v.optional(v.string()),
     // the partner whose link brought this buyer (checked again when the payment completes)
     partner: v.optional(v.object({ partnerId: v.id('users'), refCode: v.string(), visitorId: v.string(), channel: v.string(), board: v.optional(v.string()) })),
     // store credit held for this checkout (taken off as a one-time Stripe discount)
     creditCents: v.optional(v.number()),
     creditUserId: v.optional(v.id('users')),
   }),
+  legacyAshcroftInventoryHolds: defineTable({
+    retailCheckoutId: v.id('retailCheckouts'),
+    sku: v.string(),
+    units: v.number(),
+    status: v.union(v.literal('held'), v.literal('consumed'), v.literal('released'), v.literal('reconciled')),
+    ashcroftFeedId: v.optional(v.id('ashcroftInventoryFeeds')),
+    createdAt: v.number(),
+    reconciliation: v.optional(v.object({
+      feedId: v.id('ashcroftInventoryFeeds'),
+      orderId: v.id('orders'),
+      acknowledgedAt: v.number(),
+      evidence: v.string(),
+      reconciledAt: v.number(),
+      reconciledBy: v.string(),
+    })),
+  }).index('by_checkout', ['retailCheckoutId']).index('by_sku_status', ['sku', 'status']),
   commercePaymentLinks: defineTable({
     paymentIntentId: v.string(),
     projectId: v.id('commerceProjects'),
@@ -174,8 +191,16 @@ export const commerceTables = {
     updatedAt: v.number(),
   })
     .index('by_source', ['sourceKey'])
-    .index('by_cj', ['cjProductId']),
+    .index('by_cj', ['cjProductId'])
+    .index('by_provider', ['provider']),
   commerceListings: defineTable({
+    planningOnly: v.optional(v.boolean()),
+    pricingMode: v.optional(v.literal('approved_v2')),
+    // Additive retail collection key for indexed storefront previews; legacy rows without it remain supported.
+    // 'none' marks non-storefront retail listings (e.g. cj, owner_managed) so they leave the legacy undefined range.
+    collection: v.optional(v.union(v.literal('furniture'), v.literal('decor'), v.literal('none'))),
+    // Retained exact legacy identities survive selective publication; never a payable offer.
+    ashcroftIdentityOptions: v.optional(v.array(v.object({ id: v.string(), sku: v.string(), minimum: v.number(), increment: v.number() }))),
     productId: v.id('commerceProducts'),
     channel,
     published: v.boolean(),
@@ -185,7 +210,8 @@ export const commerceTables = {
     updatedAt: v.number(),
   })
     .index('by_product_channel', ['productId', 'channel'])
-    .index('by_channel_published', ['channel', 'published']),
+    .index('by_channel_published', ['channel', 'published'])
+    .index('by_channel_published_collection', ['channel', 'published', 'collection']),
   commerceAudit: defineTable({
     entityId: v.string(),
     actor: v.string(),

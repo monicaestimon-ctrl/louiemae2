@@ -1,3 +1,4 @@
+import { internalMutation as indexedInternalMutation } from './functions';
 import { assertDeliveryBounds } from '../lib/delivery/requestBounds';
 // Checkout service (spec S19, v2 §12, §13). Creates an idempotent checkout intent from a valid
 // full-address estimate, reserves inventory, freezes the accepted line and delivery snapshot,
@@ -24,6 +25,7 @@ import { flag } from '../lib/flags';
 import { authorizeEstimate, digest } from './dlvSecurity';
 import { allocate } from '../lib/money';
 import { computeManualQuote } from './dlvManual';
+import { ashcroftReservationBasis } from './ordInventory';
 
 // Frozen once per intent; five minutes of setup headroom above Stripe's session minimum.
 const INTENT_MS = 35 * 60_000;
@@ -55,7 +57,7 @@ export type IntentResult =
  * service of a full-address estimate; the server recomputes everything and, if the total
  * changed, returns PRICE_CHANGED until the client accepts the new total explicitly.
  */
-export const createIntent = internalMutation({
+export const createIntent = indexedInternalMutation({
   args: {
     idempotencyKey: v.string(),
     estimateId: v.id('dlvEstimates'),
@@ -143,7 +145,7 @@ export const createIntent = internalMutation({
     const me0 = await viewer(ctx);
     const creditWanted =
       a.useCredit && me0 && flag('CREDIT_V2_ENABLED') ? await creditAvailable(ctx, me0.userId) : 0;
-    if (creditWanted !== est.creditMinor)
+    if (Math.min(creditWanted, est.merchandiseMinor) !== est.creditMinor)
       throw new CommerceError('QUOTE_EXPIRED', 'Store credit changed since the estimate');
     const manual = est.manualQuoteVersionId ? await ctx.db.get(est.manualQuoteVersionId) : null;
     if (est.manualQuoteVersionId && (!manual || manual.status !== 'accepted'))
@@ -248,7 +250,7 @@ export const createIntent = internalMutation({
         unitPackMinor: l.unitPackMinor,
         discountMinor: 0,
         creditMinor: l.creditMinor ?? 0,
-        ...(l.engine?.marginBps != null ? { marginFloorBps: l.engine.marginBps } : {}),
+        ...((l.ashcroftEconomics?.marginBps ?? l.engine?.marginBps) != null ? { marginFloorBps: l.ashcroftEconomics?.marginBps ?? l.engine!.marginBps! } : {}),
         commissionCategory: l.category,
         supplierCode: l.supplierCode,
         supplierSku: l.variant.supplierSku,
@@ -274,6 +276,7 @@ export const createIntent = internalMutation({
     for (const l of fresh.lines)
       await ctx.db.insert('ordInventoryReservations', {
         variantId: l.variant._id,
+        ...(l.ashcroftFeedId ? ashcroftReservationBasis(l.variant, l.ashcroftFeedId) : {}),
         ...(l.variant.warehouseId ? { warehouseId: l.variant.warehouseId } : {}),
         ...(l.variant.currentStockRevisionId ? { stockRevisionId: l.variant.currentStockRevisionId } : {}),
         piecesPerPack: l.variant.piecesPerPack,

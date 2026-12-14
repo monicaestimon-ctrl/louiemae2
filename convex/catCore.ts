@@ -1,3 +1,4 @@
+import { currentAshcroftInventory, availableAshcroftAfterCommitments } from './ordInventory';
 // Shared catalog helpers (spec S04, S10, S15): suppliers, holds and the single server-side
 // sellability gate every publish, cart, estimate, checkout, link and job path calls.
 import type { MutationCtx, QueryCtx } from './_generated/server';
@@ -9,6 +10,11 @@ import { maybeConfig } from './sysConfig';
 import type { HoldReason } from './v2Validators';
 import { stockView } from '../lib/stockEvidence';
 import { digest } from './dlvSecurity';
+import { zuoStockConstraint } from './supplierStockRead';
+import { costIntegrityIssue } from './catCostValidity';
+import { qualifyApprovedPrice } from './catEconomics';
+import { isCurrentPrice } from './catPriceValidity';
+export { isCurrentPrice } from './catPriceValidity';
 
 type Ctx = QueryCtx | MutationCtx;
 
@@ -57,10 +63,11 @@ export async function resolveHold(ctx: MutationCtx, variantId: Id<'catVariants'>
 export const FRESHNESS_HOLDS: readonly HoldReason[] = ['COST_MISSING', 'COST_STALE', 'COST_CONFLICT', 'COST_IMPLAUSIBLE', 'MAP_MISSING', 'MAP_ZERO', 'CARTON_MISSING', 'STOCK_UNVERIFIED'];
 
 export async function currentCost(ctx: Ctx, v: Doc<'catVariants'>) {
-  return v.currentCostRevisionId ? ctx.db.get(v.currentCostRevisionId) : null;
+  const cost = v.currentCostRevisionId ? await ctx.db.get(v.currentCostRevisionId) : null;
+  return cost?.variantId === v._id ? cost : null;
 }
 
-async function freshnessPolicy(ctx: Ctx, key: string, simulate = false): Promise<FreshnessPolicy> {
+export async function freshnessPolicy(ctx: Ctx, key: string, simulate = false): Promise<FreshnessPolicy> {
   const cfg = await maybeConfig<FreshnessPolicy>(ctx, 'freshnessPolicy', key);
   if (cfg) return cfg.value;
   if (simulate) return { stockSyncMaxHours: 24, checkoutSourceMaxHours: 24, costMapMaxDays: 7, recheckOnSupplierNotice: true };
@@ -86,6 +93,7 @@ export async function evaluate(ctx: Ctx, v: Doc<'catVariants'>, now = Date.now()
     policy,
     now,
   });
+  if (cost && costIntegrityIssue(cost, v, now) && !result.holds.includes('COST_IMPLAUSIBLE')) result.holds.push('COST_IMPLAUSIBLE');
   // A wholesale number does not make the variant cost-complete. Never publish or
   // generate new referrals by treating an unknown expense as a confirmed zero.
   if (cost && (
@@ -96,9 +104,31 @@ export async function evaluate(ctx: Ctx, v: Doc<'catVariants'>, now = Date.now()
   if (v.currentStockRevisionId) {
     const stock = stockView(await ctx.db.get(v.currentStockRevisionId), v.warehouseId, v.piecesPerPack, now, policy.stockSyncMaxHours * 3600000, v.orderMinimumPacks, await digest(v.warehouseId ? await ctx.db.get(v.warehouseId) : null));
     result.availability = stock.availability;
-    result.stockObservedAt = stock.observedAt;
+    result.stockObservedAt = stock.current ? stock.observedAt : undefined;
     result.holds = result.holds.filter(h => h !== 'STOCK_UNVERIFIED');
     if (!stock.current || stock.availability === 'unknown') result.holds.push('STOCK_UNVERIFIED');
+  }
+  if (supplier?.code === 'ashcroft') {
+    // Freight uses the independently approved per-selling-unit model, not invented cartons.
+    result.holds = result.holds.filter(h => h !== 'CARTON_MISSING' && h !== 'STOCK_UNVERIFIED');
+    try {
+      const stock = await currentAshcroftInventory(ctx, v, now, true);
+      const available = await availableAshcroftAfterCommitments(ctx, v, stock.availableUnits, now);
+      result.availability = v.availability === 'discontinued' ? 'discontinued' : available >= v.orderMinimumPacks ? 'in_stock' : 'out_of_stock';
+      result.stockObservedAt = stock.feed.observedAt;
+    } catch (error) {
+      if (!(error instanceof CommerceError)) throw error;
+      result.availability = 'unknown';
+      result.holds.push('STOCK_UNVERIFIED');
+    }
+  }
+  if (supplier?.code === 'zuo') {
+    const constraint = await zuoStockConstraint(ctx, v._id, result.stockObservedAt, now);
+    if (constraint) {
+      if (result.availability !== 'discontinued') result.availability = constraint.availability;
+      result.stockObservedAt = constraint.observedAt;
+      if (!result.holds.includes('STOCK_UNVERIFIED')) result.holds.push('STOCK_UNVERIFIED');
+    }
   }
   return result;
 }
@@ -121,13 +151,6 @@ export async function refreshVariant(ctx: MutationCtx, variantId: Id<'catVariant
 
 export type SellPurpose = 'publish' | 'purchase' | 'link' | 'estimate';
 
-/** Approved prices belong to one exact variant/channel and a bounded effective window. */
-export function isCurrentPrice(price: Doc<'catPriceRevisions'> | null, variantId: Id<'catVariants'>, channel: 'retail' | 'trade', now = Date.now()): price is Doc<'catPriceRevisions'> {
-  return !!price && price.variantId === variantId && price.channel === channel &&
-    price.status === 'approved' && Number.isSafeInteger(price.packPriceMinor) && price.packPriceMinor > 0 &&
-    price.effectiveFrom <= now && (price.effectiveTo === undefined || price.effectiveTo > now);
-}
-
 /**
  * The single sellability gate (v2 §6). Throws a typed error unless the variant has no open
  * holds, current evidence, an allowed availability and (for purchase and links) an approved
@@ -136,9 +159,14 @@ export function isCurrentPrice(price: Doc<'catPriceRevisions'> | null, variantId
 export async function assertSellable(ctx: Ctx, variantId: Id<'catVariants'>, purpose: SellPurpose, now = Date.now(), channel: 'retail' | 'trade' = 'retail') {
   const v = await ctx.db.get(variantId);
   if (!v) throw new CommerceError('STOCK_UNAVAILABLE', 'Variant not found');
+  if (purpose !== 'publish') {
+    const listing = await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', v.productId).eq('channel', channel === 'retail' ? 'retail' : 'house')).unique();
+    if (listing?.planningOnly) throw new CommerceError('DELIVERY_QUOTE_REQUIRED', 'Planning-only listing is not a purchasable offer');
+  }
   if (v.availability === 'discontinued') throw new CommerceError('STOCK_UNAVAILABLE', 'Discontinued', 'This item has been discontinued.');
   const r = await evaluate(ctx, v, now);
   const holds = new Set<string>([...v.holds, ...r.holds]);
+  if ((v.referralEligible === false || channel === 'trade') && purpose !== 'link') holds.delete('COMMISSION_UNQUALIFIED');
   if (purpose === 'link') {
     if (v.referralEligible !== true) holds.add('COMMISSION_UNQUALIFIED');
   }
@@ -153,6 +181,9 @@ export async function assertSellable(ctx: Ctx, variantId: Id<'catVariants'>, pur
     const priceId = priceChannel === 'retail' ? v.retailPriceRevisionId : v.tradePriceRevisionId;
     const price = priceId ? await ctx.db.get(priceId) : null;
     if (!isCurrentPrice(price, v._id, priceChannel, now)) throw new CommerceError('COST_REVIEW_REQUIRED', `No current approved ${priceChannel} price`);
+    await qualifyApprovedPrice(ctx, v, priceChannel, now);
+  } else {
+    await qualifyApprovedPrice(ctx, v, channel, now);
   }
   return v;
 }

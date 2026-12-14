@@ -1,3 +1,4 @@
+import { formatPrice } from '../../lib/formatPrice';
 import './forms.css';
 import { useFormValidation } from '../forms/useFormValidation';
 import { ValidationSummary } from '../forms/ValidationSummary';
@@ -15,9 +16,11 @@ import { STANDARD_ACCESS } from '../../lib/delivery/destination';
 import { rememberCheckout } from '../../lib/delivery/checkoutReturn';
 import DeliveryAccessFields from './DeliveryAccessFields';
 import DeliveryQuoteRequest from './DeliveryQuoteRequest';
+import { checkoutDraftOwner } from '../../lib/delivery/checkoutDraft';
 import type { CheckoutDraftRef } from '../../lib/delivery/checkoutDraft';
+import { CheckoutPolicyNotice } from '../checkout/CheckoutPolicyNotice';
 
-const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
+const money = (minor: number) => formatPrice(minor / 100, 'USD', true);
 const STATES =
   'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(
     ' '
@@ -37,6 +40,12 @@ type Est = {
   timingCaveat: string;
   serviceName: string;
   serviceDetails: string[];
+  shipmentGroups?: {
+    label: string;
+    serviceLabel?: string;
+    chargeMinor?: number | null;
+    items: { name: string; packs: number }[];
+  }[];
 };
 
 /**
@@ -86,6 +95,8 @@ export function DeliveryCheckout({
   >();
   const paymentMessageRef = useRef<globalThis.HTMLParagraphElement>(null);
   const requestSequence = useRef(0);
+  const paymentSequence = useRef(0);
+  const paymentPending = useRef(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -113,10 +124,25 @@ export function DeliveryCheckout({
   const [est, setEst] = useState<Est | null>(null);
   const [accepted, setAccepted] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const restore = (event: globalThis.PageTransitionEvent) => { if (event.persisted) { paymentPending.current = false; setBusy(false); } };
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
   const [msg, setMsg] = useState<string | null>(null);
   useEffect(() => {
     if (msg) paymentMessageRef.current?.focus();
   }, [msg]);
+
+  // Reservations update live availability while Stripe is creating the session.
+  // Only customer edits/owner changes invalidate that server-authorized payment.
+  const paymentKey = JSON.stringify({ lines, channel, address, access, useCredit, email, owner: checkoutDraftOwner(authToken) });
+  useEffect(() => {
+    paymentSequence.current++;
+    paymentPending.current = false;
+    setBusy(false);
+    return () => { paymentSequence.current++; };
+  }, [paymentKey]);
 
   const key = useMemo(
     () =>
@@ -127,27 +153,28 @@ export function DeliveryCheckout({
         access,
         useCredit,
         email,
-        authenticated: !!authToken,
+        owner: checkoutDraftOwner(authToken),
         reviewBlocked,
         reviewFingerprint,
+        creditReviewRequired: !!credit?.reviewRequired,
       }),
-    [lines, channel, address, access, useCredit, email, authToken, reviewBlocked, reviewFingerprint]
+    [lines, channel, address, access, useCredit, email, authToken, reviewBlocked, reviewFingerprint, credit?.reviewRequired]
   );
   const [estKey, setEstKey] = useState('');
   const stale = !!est && (reviewBlocked || estKey !== key || est.expiresAt <= now);
   useEffect(() => {
     requestSequence.current++;
-    setBusy(false);
+    if (!paymentPending.current) setBusy(false);
     // Do not resurrect a previously accepted estimate after a blocked review recovers.
     return () => { requestSequence.current++; };
   }, [key]);
   useEffect(() => {
     setEst(null); setAccepted(null);
-  }, [reviewBlocked, reviewFingerprint]);
+  }, [reviewBlocked, reviewFingerprint, credit?.reviewRequired]);
 
   const review = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (reviewBlocked) return;
+    if (reviewBlocked || paymentPending.current) return;
     const errors: Partial<
       Record<
         'recipientName' | 'phone' | 'line1' | 'city' | 'state' | 'postalCode' | 'email',
@@ -191,10 +218,13 @@ export function DeliveryCheckout({
   };
 
   const pay = async () => {
-    if (reviewBlocked || !est || stale || est.status !== 'ok' || est.totalMinor === null) return;
-    const seq = ++requestSequence.current;
+    if (paymentPending.current || reviewBlocked || !est || stale || est.status !== 'ok' || est.totalMinor === null) return;
+    paymentPending.current = true;
+    requestSequence.current++; // A pending estimate must not overwrite payment state.
+    const seq = ++paymentSequence.current;
     setBusy(true);
     setMsg(null);
+    let redirecting = false;
     try {
       const site = String(import.meta.env.VITE_CONVEX_URL || '').replace(
         '.convex.cloud',
@@ -220,7 +250,7 @@ export function DeliveryCheckout({
         }),
       });
       const body = await res.json();
-      if (seq !== requestSequence.current) return;
+      if (seq !== paymentSequence.current) return;
       if (res.ok && body.url) {
         if (body.sessionId)
           rememberCheckout(
@@ -229,6 +259,7 @@ export function DeliveryCheckout({
             channel === 'retail' ? lines : undefined
           );
         window.location.href = body.url;
+        redirecting = true;
         return;
       }
       if (body.code === 'PRICE_CHANGED') {
@@ -239,9 +270,12 @@ export function DeliveryCheckout({
         );
       } else setMsg(body.error || 'Checkout could not start.');
     } catch {
-      if (seq === requestSequence.current) setMsg('Checkout could not start. Please try again.');
+      if (seq === paymentSequence.current) setMsg('Checkout could not start. Please try again.');
     } finally {
-      if (seq === requestSequence.current) setBusy(false);
+      if (seq === paymentSequence.current && !redirecting) {
+        paymentPending.current = false;
+        setBusy(false);
+      }
     }
   };
 
@@ -377,6 +411,7 @@ export function DeliveryCheckout({
             </span>
           )}
         </div>
+        {credit?.reviewRequired && <p className="delivery-span" role="status">{credit.reviewMessage}</p>}
         {credit && credit.availableMinor > 0 && (
           <label className="delivery-span delivery-check">
             <input
@@ -389,7 +424,7 @@ export function DeliveryCheckout({
           </label>
         )}
         <button type="submit" disabled={busy || reviewBlocked} className="delivery-span delivery-action">
-          {busy && !est ? 'Checking delivery…' : 'Review delivery and total'}
+          {busy && paymentPending.current ? 'Starting checkout...' : busy && !est ? 'Checking delivery…' : 'Review delivery and total'}
         </button>
       </form>
 
@@ -410,6 +445,31 @@ export function DeliveryCheckout({
               <span>{est.serviceName}</span>
               <span>{money(est.deliveryChargeMinor ?? 0)}</span>
             </div>
+            {est.shipmentGroups && est.shipmentGroups.length > 1 && (
+              <ul
+                aria-label="Delivery breakdown by shipment"
+                className="pl-3 space-y-1 text-[11px] text-earth/80"
+              >
+                {est.shipmentGroups.map((group) => (
+                  <li key={group.label}>
+                    <div className="delivery-total-row">
+                      <span>
+                        {group.label}
+                        {group.serviceLabel ? ` · ${group.serviceLabel}` : ''}
+                      </span>
+                      {typeof group.chargeMinor === 'number' && (
+                        <span>{money(group.chargeMinor)}</span>
+                      )}
+                    </div>
+                    {group.items.length > 0 && (
+                      <span className="block text-[10px] text-earth/70">
+                        {group.items.map((item) => `${item.name} × ${item.packs}`).join(', ')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="delivery-total-row">
               <span>Estimated tax</span>
               <span>{money(est.taxMinor ?? 0)}</span>
@@ -458,6 +518,7 @@ export function DeliveryCheckout({
         )}
       </div>
 
+      {est && !stale && est.status === 'ok' && est.totalMinor !== null && <CheckoutPolicyNotice className="mt-3" />}
       {est && !stale && est.status === 'ok' && est.totalMinor !== null && (
         <button
           aria-label={busy ? 'Starting checkout…' : undefined}

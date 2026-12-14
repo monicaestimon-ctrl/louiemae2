@@ -22,6 +22,10 @@ import {
 } from './v2Validators';
 
 export const v2Tables = {
+  dlvCarrierRates: defineTable({ key: v.string(), configVersion: v.number(), freightMinor: v.number(),
+    service: v.string(), rateType: v.union(v.literal('ACCOUNT'), v.literal('LIST')),
+    transactionId: v.optional(v.string()), createdAt: v.number(), expiresAt: v.number(),
+  }).index('by_key', ['key']).index('by_expiry', ['expiresAt']),
   dlvRequestLimits: defineTable({ key: v.string(), tokens: v.number(), refilledAt: v.number(), expiresAt: v.number() }).index('by_key', ['key']).index('by_expiry', ['expiresAt']),
   dlvRequestPermits: defineTable({ nonce: v.string(), expiresAt: v.number() }).index('by_nonce', ['nonce']).index('by_expiry', ['expiresAt']),
 
@@ -61,6 +65,7 @@ export const v2Tables = {
     at: v.number(),
   })
     .index('by_entity', ['entityTable', 'entityId', 'at'])
+    .index('by_entity_action_at', ['entityTable', 'entityId', 'action', 'at'])
     .index('by_actor_at', ['actor', 'at'])
     .index('by_action_at', ['action', 'at']),
 
@@ -77,9 +82,13 @@ export const v2Tables = {
     attempts: v.number(),
     error: v.optional(v.string()),
     processedAt: v.optional(v.number()),
+    // Set only for projected payment reversals (refunds and blocking dispute events), so order
+    // creation can see a reversal that arrived before the order existed.
+    paymentIntentId: v.optional(v.string()),
   })
     .index('by_event', ['eventId'])
-    .index('by_status_received', ['status', 'receivedAt']),
+    .index('by_status_received', ['status', 'receivedAt'])
+    .index('by_payment_intent', ['paymentIntentId', 'receivedAt']),
 
   sysLocks: defineTable({
     name: v.string(),
@@ -153,6 +162,13 @@ export const v2Tables = {
   })
     .index('by_kind_status', ['kind', 'status', 'createdAt'])
     .index('by_entity', ['entityTable', 'entityId']),
+
+  /** Latest computed live alert snapshot for paged background sweeps, separate from review history. */
+  sysAlertStates: defineTable({
+    key: v.string(),
+    alerts: v.array(v.object({ key: v.string(), title: v.string(), detail: v.string() })),
+    checkedAt: v.number(),
+  }).index('by_key', ['key']),
 
   // ---------------- catalog (S04) ----------------
   catSuppliers: defineTable({
@@ -241,6 +257,7 @@ export const v2Tables = {
     availabilityObservedAt: v.optional(v.number()),
     fulfillmentRoute,
     marginPolicyKey: v.optional(v.string()),
+    marginPolicyDocumentRef: v.optional(v.string()),
     cohort: v.optional(v.string()),
     currentCostRevisionId: v.optional(v.id('catCostRevisions')),
     currentStockRevisionId: v.optional(v.id('catStockRevisions')),
@@ -304,6 +321,7 @@ export const v2Tables = {
     kind: v.union(v.literal('available_to_sell'), v.literal('on_hand'), v.literal('binary'), v.literal('unknown')),
     availability,
     confirmed: v.boolean(),
+    provisionalAcceptance: v.optional(v.object({ sourceObservationId: v.id('catSourceObservations'), authorizationRef: v.string() })),
     piecesPerPack: v.number(),
     source: v.string(),
     note: v.string(),
@@ -315,7 +333,8 @@ export const v2Tables = {
 
   catCostRevisions: defineTable({
     variantId: v.id('catVariants'),
-    wholesaleMinor: v.union(v.number(), v.null()), // cents per piece
+    wholesaleMinor: v.union(v.number(), v.null()), // cents per recorded unit basis; legacy Zuo is per piece
+    wholesaleUnitBasis: v.optional(v.union(v.literal('piece'), v.literal('selling_unit'))),
     wholesalePrecise: v.optional(v.string()),
     currency: v.literal('USD'),
     fxRate: v.optional(v.string()),
@@ -342,6 +361,7 @@ export const v2Tables = {
     channel: retailOrTrade,
     packPriceMinor: v.number(),
     piecePriceMinorInfo: v.number(),
+    informationUnitBasis: v.optional(v.union(v.literal('piece'), v.literal('selling_unit'))),
     marginPolicyKey: v.string(),
     marginPolicyVersion: v.number(),
     roundingPolicyVersion: v.number(),
@@ -534,7 +554,7 @@ export const v2Tables = {
   dlvObservations: defineTable({
     createdAt: v.number(), durationMs: v.number(),
     channel: retailOrTrade,
-    path: v.union(v.literal('matrix'), v.literal('matrix_tax')),
+    path: v.union(v.literal('matrix'), v.literal('matrix_tax'), v.literal('carrier'), v.literal('carrier_tax')),
     outcome: v.union(v.literal('ok'), v.literal('quote'), v.literal('blocked'), v.literal('error'), v.literal('tax_error'), v.literal('tax_unavailable')),
     code: v.optional(v.string()),
     requestId: v.optional(v.string()),
@@ -616,6 +636,7 @@ export const v2Tables = {
 
   ordCheckoutIntents: defineTable({
     guestCapabilityHash: v.optional(v.string()),
+    guestRetryCapabilityHashes: v.optional(v.array(v.string())),
     serviceTerms: v.optional(deliveryTerms),
     deliveryTaxMinor:v.optional(v.number()),
     taxCalculationRef:v.optional(v.string()),
@@ -669,6 +690,10 @@ export const v2Tables = {
 
   ordInventoryReservations: defineTable({
     variantId: v.id('catVariants'),
+    inventoryBasis: v.optional(v.literal('ashcroft_selling_unit')),
+    supplierSku: v.optional(v.string()),
+    ashcroftFeedId: v.optional(v.id('ashcroftInventoryFeeds')),
+    reconciledAshcroftFeedId: v.optional(v.id('ashcroftInventoryFeeds')),
     warehouseId: v.optional(v.id('catWarehouses')),
     stockRevisionId: v.optional(v.id('catStockRevisions')),
     piecesPerPack: v.optional(v.number()),
@@ -696,6 +721,7 @@ export const v2Tables = {
     email: v.string(),
     shippingAddress: v.optional(shipAddress),
     paymentIntentId: v.optional(v.string()),
+    confirmedCashRefundMinor: v.optional(v.number()),
     paidAt: v.number(),
     totals: v.object({ merchandise: v.number(), discount: v.number(), credit: v.number(), delivery: v.number(), tax: v.number(), total: v.number() }),
     splitKnown: v.boolean(),
@@ -816,7 +842,7 @@ export const v2Tables = {
     intentId: v.optional(v.id('ordCheckoutIntents')),
     paymentIntentId: v.optional(v.string()),
     stripeSessionId: v.optional(v.string()),
-    reason: v.union(v.literal('intent_expired'), v.literal('stock_failed'), v.literal('total_mismatch'), v.literal('policy_changed')),
+    reason: v.union(v.literal('intent_expired'), v.literal('stock_failed'), v.literal('total_mismatch'), v.literal('policy_changed'), v.literal('payment_reversed')),
     evidence: v.any(),
     status: v.union(v.literal('open'), v.literal('resolved')),
     resolution: v.optional(v.string()),
@@ -865,9 +891,12 @@ export const v2Tables = {
     policyKey: v.string(),
     reason: v.string(),
     pieces: v.number(),
+    deliveryItems: v.optional(v.array(v.object({ shipmentItemId: v.id('ordShipmentItems'), pieces: v.number() }))),
     authorizedAt: v.optional(v.number()),
     condition: v.optional(v.string()),
     restockingMinor: v.number(),
+    // Credit before restocking and freight shares even when the return policy excludes them.
+    refundAllocation: v.optional(v.object({ credit: v.number(), merchandiseTax: v.number(), delivery: v.number(), deliveryTax: v.number() })),
     refund: v.object({ merchandise: v.number(), tax: v.number(), delivery: v.number(), creditRestored: v.number(), cash: v.number() }),
     goodwill: v.boolean(),
     status: v.union(v.literal('requested'), v.literal('authorized'), v.literal('received'), v.literal('refunded'), v.literal('rejected')),
@@ -886,6 +915,7 @@ export const v2Tables = {
     taxReadiness: v.union(v.literal('none'), v.literal('pending'), v.literal('approved')),
     tierKey,
     tierSnapshotId: v.optional(v.id('prgTierSnapshots')),
+    tierEvidenceAttemptAt: v.optional(v.number()),
     legacyUserId: v.optional(v.id('users')),
     refCode: v.optional(v.string()),
     status: v.union(v.literal('active'), v.literal('suspended'), v.literal('closed')),
@@ -896,7 +926,8 @@ export const v2Tables = {
     .index('by_org', ['organizationId'])
     .index('by_refCode', ['refCode'])
     .index('by_legacy_user', ['legacyUserId'])
-    .index('by_status', ['status', 'updatedAt']),
+    .index('by_status', ['status', 'updatedAt'])
+    .index('by_status_created', ['status', 'createdAt']),
 
   prgOrganizations: defineTable({
     legalName: v.string(),
@@ -984,6 +1015,10 @@ export const v2Tables = {
     consent: v.union(v.literal('granted'), v.literal('denied'), v.literal('unknown')),
     eligible: v.boolean(),
     ineligibleReason: v.optional(v.string()),
+    // Where the visit landed (path only, no query string) and the referring site (origin only).
+    // Neither a full referrer URL nor an IP address is ever stored.
+    landingPath: v.optional(v.string()),
+    referrerOrigin: v.optional(v.string()),
     termsVersion: v.optional(v.number()),
     rateSnapshot: v.object({
       tierKey,
@@ -994,8 +1029,11 @@ export const v2Tables = {
     expiresAt: v.number(),
   })
     .index('by_click', ['clickId'])
+    .index('by_eligible_at_click', ['eligible', 'at', 'clickId'])
     .index('by_visitor_at', ['visitorKeyHash', 'at'])
     .index('by_user_at', ['userId', 'at'])
+    .index('by_visitor_eligible_at_click', ['visitorKeyHash', 'eligible', 'at', 'clickId'])
+    .index('by_user_eligible_at_click', ['userId', 'eligible', 'at', 'clickId'])
     .index('by_beneficiary_at', ['beneficiaryId', 'at']),
 
   prgAttributionSnapshots: defineTable({
@@ -1020,6 +1058,16 @@ export const v2Tables = {
     scheduleVersion: v.number(),
     createdAt: v.number(),
   }).index('by_intent', ['intentId']),
+
+  prgTierRuns: defineTable({
+    localDate: v.string(), tz: v.string(), computedAt: v.number(),
+    policyId: v.id('sysConfig'), scheduleId: v.id('sysConfig'),
+    status: v.union(v.literal('running'), v.literal('complete'), v.literal('review')),
+    cursor: v.union(v.string(), v.null()), generation: v.number(), leaseUntil: v.number(),
+    processed: v.number(), reviewCount: v.number(),
+    startedAt: v.number(), updatedAt: v.number(), completedAt: v.optional(v.number()),
+    failureReason: v.optional(v.string()),
+  }).index('by_date', ['localDate']).index('by_status_lease', ['status', 'leaseUntil']),
 
   prgTierSnapshots: defineTable({
     beneficiaryId: v.id('prgBeneficiaries'),
@@ -1076,7 +1124,8 @@ export const v2Tables = {
     .index('by_order_line', ['orderLineId'])
     .index('by_order', ['orderId'])
     .index('by_legacy', ['legacyCommissionId'])
-    .index('by_beneficiary_created', ['beneficiaryId', 'createdAt']),
+    .index('by_beneficiary_created', ['beneficiaryId', 'createdAt'])
+    .index('by_beneficiary_paid_created', ['beneficiaryId', 'paidAt', 'createdAt']),
 
   ldgCommissionEvents: defineTable({
     eventKey: v.string(),
@@ -1103,6 +1152,8 @@ export const v2Tables = {
 
   ldgCreditEvents: defineTable({
     eventKey: v.string(),
+    sourceFingerprint: v.optional(v.string()), // immutable reviewed legacy opening source
+    awardPolicy: v.optional(v.object({ configId: v.id('sysConfig'), version: v.number(), qualifyingMinMinor: v.number() })),
     accountId: v.id('ldgCreditAccounts'),
     type: creditEventType,
     amountMinor: v.number(),
@@ -1120,7 +1171,13 @@ export const v2Tables = {
     .index('by_account_at', ['accountId', 'at'])
     .index('by_ref', ['ref'])
     .index('by_referred_org', ['referredOrganizationId'])
-    .index('by_type_available', ['type', 'availableAt']),
+    .index('by_type_available', ['type', 'availableAt'])
+    .index('by_order_type', ['orderId', 'type']),
+
+  ldgCreditAwardReviews: defineTable({
+    awardEventId: v.id('ldgCreditEvents'), accountId: v.id('ldgCreditAccounts'),
+    status: v.union(v.literal('open'), v.literal('resolved')), reason: v.string(), updatedAt: v.number(),
+  }).index('by_award', ['awardEventId']).index('by_account_status', ['accountId', 'status']),
 
   ldgPayoutRuns: defineTable({
     period: v.string(),

@@ -56,7 +56,7 @@ const { journalHtml } = await import(
 const publicDetail = { ...post, contentHtml: journalHtml(post.content) };
 delete publicDetail.content;
 const stubs = {
-  site: `export const useSite=()=>({posts:location.search.includes('empty')?[]:location.search.includes('single')?[${JSON.stringify(post)}]:${JSON.stringify([post, secondPost])},editorialStatus:location.search.includes('empty')?'empty':'ready'});`,
+  site: `export const useEditorialDemand=()=>{};export const useSite=()=>({posts:location.search.includes('empty')?[]:location.search.includes('single')?[${JSON.stringify(post)}]:${JSON.stringify([post, secondPost])},editorialStatus:location.search.includes('empty')?'empty':'ready'});`,
   newsletter: `export const useNewsletter=()=>({addSubscriber:async()=>{window.fixtureCommands++;throw Error('No commands permitted')}});`,
   convex: `import{useEffect,useState}from'react';const post=${JSON.stringify(publicDetail)};export function useQueries(queries){const[,change]=useState(0);useEffect(()=>{const update=()=>change(x=>x+1);window.addEventListener('fixturechange',update);return()=>window.removeEventListener('fixturechange',update)},[]);return Object.fromEntries(Object.keys(queries).map(key=>[key,window.fixtureState==='missing'?null:window.fixtureState==='failed'?new Error('Fixture unavailable'):window.fixtureState==='pending'?undefined:post]));}`,
 };

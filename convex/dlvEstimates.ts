@@ -1,10 +1,12 @@
+import { internalMutation as indexedInternalMutation } from './functions';
+import { approvedAshcroftOffer } from './catAshcroftOffer';
 import { customerFacing } from '../lib/delivery/publicErrors';
 import { assertDeliveryBounds } from '../lib/delivery/requestBounds';
 // Delivery estimate contract (spec S18, v2 §12). ZIP estimates are non-binding; a full-address
 // estimate valid through payment initiation is required for checkout. Any change to cart,
 // address, membership, service, quantity, credit, discount or source version invalidates it.
 import { v } from 'convex/values';
-import { internalMutation, query } from './_generated/server';
+import { query } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { computeEstimate, cartHash, type LineInput } from './dlvEngine';
 import { activeConfig } from './sysConfig';
@@ -41,11 +43,31 @@ export type PublicDeliveryEstimate = {
   expiresAt: number;
   splitKnown: boolean;
   reasons: string[];
-  shipmentGroups: { label: string; items: { name: string; packs: number }[] }[];
+  shipmentGroups: {
+    label: string;
+    serviceLabel: string;
+    chargeMinor: number | null;
+    items: { name: string; packs: number }[];
+  }[];
 };
 
-/** Whether automatic delivery estimates are on (the storefront hides the estimator otherwise). */
-export const enabled = query({ args: {}, handler: () => flag('DELIVERY_AUTOMATION_ENABLED') });
+/** Whether either delivery estimate workflow is available. */
+export const enabled = query({
+  args: { productId: v.optional(v.string()), channel: v.optional(v.union(v.literal('retail'), v.literal('trade'))) },
+  handler: async (ctx, a) => {
+    if (a.productId === undefined) return process.env.DELIVERY_PLANNING_ENABLED === 'true' || flag('DELIVERY_AUTOMATION_ENABLED');
+    if (a.productId.length > 200) return false;
+    const id = ctx.db.normalizeId('commerceProducts', a.productId);
+    const product = id ? await ctx.db.get(id) : null;
+    if (product?.provider === 'zuo') {
+      const listing = await ctx.db.query('commerceListings')
+        .withIndex('by_product_channel', q => q.eq('productId', product._id).eq('channel', a.channel === 'trade' ? 'house' : 'retail')).unique();
+      return !!listing?.published && (listing.planningOnly === true
+        ? process.env.DELIVERY_PLANNING_ENABLED === 'true' : flag('DELIVERY_AUTOMATION_ENABLED'));
+    }
+    return product?.provider === 'ashcroft' && flag('DELIVERY_AUTOMATION_ENABLED');
+  },
+});
 
 export const productProfile = query({
   args: {
@@ -75,11 +97,17 @@ export const productProfile = query({
       if (!listing?.published || !option) return null;
       // Legacy Ashcroft variants use supplier IDs rather than canonical catVariant IDs.
       // These are selling-unit quantities; actual eligibility is rechecked by the engine.
-      if (product?.provider === 'ashcroft') return {
-        piecesPerPack: 1, minimumPacks: option.minimum, incrementPacks: option.increment,
-        ...(a.channel === 'trade' ? { requiresProjectQuote: true } : {}),
-      };
+      if (product?.provider === 'ashcroft') {
+        if (listing.pricingMode === 'approved_v2') {
+          await approvedAshcroftOffer(ctx, listing, a.variantId, a.channel);
+          return { piecesPerPack: 1, minimumPacks: option.minimum, incrementPacks: option.increment };
+        }
+        return { piecesPerPack: 1, minimumPacks: option.minimum, incrementPacks: option.increment,
+          ...(a.channel === 'trade' ? { requiresProjectQuote: true } : {}) };
+      }
       if (!vid || product?.provider !== 'zuo') return null;
+      const planning = listing.planningOnly === true;
+      if (planning ? process.env.DELIVERY_PLANNING_ENABLED !== 'true' : !flag('DELIVERY_AUTOMATION_ENABLED')) return null;
       const cv = await ctx.db.get(vid);
       if (
         !cv ||
@@ -89,6 +117,7 @@ export const productProfile = query({
       )
         return null;
       return {
+        ...(planning ? { planning: true } : {}),
         piecesPerPack: cv.piecesPerPack,
         minimumPacks: cv.orderMinimumPacks,
         incrementPacks: cv.orderIncrementPacks,
@@ -101,7 +130,7 @@ export const productProfile = query({
  * Estimates delivery for a cart or a single product. Returns customer-safe fields only; the
  * internal breakdown stays on the stored estimate for admins.
  */
-export const compute = internalMutation({
+export const compute = indexedInternalMutation({
   args: {
     lines: v.array(lineArg),
     channel: v.union(v.literal('retail'), v.literal('trade')),
@@ -181,6 +210,7 @@ export const compute = internalMutation({
             pieces: l.pieces,
             originZip: l.originZip,
             ...(l.engine ? { economics: l.engine } : {}),
+            ...(l.ashcroftEconomics ? { ashcroftEconomics: l.ashcroftEconomics } : {}),
             ...(l.costRevisionId ? { costRevisionId: l.costRevisionId } : {}),
             ...(l.priceRevisionId ? { priceRevisionId: l.priceRevisionId } : {}),
             category: l.category,
@@ -214,6 +244,8 @@ export const compute = internalMutation({
         reasons: status === 'ok' ? [] : [QUOTE_CTA],
         shipmentGroups: out.groups.map((g, i) => ({
           label: `Shipment ${i + 1}`,
+          serviceLabel: out.groupServiceLabels?.[g.groupKey] ?? out.serviceTerms.label,
+          chargeMinor: status === 'ok' && g.chargeMinor !== undefined ? g.chargeMinor : null,
           items: out.lines
             .filter((l) =>
               g.groupKey === 'ashcroft'

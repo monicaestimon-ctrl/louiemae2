@@ -48,6 +48,8 @@ export const me = query({
       businessName: me.profile?.businessName || null,
       tradeStatus: admin ? ('approved' as const) : me.profile?.tradeStatus || ('none' as const),
       verified: admin || isVerified(me.profile),
+      // Reflects the latest staff decision: set on approval of an application with a resale certificate, cleared otherwise.
+      taxExemptApproved: isVerified(me.profile) && me.profile?.taxExempt === true,
       partner: isPartner(me.profile),
       partnerTier: isPartner(me.profile) ? me.profile?.partnerTier ?? ('base' as const) : null,
       // the partner's own code, so share buttons can add it to the links they copy
@@ -250,13 +252,14 @@ export const adminPricing = query({
     const deepest = Math.max(...HOLM_RULES.projectTiers.map((t) => t.bps));
     const rows = [];
     for (const listing of listings) {
-      const priced = await pricedListing(ctx, listing);
+      const priced = await pricedListing(ctx, listing, true);
       if (!priced) continue;
       for (const x of priced.variants) {
         const listedTrade = Math.round((x.retail * (10000 - HOLM_RULES.tradeDiscountBps)) / 10000);
         const project = Math.min(x.trade, Math.max(x.floor, Math.round((x.trade * (10000 - deepest)) / 10000)));
         const flags: string[] = [];
-        if (x.cost <= 0) flags.push('No dealer cost: trade has no margin floor');
+        if (!x.offerAvailable) flags.push('Availability review required: not a current offer');
+        if (x.trade <= 0) flags.push('Cost review required: new offers unavailable');
         if (x.cost > 0 && x.trade > listedTrade) flags.push(`Floor holds trade at ${Math.round((1 - x.trade / x.retail) * 100)}% off`);
         if (priced.product.provider === 'ashcroft' && !x.freightKnown) flags.push('Freight allowance estimated');
         if (x.cost > 0 && marginBps(project, x.cost) < HOLM_RULES.minMarginBps - 5) flags.push('Below margin floor');
@@ -277,8 +280,8 @@ export const adminPricing = query({
           projectCents: project,
           costCents: x.cost,
           retailMarginBps: x.cost > 0 ? marginBps(x.retail, x.cost) : null,
-          tradeMarginBps: x.cost > 0 ? marginBps(x.trade, x.cost) : null,
-          projectMarginBps: x.cost > 0 ? marginBps(project, x.cost) : null,
+          tradeMarginBps: x.cost > 0 && x.trade > 0 ? marginBps(x.trade, x.cost) : null,
+          projectMarginBps: x.cost > 0 && project > 0 ? marginBps(project, x.cost) : null,
           afterEliteBps,
           type,
           flags,
@@ -418,9 +421,15 @@ export const reviewApplication = mutation({
       .query('holmProfiles')
       .withIndex('by_user', (q) => q.eq('userId', app.userId))
       .unique();
+    // Only the buyer's latest application decides tax exemption, so deciding an older one can't undo a newer certificate.
+    const latest = await ctx.db
+      .query('holmTradeApplications')
+      .withIndex('by_user', (q) => q.eq('userId', app.userId))
+      .order('desc')
+      .first();
     const patch = {
       tradeStatus: a.decision,
-      ...(a.decision === 'approved' && app.taxRequested && app.certificateId ? { taxExempt: true } : {}),
+      ...(latest?._id === app._id ? { taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId) } : {}),
       updatedAt: now,
     };
     if (profile) await ctx.db.patch(profile._id, patch);
@@ -464,6 +473,7 @@ async function priceSelection(
       .query('commerceListings')
       .withIndex('by_product_channel', (q) => q.eq('productId', s.productId).eq('channel', 'house'))
       .unique();
+    if (listing?.pricingMode === 'approved_v2') throw new Error('Use the current project delivery and checkout flow for this approved offer.');
     const priced = listing ? await pricedListing(ctx, listing) : null;
     const variant = priced?.variants.find((x) => x.id === s.variantId);
     const route = listing?.fulfillment?.find((x) => x.id === s.variantId);

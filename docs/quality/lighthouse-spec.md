@@ -2,15 +2,13 @@
 
 Prepared November 10, 2026 for Louie Mae and House of Louie Mae. This specification targets 100 Performance, 100 Accessibility, 100 Best Practices and 100 SEO on public, indexable storefront routes, on mobile and desktop. It also requires accessible, fast, secure private trade and checkout journeys without exposing them to search engines.
 
-Status checkpoint November 20, 2026 (UTC): PR341 is merged at `5d2faa6e72dfa35fecd62489805e1ef3149a5315`; its exact backend and public frontend build were verified, and main CI `44641938752` passed. Anonymous account and sign-in access passed at 390, 844 and 1440 pixels with business commands blocked. The staged catalog now has explicit identity, manual-review and verified-restock controls; current channel prices remain authoritative. An additional 206 supplier photos were prepared, reviewed and read back successfully. These changes do not establish product availability or activate checkout. PR342 subsequently merged at `bd9799c88b4a64281f70a2fe7b97160f93b9121a`; its exact frontend and backend were verified in production. It corrects parcel dimensional rounding and exact-ZIP reporting without activating a freight model or checkout.
+Status checkpoint November 23, 2026 (UTC): PR358 is merged at `896d98838634b255ae3f7078389fc50bd6651be2`, deployed on frontend and backend, and verified through complete anonymous catalog pagination and mobile/desktop referral-page smoke checks. Exact-head PR CI `45102035866`, main CI `45105198233` and CodeRabbit review passed. These read-only checks do not establish checkout or full-spec acceptance.
 
-The last retained fixed-release Lighthouse run is `44634006411` on PR340 commit `25c4a57f16194826069fbfe409fddbb1cb235875`. Fashion mobile passed all five Performance runs at 100; Story mobile was 98/100/100/100/100 and met the repeated-run policy. Lighting mobile was 99/99/100/100/100 and public-shop mobile was 98/100/100/99/100, so both still failed the Performance acceptance batch. HOLM failed the intended-content health gate because its eligible catalog was empty. Accessibility, Best Practices and SEO were 100 across healthy public runs. These are retained measurements, not scores for later deployments; all failing evidence remains preserved.
+The last retained fixed-release Lighthouse run is `45084597142` on PR354 commit `0c34f145` (see the retained manifest for the full SHA). All 120 measurements across 12 public routes, two device profiles and five runs scored 100 in Performance, Accessibility, Best Practices and SEO. Those measurements belong to that exact release, not to later deployments. The full acceptance gate still fails because eleven additional route/persona/state coverage groups remain outstanding.
 
-This performance phase defers Studio, room planning, quiz and sharing modules behind typed loading/recovery boundaries and prioritize eager primary images before bootstrap work, within the existing interaction bypass and deadline. Its build budget and fixtures do not substitute for post-deployment Lighthouse acceptance. The extracted legacy editor internals still retain their existing TypeScript suppression; a typed boundary is not a completed strict editor migration.
+Current operational qualification is separate: 79 selected Ashcroft products were available in the read-only catalog check, while the selected zero/missing-stock items remain unavailable. The 803 selected Zuo records remain drafts; v2 checkout, delivery and partner rollout flags are not activated. Normal authenticated HOLM sign-in, Trade Hub, House management and retail Commerce operations access are verified. Authenticated shopping, checkout and financial lifecycle acceptance remain incomplete.
 
-The November20 00:16 UTC read-only production check found 95 Ashcroft retail listings with no currently verified in-stock rows and zero eligible HOLM rows across five source pages. The prior Ashcroft feed expired November19 at 07:00:18 UTC. Current source qualification, approved delivery configuration, listing/checkout activation and authenticated journeys remain required. The owner deferred Zoho/latest Ashcroft attachment access and authenticated staff/trade browser acceptance; continue independent implementation without repeatedly asking for those inputs. Exact contracted Zuo freight is not a prerequisite for the approved provisional model, but unsupported lanes remain quote-required.
-
-Remaining specification work includes server-side HOLM discovery/filtering/sorting with explicit pagination, strict Room/Studio internals, complete route/persona coverage, manual assistive-technology review, monitoring activation/ownership and current commercial qualification. A merged incremental phase, a successful image upload or a passing fixture does not establish full-spec completion.
+Current cost/MAP/stock and media-rights qualification, approved modeled-delivery configuration, supplier-specific checkout economics, strict Room/Studio internals, remaining route/persona coverage, manual assistive-technology review and monitoring activation/ownership are still required. Exact contracted Zuo freight rates are not a prerequisite for the authorized estimated model; unsupported lanes remain quote-required. Deferred Zoho/latest-attachment access does not stop independent implementation. A deployed phase, successful image upload, passing fixture or high score on registered public routes does not establish full-spec completion or universal purchase availability.
 
 # 1 Success criteria and scope
 
@@ -215,6 +213,46 @@ Read approved project tier settings and actual trade prices from v2 authorities.
 
 Acceptance: first page usable without later pages; no private-price flash during login/logout; filter changes reset cursors; stale requests cannot overwrite current results; catalog-to-project connection preserves variants and correct prices; unauthorized users cannot fetch trade payloads directly.
 
+## 7.1 Shared discovery facets
+
+`lib/holmCatalogFacets.ts` owns display names, coarse type/material hints and approximate color matching for HOLM's catalog adapter and discovery consumers. Curated identities retain their reviewed names and studio assets; an unrelated product with the same marketing name does not inherit them. These display facets never decide commission categories, prices, inventory, delivery eligibility or publication.
+
+Missing type, material and color must remain other/unspecified. A light-gray chair is not lighting, a gold finish is not proof of brass, and a woven textile is not proof of rattan. Primary title material/color takes priority over secondary frame and leg descriptions. A missing title color may use an explicit color field; no default tan color or leather material is inserted. Unknown tones cannot match a known palette. Products with unspecified facets remain browsable without a filter.
+
+This shared classifier is a prerequisite for server-owned discovery, not its completion. The next index/query cutover must preserve current approved role-specific prices, source updates, bounded reads, query-bound cursors, explicit load-more behavior and independently resolved saved projects. Local sorting of a loaded subset must never be presented as global price ordering. Revalidate current eligibility before returning an indexed result; a search row cannot grant checkout access.
+
+The Discover filter interface loads through the existing deferred-feature boundary when opened. It must remain outside the initial HOLM JavaScript dependency graph, with a readable loading state, timeout/retry controls and preserved surrounding navigation. A pending module must receive the latest query and account-price props when it resolves. This code split does not itself change catalog data pagination or grant price access.
+
+## 7.2 Transactional discovery metadata preparation
+
+`holmDiscoveryIndex` contains only published House listing identities and derived display/search attributes. Listing writes maintain it in the same transaction through `convex/functions.ts`; withdrawal, channel change and deletion remove the row. Unrelated timestamp/price updates do not rewrite unchanged metadata. A row is not proof of available stock, approved pricing or checkout eligibility. No customer-facing reader uses this preparation table yet.
+
+Before a future reader cutover, run `holmDiscoveryMigration.begin`, then resume `step` using the exact returned generation, phase and cursor. Each step scans at most 20 source rows with a byte budget. Preparation reconciles listings, removes orphan rows, then verifies both source-to-index and index-to-source coverage. Replayed batches and requests from an older begin generation cannot advance the current run. A mismatch enters `failed`; investigate before restarting. Retain the final version, generation, count and zero-mismatch evidence. These internal operations do not publish products or change stock/prices.
+
+The remaining reader migration must add current role-price ordering and its full invalidation/expiry dependencies, cursor binding, current eligibility revalidation, and the UI load-more transition together. A metadata-only index cannot establish globally ordered current prices. Existing saved-project identity resolution remains independent.
+
+## 7.3 Transactional discovery price preparation
+
+Prepare one internal candidate-price row per published House variant, with independent retail and trade sort indexes, stable product/variant tie keys, approved revision identities and effective windows. These rows never establish current availability, permissions or checkout eligibility. Customer readers must resolve current authority before displaying a result, and cannot expose trade prices to anonymous visitors.
+
+Legacy candidate prices reuse the existing catalog calculation, including the Ashcroft delivery allowance and cost floor. Zuo candidates require exact approved channel/variant revisions and agreement with the published trade snapshot. Stock changes must not change another variant's sort key. Missing costs and invalid prices produce no candidate; absent retail authority remains null.
+
+Maintain derived offers in the source transaction for listing, linked retail price, supplier currency/conversion, linked landed cost, variant price-pointer and price-revision changes. Ignore irrelevant timestamps, images and holds when the price inputs are unchanged. The typed writer guard covers all these source tables. A separate bounded, generation-bound migration repairs orphans and verifies both source and index directions; a mismatch fails preparation. No public reader is enabled by preparation alone.
+
+Before reader cutover, prove complete global ordering with multiple variants, withdrawals, equal prices, role changes and effective-window expiry. Bind cursors to query/viewer identity and index version, prevent stale responses from replacing a new search, and retain independent saved-project resolution. The displayed price and selected variant must agree. A candidate index alone does not satisfy this cutover or the first-page-readiness requirement.
+
+## 7.4 Bounded discovery reader and controlled activation
+
+Discovery metadata version 2 includes a bounded public search document and a tone/name index. Normalize accents and punctuation consistently, use at most 16 terms/200 characters, match any term with prefix matching only on the final term, and use the native search service's relevance ranking. Explicit price sorting uses approved candidate offers and the same search predicate. Before activation, compare native and predicate membership on real production metadata through the read-only `searchParityPage` diagnostic; the local database mock does not certify native multi-term semantics.
+
+Return at most 24 candidate rows per request with a 1 MB read budget. Bind each continuation to the normalized query, filters, page size, signed-in identity, current trade permission, metadata version and both preparation generations. Revalidate current listing, metadata, price, stock and display identity before returning public fields. Anonymous visitors receive null trade prices. Both price directions use each product's cheapest currently eligible channel variant; card price, image, detail identity and project selection must use that same variant. Photo relevance traverses known tone buckets by distance, with unknown tones last; explicit price order takes precedence.
+
+The React reader keeps only a contiguous chain of live page results. A changed upstream continuation immediately excludes its stale suffix, even before subscriptions are replaced. Filters/account changes restart the chain. Empty filtered pages retain an explicit Load more action. Server-provided refresh deadlines recheck effective prices within 30 seconds or at the selected offer's expiry; client time never determines price authority. Loading, unavailable, timeout and manual-retry states must be accessible. Numeric price filters must not impose a cap derived from a partially loaded catalog.
+
+Discovery display references are separate from the home selection and independently resolved saved projects. Remove withdrawn references and clear every viewer's references on teardown. Protect numeric display-ID collisions; persistence and project actions retain canonical product/variant identity. Keep legacy full-catalog behavior for Quiz/Studio features that still require it, but do not download all pages for Discover when the new reader is active.
+
+Activation is a deployment-admin-only audited action, bound to verified metadata and offer generations. Preparation alone leaves the reader off. Deploy compatible code, prepare version 2 metadata, verify native/predicate search parity, verify current price/privacy behavior and browser journeys, then enable the reader and repeat production checks. Disabling the reader restores the existing catalog path without changing product publication, pricing, stock or checkout eligibility. A reader migration does not qualify Zuo products for sale.
+
 # 8 Phase 5 Assets and rendering performance
 
 ## 8.1 Product image pipeline
@@ -409,6 +447,18 @@ Record the previous healthy frontend deployment and backend compatibility range 
 For a bad release, stop further rollout, restore the last compatible frontend, disable the affected new feature if safe, and verify the core journey. A rollback that restores an older frontend must not accidentally reopen products blocked by newer stock/eligibility evidence.
 
 # 14 Completion checklist and handoff requirements
+
+## Product-level retail referral acceptance
+
+HOLM product details separate ordinary trade-product sharing from **Copy retail referral link**. Ordinary product/Pinterest links do not carry a retail referral code. The retail action is deferred until product details open and uses the exact canonical product/variant; it never guesses a retail destination from the product name or public numeric ID.
+
+Preview and creation share the current published retail mapping, purchasable retail variant, supplier inventory/cost availability, catalog holds, explicit referral qualification, category and approved commission schedule. Expired or ambiguous explicit mappings are unavailable. A normalized variant ID must belong to its stated product. Viewing a product never enrolls a member or creates a link. Both referral-generation and commission-accrual flags must be active, and the signed-in identity must have an active referral membership and beneficiary.
+
+Eligible previews show the retail destination, category (lighting is décor), applicable percentage, the actual approved exception note and disclosure example. Creation rechecks eligibility server-side. Generic links only support the public retail home/shop/collection/new-arrivals destinations and cannot bypass product qualification or point at trade/account/admin routes. Existing earned terms and links are not rewritten by this UI change.
+
+The component refreshes time-dependent eligibility every 30 seconds, exposes loading/failure/manual retry states, suppresses duplicate commands, discards late results after product/variant/viewer changes, and offers a selectable URL if clipboard permission fails. No commission action or previously generated URL is displayed when current preview eligibility is unavailable. Browser fixtures verify mobile/desktop layout, accessibility, destination and withdrawal handling without production writes.
+
+Release evidence must distinguish this sharing interface from program activation: current legacy manual qualification records still require the SKU economics audit, and Zuo still requires its current cost/MAP/stock/price evidence. This phase does not activate program flags, certify existing qualification records, create memberships, issue rewards, or authorize payments. Production acceptance additionally needs an authorized authenticated member journey and a qualified purchasable retail listing; synthetic fixture success is not that proof.
 
 Implementation is complete only when:
 

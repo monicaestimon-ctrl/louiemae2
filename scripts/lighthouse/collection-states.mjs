@@ -12,7 +12,8 @@ const mocks = {
   '/useKidsRootPreview': `export const useKidsRootPreview=()=>({products:[],loading:false,unavailable:false});`,
   '/NewsletterContext': `export const useNewsletter=()=>({addSubscriberWithTags:()=>{throw Error('Subscription prohibited in this fixture')}});`,
   '/LazyProductPreview': `export const LazyProductPreview=()=>null;`,
-  '/useStoreCatalog': `export function useStoreCatalog(config,category,ready,sort){window.lastSort=sort;const s=window.catalogFixture;const rows=s.mode==='populated'||s.mode==='partial-error'?[{id:'sofa',name:'Fixture sofa',images:[],price:1000,category:'Sofas',variantCount:2,isNew:true,inStock:false}]:[];return{products:ready?rows:[],loading:s.mode==='loading',unavailable:s.mode==='failed',complete:s.mode==='empty'||s.mode==='populated',canLoadMore:s.mode==='incomplete',loadingMore:false,additionalLoadingFailed:s.mode==='partial-error',loadMore:()=>{window.catalogFixture={mode:'populated'};window.dispatchEvent(new Event('fixture'));}}}export const useStoreCategoryOptions=()=>({categories:['All','Sofas','Chairs'],canLoadMore:false,loading:false});`,
+  '/useStoreCatalog': `export function useStoreCatalog(config,category,ready,sort){window.lastSort=sort;const s=window.catalogFixture;const rows=s.mode==='populated'||s.mode==='partial-error'?[{id:'sofa',name:'Fixture sofa',images:[],price:1000,category:'Sofas',variantCount:2,isNew:true,inStock:false}]:[];return{products:ready?rows:[],loading:s.mode==='loading',unavailable:s.mode==='failed',complete:s.mode==='empty'||s.mode==='populated',canLoadMore:s.mode==='incomplete',loadingMore:false,additionalLoadingFailed:s.mode==='partial-error',loadMore:()=>{window.catalogFixture={mode:'populated'};window.dispatchEvent(new Event('fixture'));}}}`,
+  '/useStoreCategoryOptions': `export const useStoreCategoryOptions=()=>({categories:['All','Sofas','Chairs'],canLoadMore:false,loading:false});`,
 };
 const bundle = await build({
   stdin: {

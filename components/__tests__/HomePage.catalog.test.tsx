@@ -23,7 +23,7 @@ vi.mock('../useStorefrontProductDetail', () => ({ useStorefrontProductDetail: (i
 } }));
 const CartProof = () => { const cart = useCart(); return <output aria-label="Cart proof">{JSON.stringify({ count: cart.itemCount, subtotal: cart.subtotal, variant: cart.items[0]?.selectedVariant?.id, product: cart.items[0]?.product.id })}</output>; };
 const App = () => <CartProvider><HomePage /><CartProof /></CartProvider>;
-const open = async () => { fireEvent.click(screen.getByRole('button', { name: 'Quick view Catalog chair' })); await waitFor(() => expect(screen.queryByText('Opening product details…')).toBeNull(), { timeout: 5_000 }); };
+const open = async () => { fireEvent.click(screen.getByRole('button', { name: 'Quick View Catalog chair' })); await waitFor(() => expect(screen.queryByText('Opening product details…')).toBeNull(), { timeout: 5_000 }); };
 beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear(); mocks.ready = true; mocks.failed = false; mocks.loading = false; mocks.unavailable = false; mocks.detailFailed = false;
   mocks.product = { id: 'real-product', name: 'Authoritative chair', fulfillmentProvider: 'ashcroft', description: 'Real details', category: 'Chairs', price: 420, images: ['chair.jpg'], inStock: true,
@@ -65,6 +65,7 @@ describe('homepage real catalog purchase flow', () => {
     render(<App />);
     expect(mocks.catalog).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'furniture' }), 'All', true, 'featured', 6);
     expect(mocks.detail).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: 'Catalog chair' })).toHaveAttribute('href', '/products/real-product');
     await open(); expect(mocks.detail).toHaveBeenLastCalledWith('real-product');
     expect(within(screen.getByRole('dialog')).getByText('$420')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Select Option First' })).toBeDisabled();
@@ -109,7 +110,7 @@ describe('homepage real catalog purchase flow', () => {
   it('does not show sample products when the catalog is unavailable', async () => {
     mocks.ready = false; render(<App />);
     expect(screen.getByText(/Products are temporarily unavailable/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Quick view Catalog chair' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Quick View Catalog chair' })).toBeNull();
     expect(mocks.catalog).toHaveBeenLastCalledWith(expect.anything(), 'All', false, 'featured', 6);
   });
 });

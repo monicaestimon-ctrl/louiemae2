@@ -81,13 +81,13 @@ export function productMatchesCategory(
 
 // A serializable equivalent of the existing category matcher for bounded
 // catalog queries. It preserves explicit-ID precedence and legacy fallback.
-export interface CatalogCategoryFilter {
+export type CatalogCategoryFilter = {
   requested: string;
   hierarchy: boolean;
   validIds: string[];
   descendantIds: string[];
   legacyValues: string[];
-}
+};
 export function buildCatalogCategoryFilter(requested: string, collection: CollectionConfig | undefined): CatalogCategoryFilter {
   const category = collection?.subcategories.find(item => item.id === requested || item.title === requested);
   if (!collection || !category) return { requested, hierarchy: false, validIds: [], descendantIds: [], legacyValues: [] };

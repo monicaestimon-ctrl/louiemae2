@@ -13,7 +13,7 @@ const stubs = {
 };
 const fixture = await build({
   stdin: {
-    contents: `import React from'react';import{createRoot}from'react-dom/client';import{CartProvider,useCart}from'./contexts/CartContext';import{LazyCartDrawer}from'./components/cart/LazyCartDrawer';function Controls(){const cart=useCart();return <main><h1>Cart loading verification</h1><button id="open" onClick={cart.openCart}>Open cart</button><button id="add" onClick={()=>cart.addToCart({id:'saved-chair',name:'Saved chair',price:100,images:[],description:'',category:'Chairs',collection:'furniture',fulfillmentProvider:'ashcroft'},3)}>Add three chairs</button><output id="count">{cart.itemCount}</output><LazyCartDrawer/></main>}createRoot(document.getElementById('root')).render(<CartProvider><Controls/></CartProvider>);`,
+    contents: `import React from'react';import{createRoot}from'react-dom/client';import{CartProvider,useCart}from'./contexts/CartContext';import{LazyCartDrawer}from'./components/cart/LazyCartDrawer';import{CheckoutCancel}from'./components/checkout/CheckoutCancel';function Controls(){const cart=useCart();return <main><h1>Cart loading verification</h1>{window.fixtureCancel&&<CheckoutCancel/>}<button id="open" onClick={cart.openCart}>Open cart</button><button id="add" onClick={()=>cart.addToCart({id:'saved-chair',name:'Saved chair',price:100,images:[],description:'',category:'Chairs',collection:'furniture',fulfillmentProvider:'ashcroft'},3)}>Add three chairs</button><output id="count">{cart.itemCount}</output><LazyCartDrawer/></main>}createRoot(document.getElementById('root')).render(<CartProvider><Controls/></CartProvider>);`,
     resolveDir: process.cwd(),
     loader: 'tsx',
   },
@@ -119,6 +119,19 @@ const browser = await puppeteer.launch({
 const results = [];
 await mkdir('artifacts/lighthouse', { recursive: true });
 try {
+  for (const width of [390, 1440]) {
+    mode = 'normal';
+    const page = await browser.newPage();
+    await page.setViewport({width, height: 900});
+    await page.evaluateOnNewDocument(() => { window.fixtureCancel = true; });
+    await page.goto(origin, {waitUntil: 'networkidle0'});
+    await page.waitForSelector('#open');
+    await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'View Cart').click());
+    await page.waitForSelector('[data-cart-panel]');
+    await page.screenshot({path: `artifacts/lighthouse/cancel-cart-${width}.png`});
+    results.push({scenario: 'cancel-return', width, opensCart: true});
+    await page.close();
+  }
   for (const [width, height] of [
     [320, 900],
     [844, 390],

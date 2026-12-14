@@ -12,7 +12,7 @@ const stubs = {
 };
 const fixture = await build({
   stdin: {
-    contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{CartProvider,useCart}from'./contexts/CartContext';import{LazyProductPreview}from'./components/LazyProductPreview';function Controls(){const[selection,setSelection]=useState(null);const cart=useCart();return <main><h1>Product preview verification</h1><button id="home" onClick={()=>setSelection('home')}>Open home preview</button><button id="collection" onClick={()=>setSelection('collection')}>Open collection preview</button><output id="cart">{cart.items.map(item=>item.selectedVariant?.id+':'+item.quantity).join(',')}</output><LazyProductPreview productId={selection} presentation={selection==='collection'?'collection':'home'} collectionTitle="Furniture" initialVariantId={selection==='collection'?'collection-walnut':undefined} onClose={()=>setSelection(null)}/></main>}createRoot(document.getElementById('root')).render(<CartProvider><Controls/></CartProvider>)`,
+    contents: `import React,{useState}from'react';import{createRoot}from'react-dom/client';import{CartProvider,useCart}from'./contexts/CartContext';import{LazyProductPreview}from'./components/LazyProductPreview';function Controls(){const[selection,setSelection]=useState(null);const cart=useCart();return <main><h1>Product preview verification</h1><button id="home" onClick={()=>setSelection('home')}>Open home preview</button><button id="collection" onClick={()=>setSelection('collection')}>Open collection preview</button><output id="cart">{cart.items.map(item=>item.selectedVariant?.id+':'+item.quantity).join(',')}</output><LazyProductPreview productId={selection} collectionTitle={selection==='collection'?'Furniture':undefined} initialVariantId={selection==='collection'?'collection-walnut':undefined} onClose={()=>setSelection(null)}/></main>}createRoot(document.getElementById('root')).render(<CartProvider><Controls/></CartProvider>)`,
     resolveDir: process.cwd(),
     loader: 'tsx',
   },
@@ -45,17 +45,11 @@ const fixture = await build({
   ],
 });
 const files = new Map(fixture.outputFiles.map((f) => ['/' + basename(f.path), f.text]));
-const entries = Object.fromEntries(
-  ['HomeProductPreview', 'CollectionProductPreview'].map((name) => [
-    name,
-    '/' +
-      basename(
-        Object.entries(fixture.metafile.outputs).find(([, v]) =>
-          v.entryPoint?.endsWith('/' + name + '.tsx')
-        )[0]
-      ),
-  ])
+const quickViewOutputs = Object.entries(fixture.metafile.outputs).filter(([, v]) =>
+  v.entryPoint?.endsWith('/ProductQuickView.tsx')
 );
+assert.equal(quickViewOutputs.length, 1, 'Expected one deferred ProductQuickView chunk');
+const quickViewEntry = '/' + basename(quickViewOutputs[0][0]);
 const assets = await readdir('dist/assets');
 const css = await readFile(
   'dist/assets/' + assets.find((f) => f.startsWith('main-') && f.endsWith('.css')),
@@ -86,7 +80,7 @@ const server = createServer((req, res) => {
   }
   const body = files.get(req.url);
   if (body !== undefined) {
-    if (Object.values(entries).includes(req.url)) {
+    if (req.url === quickViewEntry) {
       requests.push(req.url);
       if (mode === 'failed') {
         res.writeHead(503).end();
@@ -203,8 +197,8 @@ try {
           'Walnut'
         );
         await checkAxe();
-        assert.equal(requests.filter((x) => x === entries.HomeProductPreview).length, 1);
-        assert.equal(requests.filter((x) => x === entries.CollectionProductPreview).length, 1);
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0], quickViewEntry);
       } else {
         await page.waitForSelector('[role=alert]', { visible: true });
         await checkAxe();

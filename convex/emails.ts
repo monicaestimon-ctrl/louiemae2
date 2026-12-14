@@ -4,6 +4,20 @@ import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { Resend } from "resend";
 
+// Order/customer/supplier values are text, never trusted email markup.
+const escapeHtml = (value: string): string => value
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+function trackingHref(value: string): string | null {
+    try {
+        const url = new URL(value);
+        if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+        return escapeHtml(url.href);
+    } catch { return null; }
+}
+
+
 // Internal action to send order confirmation email
 export const sendOrderConfirmation = internalAction({
     args: {
@@ -44,7 +58,7 @@ export const sendOrderConfirmation = internalAction({
             const itemsHtml = items.map((item) => `
                 <tr>
                     <td style="padding: 12px; border-bottom: 1px solid #E8E3DD;">
-                        <strong style="color: #4A3B32;">${item.name}</strong>
+                        <strong style="color: #4A3B32;">${escapeHtml(item.name)}</strong>
                     </td>
                     <td style="padding: 12px; border-bottom: 1px solid #E8E3DD; text-align: center;">
                         ${item.quantity}
@@ -60,10 +74,10 @@ export const sendOrderConfirmation = internalAction({
                 <div style="background: #F9F7F4; padding: 20px; margin: 20px 0;">
                     <h3 style="color: #4A3B32; margin: 0 0 10px 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em;">Shipping Address</h3>
                     <p style="margin: 0; color: #6B5D52;">
-                        ${shippingAddress.line1}<br>
-                        ${shippingAddress.line2 ? shippingAddress.line2 + '<br>' : ''}
-                        ${shippingAddress.city}, ${shippingAddress.state || ''} ${shippingAddress.postalCode}<br>
-                        ${shippingAddress.country}
+                        ${escapeHtml(shippingAddress.line1)}<br>
+                        ${shippingAddress.line2 ? escapeHtml(shippingAddress.line2) + '<br>' : ''}
+                        ${escapeHtml(shippingAddress.city)}, ${escapeHtml(shippingAddress.state || '')} ${escapeHtml(shippingAddress.postalCode)}<br>
+                        ${escapeHtml(shippingAddress.country)}
                     </p>
                 </div>
             ` : '';
@@ -87,11 +101,11 @@ export const sendOrderConfirmation = internalAction({
                             </div>
                             <div style="padding: 40px;">
                                 <h2 style="color: #4A3B32; font-weight: normal; margin: 0 0 20px 0;">
-                                    Thank you for your order${customerName ? `, ${customerName}` : ''}!
+                                    Thank you for your order${customerName ? `, ${escapeHtml(customerName)}` : ''}!
                                 </h2>
                                 <p style="color: #6B5D52; line-height: 1.6; margin: 0 0 30px 0;">
                                     We're preparing your order and will send tracking info once it ships. 
-                                    Your order reference is <strong>${orderId}</strong>.
+                                    Your order reference is <strong>${escapeHtml(orderId)}</strong>.
                                 </p>
                                 <h3 style="color: #4A3B32; font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em; margin: 30px 0 15px 0;">Order Summary</h3>
                                 <table style="width: 100%; border-collapse: collapse;">
@@ -123,7 +137,7 @@ export const sendOrderConfirmation = internalAction({
                                 ${addressHtml}
                             </div>
                             <div style="background: #F9F7F4; padding: 30px; text-align: center;">
-                                <p style="margin: 0 0 10px 0; color: #6B5D52; font-size: 14px;">Questions? Contact us at hello@louiemae.com</p>
+                                <p style="margin: 0 0 10px 0; color: #6B5D52; font-size: 14px;">Questions? Contact us at withlove@louiemae.com</p>
                                 <p style="margin: 0; color: #9B8B7A; font-size: 12px;">© 2024 Louie Mae. All rights reserved.</p>
                             </div>
                         </div>
@@ -167,10 +181,11 @@ export const sendShippingNotification = internalAction({
 
         try {
             const { customerEmail, customerName, orderId, trackingNumber, trackingUrl, carrier, estimatedDelivery } = args;
+            const href = trackingHref(trackingUrl);
 
             const estimatedDeliveryHtml = estimatedDelivery ? `
                 <p style="color: #6B5D52; margin: 20px 0 0 0; font-size: 14px;">
-                    <strong>Estimated Delivery:</strong> ${estimatedDelivery}
+                    <strong>Estimated Delivery:</strong> ${escapeHtml(estimatedDelivery)}
                 </p>
             ` : '';
 
@@ -197,12 +212,12 @@ export const sendShippingNotification = internalAction({
                                         <span style="font-size: 40px;">📦</span>
                                     </div>
                                     <h2 style="color: #4A3B32; font-weight: normal; margin: 0;">
-                                        Your order is on its way${customerName ? `, ${customerName}` : ''}!
+                                        Your order is on its way${customerName ? `, ${escapeHtml(customerName)}` : ''}!
                                     </h2>
                                 </div>
                                 
                                 <p style="color: #6B5D52; line-height: 1.6; margin: 0 0 30px 0; text-align: center;">
-                                    Great news! Your order <strong>${orderId}</strong> has shipped and is on its way to you.
+                                    Great news! Your order <strong>${escapeHtml(orderId)}</strong> has shipped and is on its way to you.
                                 </p>
 
                                 <div style="background: #F9F7F4; padding: 25px; margin: 20px 0; border-radius: 8px;">
@@ -212,28 +227,28 @@ export const sendShippingNotification = internalAction({
                                     <table style="width: 100%;">
                                         <tr>
                                             <td style="padding: 8px 0; color: #6B5D52; font-size: 14px;">Carrier</td>
-                                            <td style="padding: 8px 0; text-align: right; color: #4A3B32; font-weight: bold;">${carrier}</td>
+                                            <td style="padding: 8px 0; text-align: right; color: #4A3B32; font-weight: bold;">${escapeHtml(carrier)}</td>
                                         </tr>
                                         <tr>
                                             <td style="padding: 8px 0; color: #6B5D52; font-size: 14px;">Tracking Number</td>
-                                            <td style="padding: 8px 0; text-align: right; color: #4A3B32; font-family: monospace; font-weight: bold;">${trackingNumber}</td>
+                                            <td style="padding: 8px 0; text-align: right; color: #4A3B32; font-family: monospace; font-weight: bold;">${escapeHtml(trackingNumber)}</td>
                                         </tr>
                                     </table>
                                     ${estimatedDeliveryHtml}
                                 </div>
 
-                                <div style="text-align: center; margin: 30px 0;">
-                                    <a href="${trackingUrl}" style="display: inline-block; background: #C9A96E; color: #FFFFFF; text-decoration: none; padding: 15px 40px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em; font-weight: bold; border-radius: 4px;">
+                                ${href ? `<div style="text-align: center; margin: 30px 0;">
+                                    <a href="${href}" style="display: inline-block; background: #C9A96E; color: #FFFFFF; text-decoration: none; padding: 15px 40px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.1em; font-weight: bold; border-radius: 4px;">
                                         Track Your Package
                                     </a>
-                                </div>
+                                </div>` : ''}
 
                                 <p style="color: #9B8B7A; font-size: 12px; text-align: center; line-height: 1.6; margin-top: 30px;">
                                     Tracking information may take up to 24 hours to update after shipment.
                                 </p>
                             </div>
                             <div style="background: #F9F7F4; padding: 30px; text-align: center;">
-                                <p style="margin: 0 0 10px 0; color: #6B5D52; font-size: 14px;">Questions? Contact us at hello@louiemae.com</p>
+                                <p style="margin: 0 0 10px 0; color: #6B5D52; font-size: 14px;">Questions? Contact us at withlove@louiemae.com</p>
                                 <p style="margin: 0; color: #9B8B7A; font-size: 12px;">© 2024 Louie Mae. All rights reserved.</p>
                             </div>
                         </div>
@@ -281,10 +296,6 @@ export const sendOrderSplitNotification = internalAction({
                 return { success: false, error: "No split packages provided" };
             }
 
-            // Escape HTML special characters to prevent injection from untrusted CJ data
-            const escapeHtml = (str: string): string =>
-                str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
             // Build the split packages list
             const packagesHtml = splitOrderIds.map((id, idx) => `
                 <tr>
@@ -325,7 +336,7 @@ export const sendOrderSplitNotification = internalAction({
                                 </div>
                                 
                                 <p style="color: #6B5D52; line-height: 1.6; margin: 0 0 30px 0; text-align: center;">
-                                    Your order <strong>${orderId}</strong> is being shipped in <strong>${splitCount} separate packages</strong> 
+                                    Your order <strong>${escapeHtml(orderId)}</strong> is being shipped in <strong>${splitCount} separate packages</strong>
                                     to ensure the fastest possible delivery. You'll receive individual tracking numbers for each package as they ship.
                                 </p>
 
@@ -343,7 +354,7 @@ export const sendOrderSplitNotification = internalAction({
                                 </p>
                             </div>
                             <div style="background: #F9F7F4; padding: 30px; text-align: center;">
-                                <p style="margin: 0 0 10px 0; color: #6B5D52; font-size: 14px;">Questions? Contact us at hello@louiemae.com</p>
+                                <p style="margin: 0 0 10px 0; color: #6B5D52; font-size: 14px;">Questions? Contact us at withlove@louiemae.com</p>
                                 <p style="margin: 0; color: #9B8B7A; font-size: 12px;">© 2024 Louie Mae. All rights reserved.</p>
                             </div>
                         </div>

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ATTRIBUTION_MS, activeRef, captureRefFromUrl, normalizeCode, pieceShareUrl, rememberRef, shareOrigin, visitorId } from './partnerLink';
 import { partnerQuery } from '../api/og';
 
@@ -18,7 +18,7 @@ describe('partner links in the browser', () => {
     const record = partner();
     const got = await captureRefFromUrl(record, 'site:/collection/furniture');
     expect(got?.code).toBe('MAE1234');
-    expect(record).toHaveBeenCalledWith({ refCode: 'MAE1234', channel: 'pin', target: 'site:/collection/furniture', visitorId: visitorId() });
+    expect(record).toHaveBeenCalledWith({ refCode: 'MAE1234', channel: 'pin', target: 'site:/collection/furniture', visitorId: visitorId(), consent: 'unknown', landingPath: '/collection/furniture' });
     expect(window.location.search).toBe('');
     expect(window.location.hash).toBe('#collection/furniture');
     expect(activeRef()?.code).toBe('MAE1234');
@@ -70,16 +70,54 @@ describe('partner links in the browser', () => {
     expect(visitorId()).toBe(id);
   });
 
+  describe('Global Privacy Control and opt-out (D-13)', () => {
+    const gpc = (on: boolean) => Object.defineProperty(window.navigator, 'globalPrivacyControl', { value: on, configurable: true });
+    afterEach(() => gpc(false));
+
+    it('reports the visit as opted out but stores no referral code or visitor id when GPC is on', async () => {
+      gpc(true);
+      go('/collection/furniture?ref=mae1234&ch=pin#collection/furniture');
+      const record = partner();
+      const got = await captureRefFromUrl(record, 'site:/collection/furniture');
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({ refCode: 'MAE1234', consent: 'denied', landingPath: '/collection/furniture' }));
+      expect(got?.code).toBe('MAE1234');
+      expect(localStorage.getItem('hol:ref')).toBeNull();
+      expect(localStorage.getItem('hol:visitor')).toBeNull();
+      expect(activeRef()).toBeNull();
+    });
+
+    it('keeps an in-memory visitor id for the page only, and ignores an earlier stored code', () => {
+      rememberRef('HOUSE42', 'link');
+      gpc(true);
+      expect(activeRef()).toBeNull();
+      const id = visitorId();
+      expect(visitorId()).toBe(id);
+      expect(localStorage.getItem('hol:visitor')).toBeNull();
+    });
+
+    it('stores nothing after the visitor opts out in the cookie choice', () => {
+      localStorage.setItem('lm:consent', 'denied');
+      rememberRef('HOUSE42', 'link');
+      expect(localStorage.getItem('hol:ref')).toBeNull();
+      expect(activeRef()).toBeNull();
+    });
+
+    it('still stores a code for a visitor who has not opted out', () => {
+      rememberRef('HOUSE42', 'link');
+      expect(activeRef()?.code).toBe('HOUSE42');
+    });
+  });
+
   it('forgets a code after 30 days', () => {
     rememberRef('HOUSE42', 'link', 1_000);
     expect(activeRef(1_000 + ATTRIBUTION_MS - 1)?.code).toBe('HOUSE42');
     expect(activeRef(1_000 + ATTRIBUTION_MS)).toBeNull();
   });
 
-  it('builds piece links on louiemae.com with the code only when there is one', () => {
+  it('keeps ordinary trade-piece links separate from retail referral codes', () => {
     expect(shareOrigin()).toBe('https://www.louiemae.com'); // jsdom runs on localhost
-    expect(pieceShareUrl('https://www.louiemae.com', 7, 'MAE1234', 'pin')).toBe('https://www.louiemae.com/trade?ref=MAE1234&ch=pin#p/7');
-    expect(pieceShareUrl('https://www.louiemae.com', 7, null)).toBe('https://www.louiemae.com/trade#p/7');
+    expect(pieceShareUrl('https://www.louiemae.com', 7)).toBe('https://www.louiemae.com/trade#p/7');
+    expect(pieceShareUrl('https://www.louiemae.com', 'piece?ref=OTHER')).toBe('https://www.louiemae.com/trade#p/piece%3Fref%3DOTHER');
     expect(normalizeCode(' mae-12 34 ')).toBe('MAE1234');
     expect(normalizeCode('abc')).toBe('');
   });

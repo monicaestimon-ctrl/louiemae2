@@ -18,6 +18,8 @@ vi.mock('../useStorefrontProductDetail', () => ({ useStorefrontProductDetail: (i
 vi.mock('../useStoreCatalog', () => ({
   useStoreCatalog: (_config: unknown, _category: string, ready: boolean) => ({ products: ready ? mocks.products : [], loading: false,
     complete: ready && mocks.complete, canLoadMore: ready && !mocks.complete, loadingMore: false, loadMore: mocks.load }),
+}));
+vi.mock('../useStoreCategoryOptions', () => ({
   useStoreCategoryOptions: () => ({ categories: ['All', 'Dresses', 'Legacy beyond first page'], canLoadMore: true, loading: false, loadMore: mocks.load }),
 }));
 beforeEach(() => { vi.clearAllMocks(); mocks.detailProduct = null; mocks.detailFailed = false; mocks.previewFailed = false; mocks.previewVersion = CATALOG_VERSION; mocks.ready = true; mocks.complete = false; mocks.products = []; });
@@ -82,6 +84,8 @@ describe('store catalog integration', () => {
     expect([...new Set(active.map(call => getFunctionName(call[0])))]).toEqual(['catalog:kidsRootPreview']);
   });
   it('opens Kids preview detail by stable ID without enabling a preview purchase', async () => {
+    // Warm the module so assertions measure the click and data request.
+    await import('../ProductQuickView');
     mocks.products = [{ id: 'root-preview', name: 'Root dress', images: ['image'], price: 32, category: 'Dresses', variantCount: 150 }];
     render(<StorePage collection="kids" />);
     const card = screen.getByRole('button', { name: /Root dress/ });
@@ -112,8 +116,10 @@ describe('store catalog integration', () => {
   it('opens full details by ID and uses the complete option count on compact cards', async () => {
     mocks.products = [{ id: 'late-product', name: 'Late product', images: ['image'], price: 12, category: 'Dresses', isNew: false, variantCount: 150 }];
     render(<StorePage collection="kids" initialCategory="All" forceProductView />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Late product' })).toBeInTheDocument();
     expect(screen.getByText('Multiple Options')).toBeTruthy();
-    fireEvent.click(screen.getByAltText('Late product'));
+    expect(screen.getByRole('link', { name: 'Late product' })).toHaveAttribute('href', '/products/late-product');
+    fireEvent.click(screen.getByRole('button', { name: 'Quick View Late product' }));
     // Wait for the actual lazy module to mount before inspecting its hook call.
     expect(await screen.findByText('Loading product details…', {}, { timeout: 5000 })).toBeTruthy();
     expect(mocks.detail).toHaveBeenLastCalledWith('late-product');

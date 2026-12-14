@@ -9,7 +9,7 @@ export const CartIcon: React.FC = () => {
     <>
       <button
         onClick={toggleCart}
-        className="relative p-2 text-earth hover:text-bronze transition-colors"
+        className="relative grid h-11 w-11 place-items-center text-earth hover:text-bronze transition-colors"
         aria-label="Shopping Cart"
       >
         <ShoppingBag className="w-5 h-5" />

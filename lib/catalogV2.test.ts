@@ -13,6 +13,25 @@ const D = 24 * H;
 const policy = { stockSyncMaxHours: 24, checkoutSourceMaxHours: 24, costMapMaxDays: 7, recheckOnSupplierNotice: true };
 
 describe('commission categories (S08)', () => {
+  it.each(['Bedroom Salisbury Queen Platform Bed Frame', 'King bed-frame', 'Upholstered bed frames'])('recognizes bed frames as furniture: %s', text => {
+    expect(proposeCategory(text).category).toBe('furniture');
+  });
+  it('retains picture frames and other accessory conflicts', () => {
+    expect(proposeCategory('Picture frame').category).toBe('decor');
+    for (const text of ['Bed frame with picture frame', 'Bed frame tray', 'Decor bed frame', 'Armchair pillow',
+      'Bed frame replacement brackets', 'Bed-frame accessories', 'Bed frame hardware', 'Bed frame legs', 'Bed frame replacement slats'])
+      expect(proposeCategory(text).category).toBe('review_required');
+  });
+  it.each(['Seating', 'Armchair', 'Outdoor armchairs', 'Bench', 'Benches', 'Outdoor extendable bench', 'Bedroom chest', 'Storage chests', 'Outdoor bar cart'])('recognizes catalog furniture terminology: %s', text => {
+    expect(proposeCategory(text)).toEqual({ category: 'furniture', reason: 'furniture term' });
+  });
+  it('keeps broad room categories and ambiguous merchandise in review', () => {
+    for (const text of ['Outdoor', 'Bedroom', 'Mystery item', 'Seating apparel', 'Decor Bar cart tray', 'Armchair pillow', 'Bench cushion decor'])
+      expect(proposeCategory(text).category).toBe('review_required');
+    expect(proposeCategory('Seating table lamp').category).toBe('decor');
+    expect(proposeCategory('Light oak bench').category).toBe('furniture');
+  });
+
   it('maps lighting to décor and refuses ambiguous text', () => {
     expect(proposeCategory('Table lamp').category).toBe('decor');
     expect(proposeCategory('Pendant lighting').category).toBe('decor');

@@ -1,4 +1,5 @@
 import { STOREFRONT_ORIGIN } from './lib/productMetadata';
+import { useReferralAssociation } from './contexts/useReferralAssociation';
 import React, {
   useState,
   useEffect,
@@ -25,7 +26,7 @@ import {
   storefrontRoute,
 } from './lib/storefrontNavigation';
 import { NewsletterPopup } from './components/NewsletterPopup';
-import { SiteProvider, useSite } from './contexts/BlogContext';
+import { SiteProvider, useCustomPagesDemand, useSite } from './contexts/BlogContext';
 import { NewsletterProvider } from './contexts/NewsletterContext';
 import { CartProvider } from './contexts/CartContext';
 import { CartIcon } from './components/cart/CartIcon';
@@ -33,6 +34,7 @@ import { LazyCartDrawer } from './components/cart/LazyCartDrawer';
 import { useConvex, useMutation } from 'convex/react';
 import { api } from './convex/_generated/api';
 import { captureRefFromUrl, visitorId } from './lib/partnerLink';
+import { clickContext, gpcEnabled, referralConsent } from './lib/referralPrivacy';
 import { safeRedirect } from './lib/enrollment';
 import { LazyDeliveryQuoteAccess } from './components/delivery/LazyDeliveryQuoteAccess';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -94,8 +96,8 @@ const PageFallback = ({ hidden }: { hidden: boolean }) => hidden ? null : (
   </main>
 );
 
-// The full desktop navigation only shows at 1600px and wider; narrower screens never build it.
-const WIDE_NAV = '(min-width: 1600px)';
+// Build desktop navigation only at the same breakpoint used by the header.
+const WIDE_NAV = '(min-width: 1024px)';
 const subscribeWideNav = (onChange: () => void) => {
   const mql = window.matchMedia(WIDE_NAV);
   mql.addEventListener('change', onChange);
@@ -106,7 +108,8 @@ const isWideNav = () => window.matchMedia(WIDE_NAV).matches;
 // We need a wrapper component to use the context inside App
 /** Keep shared navigation and cart state outside recoverable route content. */
 const AppContent = () => {
-  const { siteContent, customPagesStatus, siteContentStatus } = useSite();
+  const { siteContent, customPagesStatus, siteContentStatus, isAuthenticated, isAuthLoading } = useSite();
+  useReferralAssociation(isAuthenticated && !isAuthLoading);
   // A visit through a partner link (?ref=CODE&ch=channel) on any storefront page: saved for
   // 30 days and shared with /trade, then taken out of the address bar.
   const recordPartnerClick = useMutation(api.holmPartners.recordClick);
@@ -117,27 +120,18 @@ const AppContent = () => {
     const m = window.location.pathname.match(/^\/r\/([a-z0-9]{8,24})$/);
     if (!m) return;
     const linkId = m[1];
-    let referrerHost: string | undefined;
-    try {
-      referrerHost = document.referrer ? new URL(document.referrer).hostname : undefined;
-    } catch {
-      referrerHost = undefined;
-    }
-    const consent = (() => {
-      try {
-        const c = localStorage.getItem('lm:consent');
-        return c === 'granted' || c === 'denied' ? c : 'unknown';
-      } catch {
-        return 'unknown';
-      }
-    })() as 'granted' | 'denied' | 'unknown';
+    // Origin of the referring site only, never its path or query string.
+    const { referrerOrigin } = clickContext(document.referrer, undefined);
+    // D-13: an opt-out or Global Privacy Control stores nothing; the click is still recorded, ineligible.
+    const consent = referralConsent();
     void (async () => {
       try {
         await recordReferralClick({
           linkId,
           visitorKey: visitorId(),
           userAgent: navigator.userAgent,
-          ...(referrerHost ? { referrerHost } : {}),
+          ...(referrerOrigin ? { referrerOrigin } : {}),
+          ...(gpcEnabled() ? { gpc: true } : {}),
           consent,
         });
       } catch {
@@ -183,6 +177,8 @@ const AppContent = () => {
   const [mobileMenuBuilt, setMobileMenuBuilt] = useState(false);
   const wideNav = useSyncExternalStore(subscribeWideNav, isWideNav);
   const [activePage, setActivePage] = useState(() => storefrontRoute(window.location));
+  // BlogPage and the owner workspace register their own feeds; only custom pages render here.
+  useCustomPagesDemand(activePage.startsWith('#pages/'));
   useLayoutEffect(() => {
     const shell = document.getElementById('lm-shell');
     if (shell) shell.hidden = activePage !== 'home';
@@ -267,12 +263,6 @@ const AppContent = () => {
         'Discover the heart behind Louie Mae — a journey of faith, craftsmanship, and calling. From artisan jewelry to curated lifestyle, every piece tells a story.';
       image = `${BASE_URL}/images/brand/fam2.png`;
       url = `${BASE_URL}/story`;
-    } else if (activePage === 'blog') {
-      title = 'Simply by Mae | Louie Mae';
-      description =
-        'Stories, inspiration, and behind-the-scenes moments from the Louie Mae journey.';
-      image = `${BASE_URL}/images/brand/blog-main-v2.png`;
-      url = `${BASE_URL}/blog`;
     } else if (activePage === 'creators') {
       title = 'Earn as a creator | Louie Mae';
       description =
@@ -304,7 +294,6 @@ const AppContent = () => {
     setMeta('meta[name="twitter:description"]', description);
     setMeta('meta[name="twitter:image"]', image);
     setMeta('meta[name="description"]', description);
-    setMeta('link[rel="canonical"]', url);
     const canonical = document.querySelector('link[rel="canonical"]');
     if (canonical) canonical.setAttribute('href', url);
   }, [activePage, siteContent.collections]);
@@ -317,6 +306,9 @@ const AppContent = () => {
   let dynamicPageData = null;
 
   const selectedProductRoute = productRoute(activePage);
+  const routeBoundaryKey = selectedProductRoute
+    ? `/products/${selectedProductRoute.id}`
+    : activePage;
   if (selectedProductRoute)
     currentView = <ProductPage key={selectedProductRoute.id} {...selectedProductRoute} />;
   else if (activePage === 'admin') currentView = <AdminPage />;
@@ -399,16 +391,16 @@ const AppContent = () => {
           <header
             className={`fixed top-0 left-0 right-0 z-40 transition-all duration-700 border-b ${
               activePage.startsWith('#blog/')
-                ? `bg-cream border-earth/10 ${scrolled ? 'py-3' : 'py-6'}`
+                ? `bg-cream border-earth/10 ${scrolled ? 'py-3 lg:py-2 2xl:py-3' : 'py-6 lg:py-2 2xl:py-6'}`
                 : scrolled
-                  ? 'bg-cream/85 lg:bg-white/30 backdrop-blur-3xl py-3 border-white/40 shadow-[0_15px_30px_rgba(139,90,43,0.1)]'
-                  : 'bg-transparent py-6 border-transparent'
+                  ? 'bg-cream/85 lg:bg-white/30 backdrop-blur-3xl py-3 lg:py-2 2xl:py-3 border-white/40 shadow-[0_15px_30px_rgba(139,90,43,0.1)]'
+                  : 'bg-transparent py-6 lg:py-2 2xl:py-6 border-transparent'
             }`}
           >
-            <div className="w-full px-6 md:px-12 relative flex justify-between items-center min-h-[50px]">
+            <div className="w-full px-5 md:px-8 2xl:px-12 relative flex justify-between items-center min-h-[50px]">
               {/* Mobile Menu Icon */}
               <button
-                className="min-[1600px]:hidden text-earth z-50 p-2 -ml-2 hover:opacity-70 transition-opacity"
+                className="lg:hidden text-earth z-50 p-2.5 -ml-2.5 hover:opacity-70 transition-opacity"
                 data-modal-return-focus
                 aria-label="Open menu"
                 aria-expanded={mobileMenuOpen}
@@ -421,7 +413,7 @@ const AppContent = () => {
               </button>
 
               {/* Desktop Navigation & Logo */}
-              <div className="hidden min-[1600px]:flex flex-1 min-w-0 justify-center items-center">
+              <div className="hidden lg:flex flex-1 min-w-0 justify-center items-center">
                 {wideNav && (
                   <DesktopNavigation
                     links={extendedNavLinks}
@@ -432,7 +424,7 @@ const AppContent = () => {
               </div>
 
               {/* Mobile Logo */}
-              <div className="min-[1600px]:hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center z-40 pointer-events-auto">
+              <div className="lg:hidden absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center z-40 pointer-events-auto">
                 <p
                   className={`text-[0.45rem] uppercase tracking-[0.25em] text-muted-earth mb-0.5 transition-all ${scrolled ? 'hidden' : 'block'}`}
                 >
@@ -449,10 +441,10 @@ const AppContent = () => {
               </div>
 
               {/* Actions */}
-              <div className="flex items-center gap-4 md:gap-6 ml-auto shrink-0 z-50 pl-6">
+              <div className="flex items-center gap-1 md:gap-2 2xl:gap-4 ml-auto shrink-0 z-50 pl-1 2xl:pl-4 lg:max-2xl:absolute lg:max-2xl:right-8 lg:max-2xl:top-0">
                 {/* Retail is this storefront; Trade opens House of Louie Mae */}
                 <div
-                  className="hidden md:flex items-center gap-2 text-[0.6rem] uppercase tracking-[0.15em] font-medium"
+                  className="hidden md:flex items-center gap-1 xl:gap-2 text-[0.6rem] uppercase tracking-[0.15em] font-medium"
                   aria-label="Shop as"
                 >
                   <span className="text-earth" aria-current="page">
@@ -469,7 +461,7 @@ const AppContent = () => {
                 <button
                   onClick={() => setSearchOpen(true)}
                   aria-label="Search"
-                  className="text-earth hover:text-bronze transition-colors p-1"
+                  className="grid h-11 w-11 place-items-center text-earth hover:text-bronze transition-colors"
                 >
                   <Search className="w-4 h-4 md:w-5 md:h-5" />
                 </button>
@@ -510,7 +502,7 @@ const AppContent = () => {
 
       {/* Main Content Area */}
       <div id="main-content" tabIndex={-1}>
-        <ErrorBoundary key={activePage} retryLocally>
+        <ErrorBoundary key={routeBoundaryKey} retryLocally>
           <Suspense fallback={<PageFallback hidden={initialDocumentPresent || initialCollectionPresent || initialPagePresent || initialJournalPresent} />}>
             {activePage.startsWith('#support') ? (
               <SupportPage section={activePage.match(/#support\/(.+)/)?.[1]} />
@@ -647,15 +639,8 @@ const AppContent = () => {
                 </div>
               </div>
             </div>
-            <div className="border-t border-white/10 pt-8 flex justify-between items-center text-xs text-cream/40 uppercase tracking-[0.2em] font-medium">
-              <span>© 2026 Louie Mae Collective.</span>
-              <button
-                onClick={() => handleNavigation('#admin')}
-                className="hover:text-bronze transition-colors flex items-center gap-1.5 border border-white/5 px-4 py-2 rounded-full hover:bg-white/5"
-              >
-                <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.6)]"></span>
-                Enter Atelier
-              </button>
+            <div className="border-t border-white/10 pt-8 flex justify-between items-center text-xs text-cream/75 uppercase tracking-[0.2em] font-medium">
+              <span>© 2026 House of Louie Mae LLC.</span>
             </div>
           </div>
         </footer>

@@ -1,9 +1,15 @@
 import { responsiveImage, responsiveAvifSource } from './responsiveImage.js';
 import {
+  PRODUCT_IMAGE_SIZES,
+  breadcrumbStructuredData,
   canonicalProductUrl,
+  productBreadcrumbs,
   publicProductImage,
   productStructuredData,
 } from './productMetadata.js';
+import { formatPrice } from './formatPrice.js';
+import { PRODUCT_AVAILABLE_TO_ORDER, PRODUCT_UNAVAILABLE_TO_ORDER } from './customerCopy.js';
+export { PRODUCT_IMAGE_SIZES };
 import { serializeProductBootstrap } from './publicProductBootstrap.js';
 
 export type PublicProductDocument = {
@@ -11,6 +17,7 @@ export type PublicProductDocument = {
   name: string;
   description: string;
   category: string;
+  collection?: string;
   price: number;
   images: string[];
   inStock?: boolean;
@@ -22,8 +29,6 @@ export type PublicProductDocument = {
     inStock?: boolean;
   }[];
 };
-export const PRODUCT_IMAGE_SIZES =
-  '(min-width: 1200px) 560px, (min-width: 768px) calc((100vw - 80px) / 2), calc(100vw - 48px)';
 const escapeHtml = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -50,9 +55,16 @@ export function productDocument(
   const avif = responsiveAvifSource(source, PRODUCT_IMAGE_SIZES);
   const price = product.price + (selected?.priceAdjustment ?? 0);
   if (!Number.isFinite(price) || price < 0) throw new Error('Invalid public product price');
-  const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(
-    price
-  );
+  const money = formatPrice(price);
+  const crumbs = productBreadcrumbs(product._id, product);
+  const trail = crumbs
+    .map((crumb, index) =>
+      index < crumbs.length - 1
+        ? `<li class="flex items-center gap-2"><a href="${escapeHtml(crumb.path)}" class="inline-flex min-h-11 items-center">${escapeHtml(crumb.name)}</a><span aria-hidden="true" class="text-earth/40">/</span></li>`
+        : `<li class="min-w-0 max-w-full"><span aria-current="page" class="block truncate text-earth">${escapeHtml(crumb.name)}</span></li>`
+    )
+    .join('');
+  const trailData = JSON.stringify(breadcrumbStructuredData(crumbs)).replace(/</g, '\\u003c');
   const stock = product.inStock === true && selected?.inStock !== false;
   const fallbackImage = source
     ? `<img src="${escapeHtml(image.src)}" ${image.srcSet ? `srcset="${escapeHtml(image.srcSet)}" sizes="${PRODUCT_IMAGE_SIZES}"` : ''} alt="${escapeHtml(product.name)}" fetchpriority="high" loading="eager" decoding="async" class="w-full aspect-square object-contain bg-white"/>`
@@ -60,7 +72,7 @@ export function productDocument(
   const img = avif
     ? `<picture style="display:contents"><source type="image/avif" media="(scripting: enabled)" srcset="${escapeHtml(avif.srcSet)}" sizes="${PRODUCT_IMAGE_SIZES}"/>${fallbackImage}</picture>`
     : fallbackImage;
-  const content = `<main id="lm-product-document" data-product-id="${escapeHtml(product._id)}" data-variant-id="${escapeHtml(variantId ?? '')}" tabindex="-1" class="font-sans min-h-screen bg-cream text-earth px-6 pt-36 pb-16"><div class="max-w-6xl mx-auto"><a href="/#shop" class="inline-block min-h-11 underline">Browse collections</a><div class="grid md:grid-cols-2 gap-8 py-8">${img}<section class="min-w-0"><p class="text-sm mb-3">${escapeHtml(product.category)}</p><h1 class="font-serif text-3xl md:text-4xl">${escapeHtml(product.name)}</h1><p class="text-2xl my-5">${money}</p>${selected ? `<p>${escapeHtml(selected.name)}</p>` : ''}<p class="whitespace-pre-line my-5">${escapeHtml(product.description)}</p><p>${stock ? 'Available to order' : 'Currently unavailable'}</p><p role="status" class="mt-4">Loading current options and delivery details…</p><noscript><p>Enable JavaScript to select options and purchase. You can also <a href="/#support/contact">contact us for assistance</a>.</p></noscript></section></div></div></main>`;
+  const content = `<main id="lm-product-document" data-product-id="${escapeHtml(product._id)}" data-variant-id="${escapeHtml(variantId ?? '')}" tabindex="-1" class="font-sans min-h-screen bg-cream text-earth px-5 pt-28 pb-28 md:px-10 md:pt-36 md:pb-20"><div class="max-w-7xl mx-auto"><nav aria-label="Breadcrumb"><ol class="flex flex-wrap items-center gap-x-2 text-[11px] uppercase tracking-[0.2em] text-muted-earth">${trail}</ol></nav><script type="application/ld+json">${trailData}</script><div class="mt-4 grid gap-10 md:grid-cols-12 md:gap-10 lg:gap-16"><div class="md:col-span-7">${img}</div><section class="min-w-0 md:col-span-5"><p class="text-[11px] uppercase tracking-[0.3em] text-bronze mb-4">${escapeHtml(product.category)}</p><h1 class="font-serif text-4xl leading-[1.05] tracking-tight md:text-5xl">${escapeHtml(product.name)}</h1><p class="mt-5 font-serif text-3xl">${money}</p>${selected ? `<p class="mt-4">${escapeHtml(selected.name)}</p>` : ''}<p class="whitespace-pre-line my-6 text-earth/85">${escapeHtml(product.description)}</p><p>${stock ? PRODUCT_AVAILABLE_TO_ORDER : PRODUCT_UNAVAILABLE_TO_ORDER}</p><p role="status" class="mt-4">Loading current options and delivery details…</p><noscript><p>Enable JavaScript to select options and purchase. You can also <a href="/#support/contact">contact us for assistance</a>.</p></noscript></section></div></div></main>`;
   if (!template.includes('<!--product-document-->'))
     throw new Error('Product document template marker missing');
   let html = template.replace(

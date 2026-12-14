@@ -8,6 +8,7 @@ import type { Doc, Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { isPartner, viewer } from './holmAccess';
 import { HOLM_PARTNERS } from '../lib/holmPartners';
+import { openReview } from './sysCore';
 
 export const payoutsEnabled = () => process.env.PARTNER_PAYOUTS_ENABLED === 'true';
 
@@ -162,7 +163,9 @@ export const failPayout = internalMutation({
     const payout = await ctx.db.get(a.payoutId);
     if (!payout || payout.status !== 'processing' || payout.leaseToken !== a.token) return;
     for (const c of await rowsOf(ctx, payout)) await ctx.db.patch(c._id, { payoutId: undefined });
-    await ctx.db.patch(payout._id, { status: 'failed', error: a.error.slice(0, 300) });
+    const reason = a.error.slice(0, 300);
+    await ctx.db.patch(payout._id, { status: 'failed', error: reason });
+    await openReview(ctx, 'payout_failed', 'holmPayouts', payout._id, `Partner payout ${payout._id} failed: ${reason}`);
   },
 });
 

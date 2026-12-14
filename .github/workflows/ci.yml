@@ -50,6 +50,9 @@ jobs:
       - name: Verify append-only ledger and audit tables
         run: npm run verify:append-only
 
+      - name: Verify HOLM stylesheet split (editor-only CSS, critical/app cascade)
+        run: npm run verify:holm-css-split
+
       - name: Verify no secrets or supplier data are tracked
         run: npm run verify:repo-secrets
 
@@ -94,7 +97,10 @@ jobs:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
           npm run test:holm:browser
+          node scripts/lighthouse/discovery.mjs
+          node scripts/lighthouse/product-referral.mjs
           npm run test:holm-tools:browser
+          npm run test:editor-keyboard:browser
           npm run test:planner-dialogs:browser
           node scripts/lighthouse/holm-editor-loading.mjs
           node scripts/lighthouse/holm-catalog-intent.mjs
@@ -112,8 +118,10 @@ jobs:
           npm run test:field:browser
           node scripts/lighthouse/field-admin.mjs
           node scripts/lighthouse/catalog-publication.mjs
+          node scripts/lighthouse/catalog-pricing.mjs
           node scripts/lighthouse/house-staff.mjs
           node scripts/lighthouse/staff-entry.mjs
+          node scripts/lighthouse/trade-hub-entry.mjs
           node scripts/lighthouse/editorial-formats.mjs
           node scripts/lighthouse/story-formats.mjs
           node scripts/lighthouse/collection-formats.mjs
@@ -122,6 +130,7 @@ jobs:
           node scripts/lighthouse/primary-image-startup.mjs
           node scripts/lighthouse/product-formats.mjs
           node scripts/lighthouse/delivery-estimator.mjs
+          node scripts/lighthouse/trade-calculator.mjs
           node scripts/lighthouse/lazy-cart.mjs
           node scripts/lighthouse/product-preview.mjs
           node scripts/lighthouse/product-navigation.mjs
@@ -150,6 +159,7 @@ jobs:
             artifacts/lighthouse/field-admin/
             artifacts/lighthouse/catalog-publication-*.png
             artifacts/lighthouse/catalog-publication-browser.json
+            artifacts/lighthouse/catalog-pricing/
             artifacts/lighthouse/house-staff/
             artifacts/lighthouse/staff-entry/
           if-no-files-found: ignore
@@ -194,8 +204,8 @@ jobs:
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
-      - name: v2 ledger parity check (read-only)
-        run: npx convex run v2Migrations:ledgerParity '{}'
+      - name: v2 ledger parity report (complete read-only scan; not cutover approval)
+        run: npx convex run v2Migrations:runLedgerParity '{}'
         continue-on-error: true
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}

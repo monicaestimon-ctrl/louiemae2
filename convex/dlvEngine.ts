@@ -1,5 +1,11 @@
+import { fedexRequest, type FedexShipment } from '../lib/delivery/fedex';
+import { ashcroftBasketFunded } from '../lib/economics/ashcroft';
+import { approvedAshcroftOffer } from './catAshcroftOffer';
+import type { ashcroftScenarios } from './catAshcroftEconomics';
 import { deliveryZone } from '../lib/delivery/zones';
-import { ashcroftAvailable } from './ashcroftInventory';
+import { ashcroftAvailableFromFeed, latestFeed } from './ashcroftInventory';
+import { isLighting, proposeCategory } from '../lib/catCategory';
+import { ensureAshcroftIdentity } from './catAshcroft';
 import { modeledParcelFreight, type ModeledParcelRates } from '../lib/delivery/modeledParcel';
 // Server-owned delivery service (spec S17, S18, v2 §9–§12). One engine serves product, cart,
 // checkout and trade estimates. The server reloads prices, membership, stock and source versions;
@@ -7,8 +13,8 @@ import { modeledParcelFreight, type ModeledParcelRates } from '../lib/delivery/m
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { activeConfig, maybeConfig } from './sysConfig';
-import { availableAfterCommitments } from './ordInventory';
-import { assertSellable, ensureSupplier, isCurrentPrice } from './catCore';
+import { availableAfterCommitments, currentAshcroftInventory, availableAshcroftAfterCommitments } from './ordInventory';
+import { assertSellable, isCurrentPrice } from './catCore';
 import { viewer, isVerified } from './holmAccess';
 import { CommerceError } from '../lib/errors';
 import {
@@ -52,8 +58,9 @@ export type Destination = { zip: string; address?: AddressIn };
 
 /** The carrier/zone pricing record (sysConfig kind carrierRule). Rates use supplier evidence or explicitly approved planning benchmarks. */
 export type FreightConfig = {
-  rateBasis?: 'supplier_rate' | 'modeled_parcel';
+  rateBasis?: 'supplier_rate' | 'modeled_parcel' | 'live_fedex';
   modeledParcel?: ModeledParcelRates;
+  fedex?: { rateType: 'ACCOUNT' | 'LIST'; validityMinutes: number };
   evidenceRef?: string;
   verifiedAt?: number;
   validUntil?: number;
@@ -110,59 +117,24 @@ export type ResolvedLine = {
   originZip: string;
   warehouseServices?: ('ground' | 'ltl')[];
   stockReadiness?: 'counted' | 'confirmation_required';
+  ashcroftFeedId?: Id<'ashcroftInventoryFeeds'>;
+  ashcroftEconomics?: Awaited<ReturnType<typeof ashcroftScenarios>>['basketBasis'];
 };
-
-/**
- * Ashcroft lines keep their approved per-item rules (v2 §1). They get a mirror catVariant so
- * orders reference one variant id, but no Zuo freshness or pricing assumption touches them.
- */
-async function ashcroftMirror(
-  ctx: MutationCtx,
-  product: Doc<'commerceProducts'>,
-  variantId: string,
-  sku: string,
-  name: string
-) {
-  const supplier = await ensureSupplier(ctx, 'ashcroft');
-  const existing = await ctx.db
-    .query('catVariants')
-    .withIndex('by_identity', (q) =>
-      q.eq('supplierId', supplier._id).eq('supplierSku', sku).eq('packId', '1')
-    )
-    .first();
-  if (existing) return existing;
-  const now = Date.now();
-  const id = await ctx.db.insert('catVariants', {
-    productId: product._id,
-    supplierId: supplier._id,
-    supplierSku: sku,
-    packId: '1',
-    optionKey: variantId,
-    supplierVariantName: name,
-    louieMaeVariantName: name,
-    piecesPerPack: 1,
-    orderMinimumPacks: 1,
-    orderIncrementPacks: 1,
-    availability: 'in_stock',
-    fulfillmentRoute: 'manual_dealer_ashcroft',
-    holds: [],
-    legacyVariantId: variantId,
-    createdAt: now,
-    updatedAt: now,
-  });
-  return (await ctx.db.get(id))!;
-}
 
 async function categoryOf(
   ctx: Ctx,
   productId: Id<'commerceProducts'>,
-  fallback: 'furniture' | 'decor' | 'clothing' = 'furniture'
+  fallback: 'furniture' | 'decor' | 'clothing' | 'review_required' = 'furniture'
 ) {
   const meta = await ctx.db
     .query('catProductMeta')
     .withIndex('by_product', (q) => q.eq('productId', productId))
     .first();
-  if (!meta) return fallback;
+  if (!meta) {
+    if (fallback === 'review_required')
+      throw new CommerceError('COST_REVIEW_REQUIRED', 'Category needs review');
+    return fallback;
+  }
   if (meta.commissionCategory === 'review_required')
     throw new CommerceError('COST_REVIEW_REQUIRED', 'Category under review');
   return meta.commissionCategory;
@@ -380,17 +352,21 @@ export async function resolveLines(
         },
       });
     } else if (product.provider === 'ashcroft') {
-      if (channel !== 'retail')
+      if (channel !== 'retail' && listing.pricingMode !== 'approved_v2')
         throw new CommerceError(
           'TRADE_APPROVAL_REQUIRED',
           'Ashcroft trade orders use House quotes'
         );
       const supplierRow = listing.fulfillment?.find((x) => x.id === l.variantId);
       const rate = retailDelivery(listing.snapshot.category, listing.snapshot.name);
+      // V2 estimates require dated inventory. The no-feed legacy fallback is not
+      // evidence for a new checkout, and must not give an estimate unlimited life.
+      const feed = await latestFeed(ctx);
       if (
         !supplierRow?.sku ||
         !rate ||
-        !(await ashcroftAvailable(ctx, supplierRow.sku, listing.snapshot.description, l.packs))
+        !feed ||
+        !ashcroftAvailableFromFeed(feed, supplierRow.sku, listing.snapshot.description, l.packs, now)
       )
         throw new CommerceError(
           'STOCK_UNAVAILABLE',
@@ -403,8 +379,34 @@ export async function resolveLines(
         option.name === 'Default Title'
           ? listing.snapshot.name
           : `${listing.snapshot.name} — ${option.name}`;
-      const cv = await ashcroftMirror(ctx, product, l.variantId, supplierRow.sku, name);
+      const cv = await ensureAshcroftIdentity(ctx, { productId: product._id, variantId: l.variantId, sku: supplierRow.sku, name, minimum: option.minimum, increment: option.increment }, 'system:delivery');
+      checkPackQuantity(cv, l.packs);
+      const categoryText = `${listing.snapshot.category} ${listing.snapshot.name}`;
+      const inventory = await currentAshcroftInventory(ctx, cv, now);
+      if (l.packs > await availableAshcroftAfterCommitments(ctx, cv, inventory.availableUnits, now))
+        throw new CommerceError('STOCK_UNAVAILABLE', 'Ashcroft supplier quantity is committed to other checkouts or paid orders');
+      if (listing.pricingMode === 'approved_v2') {
+        const offer = await approvedAshcroftOffer(ctx, listing, l.variantId, channel, now);
+        if (channel === 'trade') await assertLineMechanism(ctx, cv._id, 'trade');
+        out.push({ validUntil: Math.min(feed.validUntil, offer.economics.validUntil),
+          ashcroftFeedId: inventory.feed._id, ashcroftEconomics: offer.economics.basketBasis,
+          dependencyHash: await digest({ feedId: feed._id, sha256: feed.sha256, observedAt: feed.observedAt,
+            validUntil: feed.validUntil, economics: offer.economics.inputsHash, listingRevision: listing.revision, option, supplierRow, rate }),
+          lineKey: `${i}:${product._id}:${cv._id}`, productId: product._id, variant: cv, provider: 'ashcroft', name,
+          packs: l.packs, pieces: l.packs, unitPackMinor: offer.price.packPriceMinor, category: offer.economics.category,
+          supplierCode: 'ashcroft', fixedDeliveryMinor: offer.economics.basketBasis.deliveryMinor * l.packs, cartons: [], originZip: '',
+          costRevisionId: cv.currentCostRevisionId, priceRevisionId: offer.price._id });
+        continue;
+      }
+      const proposed = proposeCategory(categoryText).category;
+      const category = await categoryOf(ctx, product._id, proposed);
       out.push({
+        validUntil: feed.validUntil,
+        ashcroftFeedId: inventory.feed._id,
+        dependencyHash: await digest({ feedId: feed._id, sha256: feed.sha256,
+          observedAt: feed.observedAt, validUntil: feed.validUntil,
+          stock: feed.rows.find(row => row.sku === supplierRow.sku),
+          listingRevision: listing.revision, option, supplierRow, rate }),
         lineKey: `${i}:${product._id}:${cv._id}`,
         productId: product._id,
         variant: cv,
@@ -413,7 +415,7 @@ export async function resolveLines(
         packs: l.packs,
         pieces: l.packs,
         unitPackMinor: launchPrice(option.price, rate.freight, rate.delivery),
-        category: await categoryOf(ctx, product._id),
+        category: isLighting(categoryText) ? 'decor' : category,
         supplierCode: 'ashcroft',
         fixedDeliveryMinor: rate.delivery * l.packs,
         cartons: [],
@@ -441,7 +443,8 @@ export function groupFreight(
   dest: Destination,
   f: FreightConfig,
   reasons: string[],
-  rated?: { mode?: 'ground' | 'ltl' }
+  rated?: { mode?: 'ground' | 'ltl' },
+  liveFreightMinor?: number
 ): number | null {
   if (
     !f.evidenceRef?.trim() ||
@@ -493,6 +496,11 @@ export function groupFreight(
   ) {
     reasons.push('Carrier rate outside its effective dates');
     return null;
+  }
+  if (f.rateBasis === 'live_fedex') {
+    if (c.mode !== 'ground') { reasons.push('Freight shipments require a confirmed quote'); return null; }
+    if (liveFreightMinor === undefined) { reasons.push('Live carrier rate unavailable'); return null; }
+    return liveFreightMinor + Math.ceil(liveFreightMinor * f.uncertaintyBps / 10_000);
   }
   if (f.rateBasis === 'modeled_parcel') {
     const zone = deliveryZone(f, dest.zip);
@@ -565,6 +573,7 @@ export function groupFreight(
 
 export type EstimateOutcome = {
   serviceTerms: DeliveryTerms;
+  groupServiceLabels?: Record<string, string>;
   lineTaxes?: { key: string; taxMinor: number }[];
   deliveryTaxMinor?: number;
   taxCalculationRef?: string;
@@ -593,6 +602,8 @@ export type EstimateOutcome = {
   configVersions: Record<string, number>;
 };
 
+export type FedexWork = { key: string; configVersion: number; shipment: FedexShipment };
+
 /** Computes a full estimate (no writes besides Ashcroft mirror variants). */
 export async function computeEstimate(
   ctx: MutationCtx,
@@ -605,7 +616,8 @@ export async function computeEstimate(
     adminSimulation?: boolean;
     previewProposed?: boolean;
   },
-  now = Date.now()
+  now = Date.now(),
+  pendingRates?: FedexWork[]
 ): Promise<EstimateOutcome> {
   if (input.service !== 'curbside')
     throw new CommerceError(
@@ -671,7 +683,7 @@ export async function computeEstimate(
         ),
       };
   });
-  for (const l of lines.filter((x) => x.provider === 'zuo')) {
+  for (const l of lines.filter((x) => x.provider === 'zuo' || x.ashcroftEconomics)) {
     await assertLineMap(
       ctx,
       l.variant._id,
@@ -683,6 +695,7 @@ export async function computeEstimate(
   const zuo = lines.filter((l) => l.provider === 'zuo');
   const ash = lines.filter((l) => l.provider === 'ashcroft');
   const configVersions: Record<string, number> = {};
+  let carrierValidUntil = Infinity;
   const configs: unknown[] = project ? [project.policy, project.schedule] : [];
   const servicePolicy = await deliveryConfig<DeliveryServicePolicy>(
     'serviceLevel',
@@ -701,10 +714,16 @@ export async function computeEstimate(
       service: input.service,
       destination: input.destination,
     });
-  if (zuo.length && ash.length) {
-    const mixed = await activeConfig(ctx, 'deliveryRule', 'mixed-zuo-ashcroft');
-    configVersions['mixed-zuo-ashcroft'] = mixed.version;
-    configs.push(mixed);
+  const mixedRule =
+    zuo.length && ash.length
+      ? await deliveryConfig<{ engine?: string; display?: string }>('deliveryRule', 'mixed-zuo-ashcroft')
+      : null;
+  const mixedPolicyReady =
+    !mixedRule ||
+    (mixedRule.value?.engine === 'sum_groups' && mixedRule.value?.display === 'single_line_with_groups');
+  if (mixedRule) {
+    configVersions['mixed-zuo-ashcroft'] = mixedRule.version;
+    configs.push(mixedRule);
   }
   // Ashcroft keeps its existing per-item formula, independently of Zuo's ladder.
   // Bind the approved rule to the estimate so policy changes invalidate checkout.
@@ -752,6 +771,19 @@ export async function computeEstimate(
           t.deliveryTaxMinor !== undefined
       )
     : [];
+  const ashcroftFundingReasons = (tax?: Doc<'dlvTaxCalculations'>) => {
+    const reasons: string[] = [];
+    for (const line of ash) {
+      const basis = line.ashcroftEconomics;
+      if (!basis) continue;
+      const net = line.unitPackMinor * line.packs - (line.creditMinor ?? 0);
+      const merchandiseTax = tax?.lineTaxes?.find(t => t.key === line.lineKey)?.taxMinor ?? 0;
+      const deliveryTaxShare = tax ? Math.ceil((tax.deliveryTaxMinor ?? 0) * line.fixedDeliveryMinor / Math.max(1, tax.deliveryMinor)) : 0;
+      // baseMinor already includes freight minus the net retained delivery charge: do not add freight again.
+      if (!ashcroftBasketFunded(basis, net, line.packs, merchandiseTax + deliveryTaxShare)) reasons.push('An Ashcroft offer requires review after discounts, credit or tax expenses');
+    }
+    return reasons;
+  };
   const usedTaxes: Doc<'dlvTaxCalculations'>[] = [];
   const verifiedTax = (delivery: number) => taxRows.find((t) => t.deliveryMinor === delivery);
   configs.push(taxPolicy);
@@ -761,8 +793,8 @@ export async function computeEstimate(
       supplierCode: 'ashcroft',
       rule: 'ashcroft-launch',
       classification: 'per_item',
-      freightMinor: 0,
-      subsidyMinor: 0,
+      freightMinor: ash.reduce((n, l) => n + (l.ashcroftEconomics?.freightMinor ?? 0) * l.packs, 0),
+      subsidyMinor: ash.reduce((n, l) => n + Math.max(0, (l.ashcroftEconomics?.freightMinor ?? 0) * l.packs - l.fixedDeliveryMinor), 0),
       requirementMinor: extraFixedMinor,
       chargeMinor: extraFixedMinor,
       quoteRequired: !ashcroftPolicyReady,
@@ -770,6 +802,7 @@ export async function computeEstimate(
     });
   const destReasons = quoteOnlyReasons(input.destination.zip, input.destination.address);
   if (!ashcroftPolicyReady) destReasons.push('Supplier delivery policy needs approval');
+  if (!mixedPolicyReady) destReasons.push('Mixed-cart delivery rule needs approval');
   if (!servicePolicy || servicePolicy.value.code !== input.service)
     destReasons.push('Delivery service terms need approval');
   if (ash.length && !servicePolicy?.value.modes.per_item)
@@ -791,12 +824,18 @@ export async function computeEstimate(
         configVersions,
       };
     const tax = verifiedTax(extraFixedMinor);
+    const fundingReasons = ashcroftFundingReasons(tax);
+    if (fundingReasons.length) return { serviceTerms: serviceTerms(groupsOut.map(g => g.classification), servicePolicy?.value), status: 'quote_required', lines, merchandiseMinor, creditMinor, groups: groupsOut, reasons: fundingReasons, sourceVersionsHash: await versions(), configVersions };
     if (tax) configs.push(tax);
+    const groupServiceLabels = Object.fromEntries(
+      groupsOut.map((g) => [g.groupKey, serviceTerms([g.classification], servicePolicy?.value).label])
+    );
     return {
       serviceTerms: serviceTerms(
         groupsOut.map((g) => g.classification),
         servicePolicy?.value
       ),
+      groupServiceLabels,
       status: 'ok',
       ...(taxBaseKey ? { taxBaseKey } : {}),
       ...(tax
@@ -812,6 +851,7 @@ export async function computeEstimate(
       creditMinor,
       validUntil: Math.min(
         Number.MAX_SAFE_INTEGER,
+        ...lines.map(line => line.validUntil ?? Infinity),
         ashcroftRule?.effectiveTo ?? Infinity,
         servicePolicy?.effectiveTo ?? Infinity,
         taxPolicy?.effectiveTo ?? Infinity,
@@ -898,10 +938,38 @@ export async function computeEstimate(
         'Supplier inventory quantity or allocation needs confirmation before automatic checkout'
       );
     const rated: { mode?: 'ground' | 'ltl' } = {};
+    let liveRate: Doc<'dlvCarrierRates'> | null = null;
+    let work: FedexWork | undefined;
+    if (freightCfg?.value.rateBasis === 'live_fedex' && freightCfg.value.fedex && !reasons.length &&
+        process.env.FEDEX_RATES_ENABLED === 'true' && process.env.FEDEX_ACCOUNT_NUMBER) {
+      // Bound expansion before allocating; pack/carton quantities are server-owned.
+      const count = gl.reduce((n, l) => n + l.packs * l.cartons.reduce((t, c) => t + c.cartonsPerPack, 0), 0);
+      if (Number.isSafeInteger(count) && count > 0 && count <= 50 &&
+          gl.every(l => l.cartons.every(c => Number.isSafeInteger(c.cartonsPerPack) && c.cartonsPerPack > 0))) {
+        const cartons = gl.flatMap(l => l.cartons.flatMap(c => Array.from({ length: c.cartonsPerPack * l.packs }, () => ({
+          lengthMm: c.lengthMm, widthMm: c.widthMm, heightMm: c.heightMm,
+          grossWeightG: c.grossWeightG, supplierMethod: c.supplierMethod,
+        }))));
+        const shipment: FedexShipment = { originZip: gl[0].originZip, zip: input.destination.zip,
+          ...(input.destination.address ? { address: input.destination.address } : {}),
+          cartons, rule: freightCfg.value.rule, rateType: freightCfg.value.fedex.rateType };
+        if (fedexRequest(shipment, process.env.FEDEX_ACCOUNT_NUMBER)) {
+          const key = await digest({ shipment, configVersion: freightCfg.version, account: process.env.FEDEX_ACCOUNT_NUMBER });
+          work = { key, configVersion: freightCfg.version, shipment };
+          liveRate = await ctx.db.query('dlvCarrierRates').withIndex('by_key', q => q.eq('key', key)).unique();
+          if (liveRate && liveRate.expiresAt <= now) liveRate = null;
+        }
+      }
+    }
     let freightMinor =
       freightCfg && !reasons.length
-        ? groupFreight(gl, input.destination, freightCfg.value, reasons, rated)
+        ? groupFreight(gl, input.destination, freightCfg.value, reasons, rated, liveRate?.freightMinor)
         : null;
+    if (work && !liveRate && reasons.length === 1 && reasons[0] === 'Live carrier rate unavailable') pendingRates?.push(work);
+    if (liveRate && freightMinor !== null) {
+      configs.push({ carrierRateKey: liveRate.key, freightMinor: liveRate.freightMinor, expiresAt: liveRate.expiresAt });
+      carrierValidUntil = Math.min(carrierValidUntil, liveRate.expiresAt);
+    }
     if (rated.mode && !servicePolicy?.value.modes[rated.mode]) {
       reasons.push('This delivery mode needs approved service terms');
       freightMinor = null;
@@ -976,6 +1044,8 @@ export async function computeEstimate(
   });
   // Tax shown only at full-address precision with an approved tax table.
   const verified = verifiedTax(est.deliveryMinor);
+  const fundingReasons = ashcroftFundingReasons(verified);
+  if (fundingReasons.length) return { serviceTerms: serviceTerms(groupsOut.map(g => g.classification), servicePolicy?.value), status: 'quote_required', lines, merchandiseMinor, creditMinor, groups: groupsOut, reasons: fundingReasons, sourceVersionsHash: await versions(), configVersions };
   // State-rate matrices remain simulation inputs only; final checkout needs address-bound evidence.
   const showTax = !!input.destination.address && !!verified;
   if (taxPolicy) configs.push(...[...new Map(usedTaxes.map((t) => [t._id, t])).values()]);
@@ -987,6 +1057,8 @@ export async function computeEstimate(
     ladderCfg.effectiveTo ?? Infinity,
     zuoRule.effectiveTo ?? Infinity,
     ashcroftRule?.effectiveTo ?? Infinity,
+    mixedRule?.effectiveTo ?? Infinity,
+    carrierValidUntil,
     freightCfg?.effectiveTo ?? Infinity,
     freightCfg?.value.rule.effectiveTo ?? Infinity,
     freightCfg?.value.validUntil ?? Infinity,
@@ -995,11 +1067,15 @@ export async function computeEstimate(
     taxPolicy?.effectiveTo ?? Infinity,
     verified?.expiresAt ?? Infinity
   );
+  const groupServiceLabels = Object.fromEntries(
+    groupsOut.map((g) => [g.groupKey, serviceTerms([g.classification], servicePolicy?.value).label])
+  );
   return {
     serviceTerms: serviceTerms(
       groupsOut.map((g) => g.classification),
       servicePolicy?.value
     ),
+    groupServiceLabels,
     status: 'ok',
     validUntil,
     ...(taxBaseKey ? { taxBaseKey } : {}),

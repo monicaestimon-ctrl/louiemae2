@@ -4,22 +4,34 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getFunctionName } from 'convex/server';
 import { LiveShell, TradeBoundary } from './LiveShell';
 
-const mocks = vi.hoisted(() => ({ me: undefined as { signedIn: boolean; verified?: boolean; admin?: boolean; email?:string } | undefined, authLoading: false, authenticated: undefined as boolean | undefined, curated: [] as unknown[] | undefined, failed: false, rows: [] as unknown[], status: 'LoadingFirstPage', ensure:vi.fn().mockResolvedValue(null), savedDraft:vi.fn(), catalogQueries:vi.fn(), loadMore: vi.fn(), install: vi.fn(), references: vi.fn() }));
+const mocks = vi.hoisted(() => ({ discovery: { ready: false } as { ready: boolean } | undefined, me: undefined as { signedIn: boolean; verified?: boolean; admin?: boolean; email?:string } | undefined, authLoading: false, authenticated: undefined as boolean | undefined, curated: [] as unknown[] | undefined, failed: false, rows: [] as unknown[], status: 'LoadingFirstPage', ensure:vi.fn().mockResolvedValue(null), savedDraft:vi.fn(), catalogQueries:vi.fn(), loadMore: vi.fn(), install: vi.fn(), references: vi.fn() }));
 vi.mock('convex/react', () => ({
   useConvexAuth: () => ({ isLoading: mocks.authLoading, isAuthenticated: mocks.authenticated ?? Boolean(mocks.me?.signedIn) }),
-  useQuery: (query: Parameters<typeof getFunctionName>[0]) => { if (mocks.failed) throw new Error('account unavailable'); return getFunctionName(query) === 'holm:catalogItems' ? mocks.curated : mocks.me; },
+  useQuery: (query: Parameters<typeof getFunctionName>[0]) => { if (mocks.failed) throw new Error('account unavailable'); return getFunctionName(query) === 'holmDiscoveryQuery:readiness' ? mocks.discovery : getFunctionName(query) === 'holm:catalogItems' ? mocks.curated : mocks.me; },
   useMutation:()=>mocks.ensure,
   usePaginatedQuery: () => {mocks.catalogQueries();return { results: mocks.rows, status: mocks.status, loadMore: mocks.loadMore };},
 }));
 vi.mock('./admin/HouseStaffGate',()=>({HouseStaffGate:({admin}:{admin:boolean})=><main>{admin?<><h1>Staff management</h1><input aria-label='Staff draft'/></>:<h1>Team only</h1>}</main>}));
 vi.mock('@convex-dev/auth/react',()=>({useAuthActions:()=>({signIn:vi.fn()})}));
 vi.mock('./catalog', () => ({ liveProducts: (rows: unknown[]) => rows }));
-vi.mock('./app', () => ({ Turntable: () => null, App: function DraftOwner({onCatalogIntent,suspended}: {onCatalogIntent: () => void;suspended?:boolean}) {
+vi.mock('./PartnerTerms', () => ({ PartnerTerms: () => <main><h1>Partner terms fixture</h1></main> }));
+vi.mock('./PartnerHub', () => ({ Hub: () => <main><h1>Independent Trade Hub</h1></main> }));
+vi.mock('./Turntable', () => ({ Turntable: () => null }));
+vi.mock('./app', () => ({ App: function DraftOwner({onCatalogIntent,suspended}: {onCatalogIntent: () => void;suspended?:boolean}) {
   const [draft,setDraft]=useState('');
   const [snapshot,setSnapshot]=useState('');
   useEffect(()=>{if(!draft)return;const timer=setTimeout(()=>mocks.savedDraft(draft),1500);return()=>clearTimeout(timer)},[draft]);
   return <main className="home">Verified catalog<input aria-label="Unsaved project name" value={draft} onChange={e=>setDraft(e.target.value)}/><output aria-label="Saved snapshot">{snapshot}</output>{!suspended&&<FinalSnapshot save={setSnapshot}/>}<button onClick={onCatalogIntent}>Discover catalog</button></main>;
 }, setProducts: (rows: unknown[], refs: unknown[]) => { mocks.install(rows); mocks.references(refs); } }));
+it('opens partner terms without waiting for catalog data', async () => {
+  vi.useRealTimers();
+  window.history.replaceState(null, '', '/trade#partner-terms');
+  mocks.me = { signedIn: false };
+  render(<LiveShell />);
+  expect(await screen.findByRole('heading', { name: 'Partner terms fixture' })).toBeInTheDocument();
+  expect(mocks.catalogQueries).not.toHaveBeenCalled();
+  expect(document.getElementById('holm-shell')).toBeNull();
+});
 function FinalSnapshot({save}:{save:(value:string)=>void}) {
   useEffect(()=>()=>save('Final Studio edit'),[save]);
   return <span>Studio editor</span>;
@@ -27,7 +39,7 @@ function FinalSnapshot({save}:{save:(value:string)=>void}) {
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/trade/');
-  mocks.curated=[]; mocks.me = undefined; mocks.authLoading = false; mocks.authenticated = undefined; mocks.failed = false; mocks.rows = []; mocks.status = 'LoadingFirstPage'; mocks.savedDraft.mockReset();mocks.catalogQueries.mockReset();mocks.loadMore.mockReset(); mocks.install.mockReset(); mocks.references.mockReset();
+  mocks.discovery={ ready: false }; mocks.curated=[]; mocks.me = undefined; mocks.authLoading = false; mocks.authenticated = undefined; mocks.failed = false; mocks.rows = []; mocks.status = 'LoadingFirstPage'; mocks.savedDraft.mockReset();mocks.catalogQueries.mockReset();mocks.loadMore.mockReset(); mocks.install.mockReset(); mocks.references.mockReset();
   vi.useFakeTimers(); vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const shell = document.createElement('div'); shell.id = 'holm-shell'; shell.textContent = 'Startup hero'; document.body.append(shell);
 });
@@ -270,16 +282,23 @@ it('offers catalog-independent staff sign-in and keeps admin destination after p
   expect(mocks.catalogQueries).not.toHaveBeenCalled();
 });
 
-it.each(['welcome','account'])('opens %s without catalog subscriptions or stale products',route=>{
+it.each([
+ ['welcome','House of Louie Mae'],
+ ['account','Sign in to manage your account'],
+ ['hub','Independent Trade Hub'],
+ ['trade','Trade pricing for businesses that build rooms.'],
+])('opens %s without catalog subscriptions or stale products',async(route,heading)=>{
+ vi.useRealTimers();
  window.history.replaceState(null,'',`/trade/#${route}`);mocks.me={signedIn:false};mocks.status='Exhausted';
  render(<LiveShell/>);
+ expect(await screen.findByRole('heading',{name:heading,level:1})).toBeTruthy();
  expect(screen.getByRole('navigation',{name:'Account navigation'})).toBeTruthy();
  expect(mocks.catalogQueries).not.toHaveBeenCalled();expect(mocks.install).not.toHaveBeenCalled();
  expect(document.getElementById('holm-shell')).toBeNull();
  expect(screen.queryByText('Verified catalog')).toBeNull();
 });
 
-it.each(['account','welcome','admin'])('preserves pending saves and child cleanup snapshots across %s',route=>{
+it.each(['account','welcome','hub','trade','admin'])('preserves pending saves and child cleanup snapshots across %s',route=>{
  mocks.me={signedIn:false};mocks.rows=[{id:'one'}];mocks.status='Exhausted';
  render(<LiveShell/>);
  fireEvent.change(screen.getByLabelText('Unsaved project name'),{target:{value:'Latest board edit'}});
@@ -291,4 +310,15 @@ it.each(['account','welcome','admin'])('preserves pending saves and child cleanu
  act(()=>{window.history.replaceState(null,'','/trade/#home');window.dispatchEvent(new HashChangeEvent('hashchange'))});
  expect(screen.getByLabelText('Unsaved project name')).toHaveValue('Latest board edit');
  expect(screen.getByLabelText('Saved snapshot')).toHaveTextContent('Final Studio edit');
+});
+
+it('does not drain the catalog for server discovery, but preserves legacy fallback', () => {
+  window.history.replaceState(null, '', '/trade/#discover');
+  mocks.me = { signedIn: false }; mocks.rows = [{ id: 'first' }]; mocks.status = 'CanLoadMore'; mocks.discovery = undefined;
+  const view = render(<LiveShell />);
+  expect(mocks.loadMore).not.toHaveBeenCalled();
+  mocks.discovery = { ready: true }; view.rerender(<LiveShell />);
+  expect(mocks.loadMore).not.toHaveBeenCalled();
+  mocks.discovery = { ready: false }; view.rerender(<LiveShell />);
+  expect(mocks.loadMore).toHaveBeenCalledWith(24);
 });

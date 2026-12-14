@@ -7,17 +7,18 @@ import { randomBytes } from 'node:crypto';
 import type { FunctionArgs } from 'convex/server';
 import schema from './schema';
 import { api, internal } from './_generated/api';
-import type { DataModel, Id } from './_generated/dataModel';
+import type { DataModel, Doc, Id } from './_generated/dataModel';
 import { buildPayload, submitWith, type Transport } from './ediZuo';
-import { refundSplit } from './ordReturns';
+import { refundSplit, type ReturnPolicy } from './ordReturns';
 import { isCommerceError, commerceErrorData } from '../lib/errors';
 import { SPLIT_MAY, SPLIT_WILL, splitDisclosure } from '../lib/customerCopy';
 import { quoteOnlyReasons, zipRegion, STANDARD_ACCESS } from '../lib/delivery/destination';
 import { exemptionFor } from './dlvTaxExemptions';
 import { groupFreight, resolveLines, type FreightConfig, type ResolvedLine } from './dlvEngine';
 import { digest } from './dlvSecurity';
-import { availableAfterCommitments } from './ordInventory';
+import { availableAfterCommitments, availableAshcroftAfterCommitments, currentAshcroftInventory } from './ordInventory';
 import { applyCreditEvent } from './ldgCore';
+import { ensureAshcroftIdentity } from './catAshcroft';
 import { reserve as reserveCredit, settle as settleCredit } from './ldgCredits';
 
 const PERIMETER_SECRET = '1'.repeat(64);
@@ -49,7 +50,7 @@ afterEach(() => {
   delete process.env.DELIVERY_REQUEST_SECRET;
 });
 
-const taxFixture = vi.hoisted(() => ({ fail: false }));
+const taxFixture = vi.hoisted(() => ({ fail: false, delay: 0 }));
 const paymentReadFixture = vi.hoisted(() => ({ session: vi.fn(), refunds: vi.fn() }));
 vi.mock('stripe', () => ({
   default: class {
@@ -57,8 +58,10 @@ vi.mock('stripe', () => ({
     refunds = { list: paymentReadFixture.refunds };
     tax = {
       calculations: {
-        create: async (a: any) => {
+        create: async (a: any, options: { timeout: number }) => {
           if (taxFixture.fail) throw new Error('Fixture provider failure');
+          if (options.timeout < taxFixture.delay) throw new Error('Fixture tax deadline exceeded');
+          if (taxFixture.delay) vi.setSystemTime(Date.now() + taxFixture.delay);
           const amount =
             a.line_items.reduce((n: number, l: any) => n + l.amount, 0) + a.shipping_cost.amount;
           const tax = Math.ceil((amount * 825) / 10000);
@@ -99,9 +102,12 @@ const ADDRESS = {
 
 beforeEach(() => {
   taxFixture.fail = false;
+  taxFixture.delay = 0;
   paymentReadFixture.session.mockReset(); paymentReadFixture.refunds.mockReset();
   // Scheduled work (payment processing, email delivery) runs only when a test drives it.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+  // Evidence and explicit resolveLines calls use NOW too. A fresh wall-clock
+  // value would make those calls precede the fixture's config approval.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'Date'], now: NOW });
   process.env.CJ_ADMIN_EMAILS = ADMIN;
   process.env.DELIVERY_AUTOMATION_ENABLED = 'true';
   process.env.RETAIL_ZUO_CHECKOUT_ENABLED = 'true';
@@ -122,6 +128,7 @@ afterEach(() => {
     'CREDIT_V2_ENABLED',
     'COMMISSION_ACCRUAL_V2_ENABLED',
     'ATTRIBUTION_V2_ENABLED',
+    'CATALOG_PUBLICATION_V2_ENABLED',
   ])
     delete process.env[k];
 });
@@ -315,6 +322,7 @@ async function setup(opts: { approveMixed?: boolean } = {}) {
       availability: 'in_stock',
       fulfillmentRoute: 'manual_dealer_zuo',
       marginPolicyKey: 'zuo-approved-5',
+      cohort: 'approved_306',
       holds: [],
       referralEligible: true,
       createdAt: 1,
@@ -401,6 +409,9 @@ async function setup(opts: { approveMixed?: boolean } = {}) {
         variants: [{ id: variantId, name: 'Oak', minimum: 1, increment: 1, price: 45_806 }],
       },
     });
+    await ctx.db.insert('ashcroftInventoryFeeds', { source: 'Fixture current supplier inventory', sha256: 'a'.repeat(64),
+      observedAt: NOW - 1000, validUntil: NOW + 72 * 3600000, importedAt: NOW,
+      rows: [{ sku: 'BEN123', quantity: 100 }] });
     // An Ashcroft product on its existing launch rules.
     const ashId = await ctx.db.insert('commerceProducts', {
       provider: 'ashcroft',
@@ -457,6 +468,43 @@ async function setup(opts: { approveMixed?: boolean } = {}) {
     return { productId, variantId, ashId };
   });
   return { t, admin, ...ids };
+}
+
+// Synthetic evidence only: exercise real approval/publication before the checkout lifecycle.
+async function approvedAshcroftSetup() {
+  const s = await setup({ approveMixed: true });
+  process.env.CATALOG_PUBLICATION_V2_ENABLED = 'true';
+  process.env.TRADE_CHECKOUT_V2_ENABLED = 'true';
+  const ids = await s.t.run(async ctx => {
+    const revision = { createdAt: NOW - 1000, createdBy: 'fixture', effectiveFrom: NOW - 1000, source: 'fixture' };
+    await ctx.db.insert('sysConfig', { kind: 'pricingAssumptions', key: 'ashcroft-pricing-assumptions', version: 1, status: 'approved',
+      value: { supplierCode: 'ashcroft', wholesaleUnitBasis: 'selling_unit', supplierPaymentReserveBps: 300, processingBps: 300, returnsBps: 200, overheadBps: 500,
+        handlingPerSellingUnitMinor: 0, fixedProcessingPerSellingUnitMinor: 30, fundedTradeDiscountBps: 0 }, note: 'Synthetic fixture only', ...revision });
+    await ctx.db.insert('sysConfig', { kind: 'marginPolicy', key: 'ashcroft-fixture', version: 1, status: 'approved', value: { targetBps: 2000 }, note: 'Synthetic fixture only', ...revision });
+    const schedules = await ctx.db.query('sysConfig').withIndex('by_kind_key_version', q => q.eq('kind', 'tradeDiscountSchedule').eq('key', 'trade-discount')).order('desc').take(5);
+    const schedule = schedules.find(row => row.status === 'approved');
+    if (!schedule) throw new Error('Fixture trade schedule missing');
+    await ctx.db.patch(schedule._id, { value: { ...schedule.value, suppliers: { ...schedule.value.suppliers, ashcroft: { defaultBps: 2500, projectStacking: true } } } });
+    const cv = await ensureAshcroftIdentity(ctx, { productId: s.ashId, variantId: 'b1', sku: 'BEN123', name: 'Beckett bench', minimum: 1, increment: 1 }, 'fixture');
+    await ctx.db.insert('catProductMeta', { productId: s.ashId, supplierId: cv.supplierId, commissionCategory: 'furniture', navCategory: 'bench', louieMaeName: 'Beckett bench',
+      slug: 'beckett-bench', slugHistory: [], supplierName: 'Fixture bench', holds: [], stage: 'ready', createdAt: NOW, updatedAt: NOW });
+    const costId = await ctx.db.insert('catCostRevisions', { variantId: cv._id, wholesaleMinor: 30000, wholesalePrecise: '300', wholesaleUnitBasis: 'selling_unit', currency: 'USD',
+      dutiesMinor: null, dutiesConfirmedZero: true, inboundFreightMinor: null, inboundConfirmedZero: true, supplierFeesMinor: null, feesConfirmedZero: true,
+      mapMinor: null, mapUnitBasis: 'pack', mapSource: 'none', mapApplicability: 'not_applicable', costSource: 'Synthetic fixture only', verifiedAt: NOW - 1000, observationIds: [], ...revision });
+    await ctx.db.patch(cv._id, { currentCostRevisionId: costId, marginPolicyKey: 'ashcroft-fixture', referralEligible: true, holds: [] });
+    const storageId = await ctx.storage.store(new Blob(['synthetic image']));
+    await ctx.db.insert('catMediaAssets', { productId: s.ashId, role: 'hero', storageId, derivatives: [], contentHash: 'fixture', mime: 'image/jpeg', width: 1200, height: 1200, bytes: 15,
+      sourceUrl: 'https://example.com/fixture.jpg', rights: { basis: 'Synthetic fixture permission', attributionRequired: false, privateOriginal: false },
+      altText: 'Fixture bench', verifiedAgainst: { sku: 'BEN123', pack: '1' }, status: 'verified', createdAt: NOW });
+    return { ashVariantId: cv._id, ashCostId: costId };
+  });
+  for (const [channel, packPriceMinor] of [['retail', 80000], ['trade', 60000]] as const) {
+    const review = await s.admin.query(api.catPricing.review, { variantId: ids.ashVariantId });
+    await s.admin.mutation(api.catPricing.approvePrice, { variantId: ids.ashVariantId, expectedReviewHash: review.reviewHash, channel, packPriceMinor, reason: 'Synthetic funded channel price' });
+  }
+  await s.admin.mutation(api.catPublication.verifyCanonicalIdentity, { productId: s.ashId, variantIds: [ids.ashVariantId] });
+  await s.admin.mutation(api.catPublication.publish, { productIds: [s.ashId], channels: ['retail', 'house'] });
+  return { ...s, ...ids };
 }
 
 async function processEvents(t: ReturnType<typeof convexTest>) {
@@ -522,6 +570,18 @@ async function paidOrder(
 }
 
 describe('delivery estimates (S17, S18)', () => {
+  it.each(['different SKU', 'duplicate variant'] as const)('rejects an Ashcroft House %s conflict before creating an identity', async conflict => {
+    const s = await setup();
+    await s.t.run(async ctx => {
+      const retail = (await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', s.ashId).eq('channel', 'retail')).unique())!;
+      const route = retail.fulfillment![0];
+      await ctx.db.insert('commerceListings', { productId: s.ashId, channel: 'house', published: true, revision: 1, updatedAt: 1,
+        snapshot: retail.snapshot, fulfillment: conflict === 'different SKU' ? [{ ...route, sku: 'OTHER-SKU' }] : [route, route] });
+    });
+    await expect(s.t.run(ctx => resolveLines(ctx, [{ productId: s.ashId, variantId: 'b1', packs: 1 }], 'retail', NOW))).rejects.toThrow(/conflicts between channels/);
+    expect((await s.t.run(ctx => ctx.db.query('catVariants').collect())).filter(v => v.productId === s.ashId)).toHaveLength(0);
+  });
+
   it('limits demand to the warehouse count and requires confirmation for on-hand stock', async () => {
     const s = await setup();
     await s.t.run(async ctx => { const stock = (await ctx.db.query('catStockRevisions').first())!; await ctx.db.patch(stock._id, { validUntil: NOW + 15000 }); });
@@ -701,6 +761,84 @@ describe('delivery estimates (S17, S18)', () => {
     ).rejects.toSatisfy((e) => isCommerceError(e, 'FEATURE_DISABLED'));
   });
 
+  it('binds Ashcroft stock evidence to estimate expiry and source changes', async () => {
+    const s = await setup({ approveMixed: true });
+    const until = Date.now() + 45_000;
+    await s.t.run(async ctx => {
+      const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!;
+      await ctx.db.patch(feed._id, { validUntil: until });
+    });
+    const input = { lines: [{ productId: s.ashId, variantId: 'b1', packs: 2 }], channel: 'retail' as const, zip: '95206', visitorKey: 'visitor-1234567890' };
+    const first = await estimateViaGateway(s.t, input);
+    expect(first.expiresAt).toBe(until);
+    const original = await s.t.run(ctx => ctx.db.get(first.estimateId));
+    const mixed = await estimateViaGateway(s.t, { ...input, lines: [...input.lines, zuoLine(s)] });
+    expect(mixed.expiresAt).toBe(until);
+    await s.t.run(async ctx => {
+      const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!;
+      await ctx.db.patch(feed._id, { sha256: 'b'.repeat(64), rows: [{ sku: 'BEN123', quantity: 90 }] });
+    });
+    const next = await estimateViaGateway(s.t, input);
+    const revised = await s.t.run(ctx => ctx.db.get(next.estimateId));
+    expect(revised?.sourceVersionsHash).not.toBe(original?.sourceVersionsHash);
+    expect(next.deliveryChargeMinor).toBe(first.deliveryChargeMinor);
+  });
+
+  it.each(['missing', 'expired', 'future', 'absent-sku', 'insufficient'])('rejects Ashcroft %s inventory in v2 estimates', async state => {
+    const s = await setup();
+    await s.t.run(async ctx => {
+      const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!;
+      if (state === 'missing') await ctx.db.delete(feed._id);
+      else if (state === 'expired') await ctx.db.patch(feed._id, { validUntil: NOW });
+      else if (state === 'future') await ctx.db.patch(feed._id, { observedAt: NOW + 60000 });
+      else await ctx.db.patch(feed._id, { rows: [{ sku: state === 'absent-sku' ? 'OTHER' : 'BEN123', quantity: 1 }] });
+    });
+    await expect(s.t.run(ctx => resolveLines(ctx, [{ productId: s.ashId, variantId: 'b1', packs: 2 }], 'retail', NOW)))
+      .rejects.toThrow(/unavailable/);
+  });
+
+  it('uses selling-unit minimums and increments for Ashcroft orders', async () => {
+    const s = await setup();
+    await s.t.run(async ctx => {
+      const listing = (await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', s.ashId).eq('channel', 'retail')).unique())!;
+      await ctx.db.patch(listing._id, { snapshot: { ...listing.snapshot, variants: listing.snapshot.variants.map(v => ({ ...v, minimum: 2, increment: 2 })) } });
+    });
+    for (const packs of [1, 3]) await expect(s.t.run(ctx => resolveLines(ctx, [{ productId: s.ashId, variantId: 'b1', packs }], 'retail', NOW)))
+      .rejects.toThrow(/minimum|steps/);
+    const lines = await s.t.run(ctx => resolveLines(ctx, [{ productId: s.ashId, variantId: 'b1', packs: 4 }], 'retail', NOW));
+    expect(lines[0].fixedDeliveryMinor).toBe(4 * 2900);
+  });
+
+  it.each(['furniture', 'review_required', 'missing'] as const)('respects %s metadata before an ambiguous Ashcroft text proposal', async commissionCategory => {
+    const s = await setup();
+    const input = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const original = await s.t.run(ctx => resolveLines(ctx, input, 'retail', NOW));
+    await s.t.run(async ctx => {
+      const listing = (await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', s.ashId).eq('channel', 'retail')).unique())!;
+      await ctx.db.patch(listing._id, { snapshot: { ...listing.snapshot, name: 'Bench with art panels' } });
+      if (commissionCategory !== 'missing') await ctx.db.insert('catProductMeta', {
+        productId: s.ashId, supplierId: original[0].variant.supplierId, commissionCategory,
+        navCategory: 'bench', louieMaeName: 'Bench with art panels', slug: 'bench', slugHistory: [],
+        supplierName: 'Fixture bench', holds: [], stage: 'published', createdAt: NOW, updatedAt: NOW,
+      });
+    });
+    if (commissionCategory === 'furniture') {
+      const lines = await s.t.run(ctx => resolveLines(ctx, input, 'retail', NOW));
+      expect(lines[0].category).toBe('furniture');
+    } else await expect(s.t.run(ctx => resolveLines(ctx, input, 'retail', NOW))).rejects.toThrow(/review/);
+  });
+
+  it('classifies Ashcroft lighting as decor in newly resolved snapshots', async () => {
+    const s = await setup();
+    await s.t.run(async ctx => {
+      const listing = (await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', s.ashId).eq('channel', 'retail')).unique())!;
+      await ctx.db.patch(listing._id, { snapshot: { ...listing.snapshot, category: 'lighting', name: 'Aster floor lamp' } });
+    });
+    const lines = await s.t.run(ctx => resolveLines(ctx, [{ productId: s.ashId, variantId: 'b1', packs: 1 }], 'retail', NOW));
+    expect(lines[0].category).toBe('decor');
+    expect(lines[0].fixedDeliveryMinor).toBe(1900);
+  });
+
   it('versions the independent Ashcroft per-item policy and caps estimate validity', async () => {
     const s = await setup({ approveMixed: true });
     const input = { lines: [{ productId: s.ashId, variantId: 'b1', packs: 2 }], channel: 'retail' as const, zip: '95206', visitorKey: 'visitor-1234567890' };
@@ -771,10 +909,52 @@ describe('delivery estimates (S17, S18)', () => {
     expect(r.status).toBe('ok');
     expect(r.deliveryChargeMinor).toBe(4_999 + 2_900); // Zuo ladder + Ashcroft per-item bench fee
     expect(r.splitKnown).toBe(true);
+    expect(r.shipmentGroups).toHaveLength(2);
+    expect(r.shipmentGroups.map((g) => g.chargeMinor).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([2_900, 4_999]);
+    expect(r.shipmentGroups.map((g) => g.serviceLabel).sort()).toEqual(['Parcel delivery', 'Supplier standard delivery']);
+    expect(JSON.stringify(r.shipmentGroups)).not.toMatch(/zuo|ashcroft/i);
+    // An unsupported mixed-rule engine fails closed to quote_required.
+    await s2.t.run(async (ctx) => {
+      const row = await ctx.db
+        .query('sysConfig')
+        .withIndex('by_kind_key_version', (q) => q.eq('kind', 'deliveryRule').eq('key', 'mixed-zuo-ashcroft'))
+        .first();
+      await ctx.db.patch(row!._id, { value: { engine: 'unsupported', display: 'single_line_with_groups' } });
+    });
+    const invalidMixed = await estimateViaGateway(s2.t, {
+      lines: [zuoLine(s2), { productId: s2.ashId, variantId: 'b1', packs: 1 }],
+      channel: 'retail',
+      zip: '95206',
+      visitorKey: 'visitor-1234567890',
+    });
+    expect(invalidMixed.status).toBe('quote_required');
+    expect(invalidMixed.deliveryChargeMinor).toBeNull();
   });
 });
 
 describe('checkout and verified payment (S19, DEL04, FUL01)', () => {
+  it('caps a larger credit balance at merchandise when starting checkout', async () => {
+    const s = await setup();
+    process.env.CREDIT_V2_ENABLED = 'true';
+    const user = await s.t.run(async ctx => {
+      const id = await ctx.db.insert('users', { email: 'credit-buyer@example.com' });
+      const variant = (await ctx.db.get(s.variantId))!;
+      await ctx.db.insert('catSupplierPolicies', { supplierId: variant.supplierId, kind: 'store_credit',
+        summary: 'Synthetic credit permission', evidenceRefs: ['fixture'], scope: { all: true },
+        status: 'documented', createdAt: Date.now(), createdBy: 'fixture', effectiveFrom: 0, source: 'fixture' });
+      await applyCreditEvent(ctx, { eventKey: 'credit-cap-opening', userId: id, type: 'opening_balance', amountMinor: 1000000, actor: 'fixture' });
+      return id;
+    });
+    const buyer = s.t.withIdentity({ subject: `${user}|s`, email: 'credit-buyer@example.com' });
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const est = await estimateViaGateway(buyer, { lines, channel: 'retail', zip: '95206', address: ADDRESS, useCredit: true, visitorKey: 'credit-cap-fixture' });
+    expect(est.creditMinor).toBe(est.merchandiseMinor);
+    expect(est).toMatchObject({ status: 'ok' });
+    expect(est.creditMinor).toBeLessThan(1000000);
+    const intent = await buyer.mutation(internal.ordCheckout.createIntent, { idempotencyKey: 'credit-cap-fixture-key', estimateId: est.estimateId, lines, address: ADDRESS, service: 'curbside', acceptTotalMinor: est.totalMinor!, useCredit: true });
+    expect(intent.status).toBe('created');
+    if (intent.status !== 'price_changed') expect(intent.creditMinor).toBe(est.merchandiseMinor);
+  });
   it('recovers the original mixed order once without repricing and re-reserves released credit atomically', async () => {
     const s = await setup({ approveMixed: true });
     process.env.CREDIT_V2_ENABLED = 'true';
@@ -823,11 +1003,40 @@ describe('checkout and verified payment (S19, DEL04, FUL01)', () => {
     });
     await expect(s.admin.mutation(api.ordExceptionFulfillment.resumeOriginal, args)).rejects.toThrow(/warehouse capacity/);
     await s.t.run(async ctx => { const stock = (await ctx.db.query('catStockRevisions').first())!; await ctx.db.patch(stock._id, { quantity: '1000' }); });
+    // A canonical Ashcroft identity is not stock evidence. Unknown is resolved by the
+    // independently checked supplier listing; explicit withdrawal cannot be bypassed.
+    const ashcroftMirror = (await s.t.run(ctx => ctx.db.query('catVariants').collect())).find(v => v.legacyVariantId === 'b1')!;
+    expect(ashcroftMirror.availability).toBe('unknown');
+    await s.t.run(ctx => ctx.db.patch(ashcroftMirror._id, { availability: 'out_of_stock' }));
+    const unavailableOriginal = await s.admin.query(api.ordExceptionFulfillment.detail, { id: exception._id });
+    await expect(s.admin.mutation(api.ordExceptionFulfillment.resumeOriginal, { ...args, expectedFingerprint: unavailableOriginal.fingerprint })).rejects.toThrow(/exact original SKU/);
+    await s.t.run(ctx => ctx.db.patch(ashcroftMirror._id, { availability: 'unknown' }));
     await s.t.run(ctx => reserveCredit(ctx, user, 1000, 'other-checkout-fixture'));
     await expect(s.admin.mutation(api.ordExceptionFulfillment.resumeOriginal, args)).rejects.toThrow(/Available credit/);
     expect(await s.t.run(ctx => ctx.db.query('ordOrders').collect())).toHaveLength(0);
     await s.t.run(ctx => settleCredit(ctx, 'other-checkout-fixture', 'released'));
+    const originalAshcroftHold = (await s.t.run(ctx => ctx.db.query('ordInventoryReservations').collect())).find(r => r.variantId === ashcroftMirror._id)!;
+    await s.t.run(async ctx => {
+      const old = (await ctx.db.query('ashcroftInventoryFeeds').first())!;
+      const { _id, _creationTime, ...rest } = old; void _id; void _creationTime;
+      await ctx.db.insert('ashcroftInventoryFeeds', { ...rest, sha256: 'b'.repeat(64), observedAt: Date.now() });
+    });
+    // Another paid legacy exception must still consume stock without deadlocking this reviewed recovery.
+    const otherLegacy = await s.t.run(async ctx => {
+      const { _id, _creationTime, ...copy } = original; void _id; void _creationTime;
+      const otherIntent = await ctx.db.insert('ordCheckoutIntents', { ...copy, status: 'exception',
+        idempotencyKey: 'other-legacy-exception', stripeSessionId: undefined,
+        lineSnapshot: original.lineSnapshot.filter(l => l.supplierCode === 'ashcroft') });
+      const reservation = await ctx.db.insert('ordInventoryReservations', { intentId: otherIntent,
+        variantId: ashcroftMirror._id, packs: 1, status: 'consumed', expiresAt: Date.now(), createdAt: Date.now() });
+      return { otherIntent, reservation };
+    });
     const orderId = await s.admin.mutation(api.ordExceptionFulfillment.resumeOriginal, args);
+    expect((await s.t.run(ctx => ctx.db.get(otherLegacy.otherIntent)))?.status).toBe('exception');
+    expect((await s.t.run(ctx => ctx.db.get(otherLegacy.reservation)))?.status).toBe('consumed');
+    expect((await s.t.run(ctx => ctx.db.get(otherLegacy.reservation)))?.ashcroftFeedId).toBeUndefined();
+
+    expect((await s.t.run(ctx => ctx.db.get(originalAshcroftHold._id)))?.ashcroftFeedId).toBe(originalAshcroftHold.ashcroftFeedId);
     expect(await s.admin.mutation(api.ordExceptionFulfillment.resumeOriginal, args)).toBe(orderId);
     await expect(s.admin.mutation(api.ordExceptionFulfillment.resumeOriginal, { ...args, customerAgreement: 'Changed recovery notes' })).rejects.toThrow(/Changed recovery retry/);
     const order = (await s.t.run(ctx => ctx.db.get(orderId)))!;
@@ -1269,6 +1478,23 @@ describe('checkout and verified payment (S19, DEL04, FUL01)', () => {
 });
 
 describe('fulfillment (S21, FUL04, FUL05, DEL05)', () => {
+  it('finishes the supplier group when its last open allocation is cancelled after delivery', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s)]);
+    const target = await s.t.run(async ctx => {
+      const allocation = (await ctx.db.query('ordAllocations').first())!;
+      await ctx.db.patch(allocation._id, { status: 'delivered' });
+      await ctx.db.patch(allocation.orderLineId, { status: 'delivered' });
+      await ctx.db.patch(allocation.supplierOrderId, { status: 'partially_shipped' });
+      const { _id, _creationTime, ...line } = (await ctx.db.get(allocation.orderLineId))!;
+      const orderLineId = await ctx.db.insert('ordOrderLines', { ...line, lineNo: 2, lineKey: 'second-fixture', status: 'open' });
+      const allocationId = await ctx.db.insert('ordAllocations', { orderLineId, supplierOrderId: allocation.supplierOrderId, pieces: 2, packs: 1, status: 'open' });
+      return { supplierOrderId: allocation.supplierOrderId, allocationId };
+    });
+    await s.admin.mutation(api.ordFulfillment.cancelAllocations, { supplierOrderId: target.supplierOrderId,
+      allocationIds: [target.allocationId], reason: 'Remaining item unavailable', requestKey: 'last-open-cancel-fixture' });
+    expect((await s.t.run(ctx => ctx.db.get(target.supplierOrderId)))?.status).toBe('delivered');
+  });
   it('honors accepted retail commissions when a verified payment arrives after rollout is paused', async () => {
     const s = await setup();
     const { payload } = await paidOrder(s, [zuoLine(s)], 'evt_paused_commission', async intentId => {
@@ -1487,6 +1713,19 @@ describe('EDI adapter (S23, FUL02, FUL03)', () => {
 });
 
 describe('returns and quotes (S20, S22)', () => {
+  const dayMs = 86_400_000;
+
+  async function approveReturnPolicy(s: Awaited<ReturnType<typeof setup>>, windowBasis?: ReturnPolicy['windowBasis']) {
+    const id = await s.admin.mutation(api.sysConfig.propose, {
+      kind: 'returnPolicy', key: 'returns-zuo-furniture', note: 'Test fixture',
+      value: {
+        windowDays: 30, ...(windowBasis ? { windowBasis } : {}), restockingBps: 1000,
+        refundOriginalDelivery: false, customerPaysReturnFreight: true, requiresAuthorization: true,
+      },
+    });
+    await s.admin.mutation(api.sysConfig.approve, { id });
+  }
+
   it('splits refunds into merchandise, tax, delivery, credit and cash', () => {
     const line = {
       pieces: 4,
@@ -1548,6 +1787,121 @@ describe('returns and quotes (S20, S22)', () => {
         goodwill: false,
       })
     ).rejects.toSatisfy((e) => isCommerceError(e, 'POLICY_NOT_APPROVED'));
+  });
+
+  it('applies each split delivery’s deadline and reserves quantities against matching shipment items', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 3)]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-return-split', acceptedCostMinor: 10000 });
+    const shipment = { supplierOrderId: child._id, items: [{ allocationId: child.items[0].allocationId, pieces: 2 }] };
+    const first = await s.admin.mutation(api.ordFulfillment.recordShipment, { ...shipment, requestKey: 'return-split-first' });
+    const second = await s.admin.mutation(api.ordFulfillment.recordShipment, { ...shipment, requestKey: 'return-split-second' });
+    vi.setSystemTime(NOW + dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: first });
+    vi.setSystemTime(NOW + 20 * dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: second });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const firstItem = detail.shipments.find(shipment => shipment._id === first)!.items[0];
+    const secondItem = detail.shipments.find(shipment => shipment._id === second)!.items[0];
+    const args = { orderLineId: detail.items[0].orderLineId, pieces: 2, reason: 'Changed mind', goodwill: false };
+    const earlyPiece = { shipmentItemId: firstItem.shipmentItemId, pieces: 1 };
+    const laterPiece = { shipmentItemId: secondItem.shipmentItemId, pieces: 1 };
+
+    vi.setSystemTime(NOW + 31 * dayMs);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [laterPiece, laterPiece] })).rejects.toThrow(/distinct shipment items/);
+    const split = await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [earlyPiece, laterPiece] });
+    expect(await s.t.run(ctx => ctx.db.get(split.id))).toMatchObject({ deliveryItems: [earlyPiece, laterPiece], status: 'requested' });
+
+    vi.setSystemTime(NOW + 31 * dayMs + 1);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, pieces: 1, deliveryItems: [earlyPiece] })).rejects.toThrow(/Outside the return window/);
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ ...laterPiece, pieces: 2 }] })).rejects.toThrow(/Insufficient delivered pieces/);
+    const repeat = { ...args, pieces: 1, deliveryItems: [laterPiece] };
+    const pending = await s.admin.mutation(api.ordReturns.request, repeat);
+    await expect(s.admin.mutation(api.ordReturns.request, repeat)).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.transition, { returnId: pending.id, to: 'rejected' });
+    await s.admin.mutation(api.ordReturns.request, repeat);
+  });
+
+  it('fails closed when a selected shipment piece is unrelated, undelivered or missing a valid delivery date', async () => {
+    const s = await setup({ approveMixed: true });
+    await paidOrder(s, [zuoLine(s), { productId: s.ashId, variantId: 'b1', packs: 1 }]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [zuo] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    const [ash] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_ashcroft' });
+    for (const child of [zuo, ash]) {
+      await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: `PO-${child.supplierCode}`, acceptedCostMinor: 10000 });
+      await s.admin.mutation(api.ordFulfillment.recordShipment, {
+        supplierOrderId: child._id, requestKey: `return-evidence-${child.supplierCode}`, items: [{ allocationId: child.items[0].allocationId, pieces: 1 }],
+      });
+    }
+    const zuoDetail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: zuo._id });
+    const ashDetail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: ash._id });
+    const [zuoShipment] = zuoDetail.shipments;
+    const [ashShipment] = ashDetail.shipments;
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: ashShipment._id });
+    const args = { orderLineId: zuoDetail.items[0].orderLineId, pieces: 1, reason: 'Changed mind', goodwill: false };
+    const select = (shipmentItemId: Id<'ordShipmentItems'>) => s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ shipmentItemId, pieces: 1 }] });
+    const zuoItem = zuoShipment.items[0].shipmentItemId;
+    await expect(s.admin.mutation(api.ordReturns.request, args)).rejects.toThrow(/Select distinct shipment items/);
+    await expect(select(ashShipment.items[0].shipmentItemId)).rejects.toThrow(/has not been verified/);
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    await s.t.run(ctx => ctx.db.patch(zuoShipment._id, { status: 'delivered' }));
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    await s.t.run(ctx => ctx.db.patch(zuoShipment._id, { deliveredAt: NOW + 1 }));
+    await expect(select(zuoItem)).rejects.toThrow(/has not been verified/);
+    expect(await s.t.run(ctx => ctx.db.query('ordReturns').collect())).toHaveLength(0);
+  });
+
+  it('attributes goodwill to its delivery without consuming another shipment or enforcing its deadline', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s)]);
+    await approveReturnPolicy(s, 'delivered_at');
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-goodwill-attributed', acceptedCostMinor: 10000 });
+    const shipments = [];
+    for (const suffix of ['first', 'second']) {
+      shipments.push(await s.admin.mutation(api.ordFulfillment.recordShipment, {
+        supplierOrderId: child._id, requestKey: `goodwill-attributed-${suffix}`,
+        items: [{ allocationId: child.items[0].allocationId, pieces: 1 }],
+      }));
+    }
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: shipments[0] });
+    vi.setSystemTime(NOW + 31 * dayMs);
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId: shipments[1] });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const select = (id: Id<'ordShipments'>) => [{ shipmentItemId: detail.shipments.find(row => row._id === id)!.items[0].shipmentItemId, pieces: 1 }];
+    const args = { orderLineId: detail.items[0].orderLineId, pieces: 1, reason: 'Goodwill for first delivery', goodwill: true };
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ ...select(shipments[0])[0], pieces: 2 }] })).rejects.toThrow(/quantities matching/);
+    const first = await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: select(shipments[0]) });
+    expect(await s.t.run(ctx => ctx.db.get(first.id))).toMatchObject({ deliveryItems: select(shipments[0]), goodwill: true });
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: select(shipments[0]) })).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.request, { ...args, goodwill: false, deliveryItems: select(shipments[1]) });
+  });
+
+  it('keeps the legacy paid window and counts unattributed returns and goodwill against delivered pieces', async () => {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 2)]);
+    await approveReturnPolicy(s);
+    const line = (await s.t.run(ctx => ctx.db.query('ordOrderLines').first()))!;
+    const args = { orderLineId: line._id, pieces: 1, reason: 'Changed mind', goodwill: false };
+    await s.admin.mutation(api.ordReturns.request, args);
+    vi.setSystemTime(NOW + 30 * dayMs + 1);
+    await expect(s.admin.mutation(api.ordReturns.request, args)).rejects.toThrow(/Outside the return window/);
+    await approveReturnPolicy(s, 'delivered_at');
+    await s.admin.mutation(api.ordReturns.request, { ...args, goodwill: true });
+
+    const [child] = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_zuo' });
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'PO-return-legacy', acceptedCostMinor: 10000 });
+    const shipmentId = await s.admin.mutation(api.ordFulfillment.recordShipment, {
+      supplierOrderId: child._id, requestKey: 'return-legacy-delivery', items: [{ allocationId: child.items[0].allocationId, pieces: 3 }],
+    });
+    await s.admin.mutation(api.ordFulfillment.markDelivered, { shipmentId });
+    const detail = await s.admin.query(api.ordFulfillment.shipmentDetail, { supplierOrderId: child._id });
+    const shipmentItemId = detail.shipments[0].items[0].shipmentItemId;
+    await expect(s.admin.mutation(api.ordReturns.request, { ...args, pieces: 2, deliveryItems: [{ shipmentItemId, pieces: 2 }] })).rejects.toThrow(/Insufficient delivered pieces/);
+    await s.admin.mutation(api.ordReturns.request, { ...args, deliveryItems: [{ shipmentItemId, pieces: 1 }] });
   });
 
   it('versions quotes, refuses below-minimum trade prices and freezes accepted versions', async () => {
@@ -1952,6 +2306,7 @@ describe('delivery tool security and operations regressions', () => {
   });
   it('creates a real guest quote request, protects its contents and shows the whole quote total', async () => {
     const s = await setup();
+    await s.t.run(async ctx => { const stock = (await ctx.db.query('catStockRevisions').first())!; await ctx.db.patch(stock._id, { quantity: '1' }); });
     const r = await quoteViaGateway(s.t, {
       requestKey: 'a'.repeat(64),
       lines: [zuoLine(s)],
@@ -2011,7 +2366,7 @@ describe('delivery tool security and operations regressions', () => {
     const prepared = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
     const retry = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
     expect(retry.estimateId).toBe(prepared.estimateId);
-    const intent = await s.t.mutation(internal.ordCheckout.createIntent, {
+    let intent = await s.t.mutation(internal.ordCheckout.createIntent, {
       estimateId: retry.estimateId,
       guestCapability: retry.guestCapability,
       lines: retry.lines,
@@ -2024,6 +2379,29 @@ describe('delivery tool security and operations regressions', () => {
     expect(intent.status).toBe('created');
     expect(await s.t.run((ctx) => ctx.db.query('ordOrders').collect())).toHaveLength(0);
     if (intent.status === 'price_changed') throw new Error('Unexpected price change');
+    const heldRetry = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
+    expect(heldRetry.estimateId).toBe(retry.estimateId);
+    expect((await s.t.mutation(api.dlvOperations.prepareCheckout, r)).guestCapability).toBe(heldRetry.guestCapability);
+    const resumed = await s.t.mutation(internal.ordCheckout.createIntent, {
+      estimateId: heldRetry.estimateId, guestCapability: heldRetry.guestCapability, lines: heldRetry.lines,
+      address: heldRetry.address, service: heldRetry.service, acceptTotalMinor: heldRetry.acceptTotalMinor,
+      email: heldRetry.email, idempotencyKey: 'manual-fixture-12345678',
+    });
+    expect(resumed.status).toBe('existing');
+    await s.t.mutation(internal.ordCheckout.attachSession, { intentId: intent.intentId, sessionId: 'cs_manual_retry' });
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual_retry', guestCapability: heldRetry.guestCapability })).toMatchObject({ state: 'pending' });
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual_retry', guestCapability: retry.guestCapability })).toMatchObject({ state: 'pending' });
+    await s.t.mutation(internal.ordCheckout.fail, { intentId: intent.intentId });
+    const fresh = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
+    expect(fresh.estimateId).not.toBe(retry.estimateId);
+    intent = await s.t.mutation(internal.ordCheckout.createIntent, {
+      estimateId: fresh.estimateId, guestCapability: fresh.guestCapability, lines: fresh.lines,
+      address: fresh.address, service: fresh.service, acceptTotalMinor: fresh.acceptTotalMinor,
+      email: fresh.email, idempotencyKey: 'manual-replacement-12345678',
+    });
+    if (intent.status === 'price_changed') throw new Error('Unexpected replacement price change');
+
+    const finalRetry = await s.t.mutation(api.dlvOperations.prepareCheckout, r);
     await s.t.mutation(internal.ordCheckout.attachSession, {
       intentId: intent.intentId,
       sessionId: 'cs_manual',
@@ -2056,6 +2434,8 @@ describe('delivery tool security and operations regressions', () => {
       orderPlaced: true,
     });
     expect(await s.t.run((ctx) => ctx.db.query('ordOrders').collect())).toHaveLength(1);
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual', guestCapability: finalRetry.guestCapability })).toMatchObject({ state: 'confirmed' });
+    expect(await s.t.query(api.ordReceipts.receipt, { sessionId: 'cs_manual', guestCapability: fresh.guestCapability })).toMatchObject({ state: 'confirmed' });
     await expect(s.t.mutation(api.dlvOperations.prepareCheckout, r)).rejects.toThrow();
   });
   it('records invoices once, rejects conflicting retries and never changes the paid total', async () => {
@@ -2543,6 +2923,169 @@ describe('delivery request lifecycle', () => {
 });
 
 describe('partial refund rounding', () => {
+  async function roundingOrder(creditMinor: number, refundOriginalDelivery: boolean, restockingBps: number) {
+    const s = await setup();
+    await paidOrder(s, [zuoLine(s, 2)]);
+    const policyId = await s.admin.mutation(api.sysConfig.propose, {
+      kind: 'returnPolicy', key: 'returns-zuo-furniture', note: 'Rounding fixture',
+      value: { windowDays: 30, restockingBps, refundOriginalDelivery, customerPaysReturnFreight: true, requiresAuthorization: false },
+    });
+    await s.admin.mutation(api.sysConfig.approve, { id: policyId });
+    const line = await s.t.run(async ctx => {
+      const line = (await ctx.db.query('ordOrderLines').first())!;
+      await ctx.db.patch(line._id, { pieces: 3, unitPackMinor: 501, discountMinor: 1, taxMinor: 101, creditMinor, deliveryAllocMinor: 5, deliveryTaxAllocMinor: 5 });
+      return line;
+    });
+    return {
+      ...s,
+      line,
+      returns: () => s.admin.query(api.ordReturns.forOrder, { orderId: line.orderId }),
+      request: (goodwill = false) => s.admin.mutation(api.ordReturns.request, { orderLineId: line._id, pieces: 1, reason: 'Rounding fixture', goodwill }),
+      transition: (returnId: Id<'ordReturns'>, to: 'refunded' | 'rejected') => s.admin.mutation(api.ordReturns.transition, { returnId, to }),
+    };
+  }
+
+  function sumRefunds(rows: Doc<'ordReturns'>[]) {
+    return rows.filter(row => row.status !== 'rejected').reduce((total, { refund, restockingMinor }) => ({
+      merchandise: total.merchandise + refund.merchandise,
+      tax: total.tax + refund.tax,
+      delivery: total.delivery + refund.delivery,
+      creditRestored: total.creditRestored + refund.creditRestored,
+      cash: total.cash + refund.cash,
+      restocking: total.restocking + restockingMinor,
+    }), { merchandise: 0, tax: 0, delivery: 0, creditRestored: 0, cash: 0, restocking: 0 });
+  }
+
+  it.each([false, true])('balances a rejected earlier request after a later refund (legacy row = %s)', async legacy => {
+    const s = await roundingOrder(998, true, 0);
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund).toEqual({ merchandise: 334, tax: 36, delivery: 2, creditRestored: 333, cash: 39, restocking: 0 });
+    if (legacy) await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+
+    const third = await s.request();
+    const fourth = await s.request();
+    expect(third.refund).toEqual({ merchandise: 333, tax: 34, delivery: 1, creditRestored: 332, cash: 36, restocking: 0 });
+    const rows = await s.returns();
+    expect(rows.find(row => row._id === second.id)).toMatchObject({ status: 'refunded', refund: { merchandise: 334, cash: 39 } });
+    expect(sumRefunds(rows)).toEqual({ merchandise: 1001, tax: 106, delivery: 5, creditRestored: 998, cash: 114, restocking: 0 });
+    expect(await s.t.run(ctx => ctx.db.get(s.line._id))).toMatchObject({ refundedMinor: 334 });
+    await s.transition(third.id, 'refunded');
+    await s.transition(fourth.id, 'refunded');
+    expect(await s.t.run(ctx => ctx.db.get(s.line._id))).toMatchObject({ refundedMinor: 1001, status: 'refunded' });
+  });
+
+  it('preserves combined tax when a legacy refund has an ambiguous component split', async () => {
+    const s = await roundingOrder(0, true, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      unitPackMinor: 6250, discountMinor: 0, taxMinor: 1000,
+      deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 200,
+    }));
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund.tax).toBe(400);
+    await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+    await s.request();
+    await s.request();
+    expect(sumRefunds(await s.returns())).toEqual({
+      merchandise: 12500, tax: 1200, delivery: 2500,
+      creditRestored: 0, cash: 16200, restocking: 0,
+    });
+  });
+
+  it('reconciles multiple ambiguous legacy refunds against shared tax balances', async () => {
+    const s = await roundingOrder(0, true, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 1, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 3,
+    }));
+    const first = await s.request();
+    const second = await s.request();
+    const third = await s.request();
+    for (const row of [second, third]) {
+      await s.t.run(ctx => ctx.db.patch(row.id, { refundAllocation: undefined }));
+      await s.transition(row.id, 'refunded');
+    }
+    await s.transition(first.id, 'rejected');
+    await s.admin.mutation(api.ordReturns.request, {
+      orderLineId: s.line._id, pieces: 2, reason: 'Remaining pieces', goodwill: false,
+    });
+    expect(sumRefunds(await s.returns())).toEqual({
+      merchandise: 12500, tax: 4, delivery: 2500,
+      creditRestored: 0, cash: 15004, restocking: 0,
+    });
+  });
+
+  it.each([false, true])('permits a retry after multiple legacy freight exclusions (goodwill = %s)', async goodwill => {
+    const s = await roundingOrder(0, false, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 400, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 5,
+    }));
+    const first = await s.request();
+    for (let i = 0; i < 3; i++) {
+      const row = await s.request();
+      await s.t.run(ctx => ctx.db.patch(row.id, { refundAllocation: undefined }));
+      await s.transition(row.id, 'refunded');
+    }
+    await s.transition(first.id, 'rejected');
+    await s.request(goodwill);
+    const sum = sumRefunds(await s.returns());
+    expect(sum.merchandise).toBe(12500);
+    expect(sum.tax).toBeGreaterThanOrEqual(400);
+    expect(sum.tax).toBeLessThanOrEqual(405);
+    expect(sum.cash).toBeLessThanOrEqual(15405);
+  });
+
+  it('rejects legacy merchandise tax below its original quantity bound', async () => {
+    const s = await roundingOrder(0, false, 0);
+    await s.t.run(ctx => ctx.db.patch(s.line._id, {
+      pieces: 4, unitPackMinor: 6250, discountMinor: 0,
+      taxMinor: 400, deliveryAllocMinor: 2500, deliveryTaxAllocMinor: 5,
+    }));
+    const first = await s.request();
+    await s.t.run(async ctx => {
+      const row = (await ctx.db.get(first.id))!;
+      await ctx.db.patch(row._id, { refundAllocation: undefined,
+        refund: { ...row.refund, tax: 99, cash: row.refund.cash - 1 } });
+    });
+    await expect(s.request()).rejects.toSatisfy(e => isCommerceError(e, 'PAYMENT_RECONCILIATION_REQUIRED'));
+    expect(await s.returns()).toHaveLength(1);
+  });
+
+  it.each([false, true])('reserves denied freight and restocking after a rejection (legacy row = %s)', async legacy => {
+    const s = await roundingOrder(1000, false, 1000);
+    const first = await s.request();
+    const second = await s.request();
+    expect(second.refund).toEqual({ merchandise: 301, tax: 34, delivery: 0, creditRestored: 301, cash: 34, restocking: 33 });
+    if (legacy) await s.t.run(ctx => ctx.db.patch(second.id, { refundAllocation: undefined }));
+    await s.transition(second.id, 'refunded');
+    await s.transition(first.id, 'rejected');
+
+    await s.request(true);
+    await s.request(true);
+    expect(sumRefunds(await s.returns())).toEqual({ merchandise: 968, tax: 104, delivery: 3, creditRestored: 968, cash: 107, restocking: 33 });
+  });
+
+  it.each(['cash', 'credit', 'refunded merchandise'] as const)('fails closed on unreconciled legacy %s', async balance => {
+    const s = await roundingOrder(998, true, 0);
+    const first = await s.request();
+    await s.t.run(async ctx => {
+      const row = (await ctx.db.get(first.id))!;
+      const refund = { ...row.refund };
+      if (balance === 'cash') Object.assign(refund, { creditRestored: 329, cash: refund.cash + 3 });
+      if (balance === 'credit') Object.assign(refund, { merchandise: 999, creditRestored: 999, cash: refund.cash - 1 });
+      if (balance === 'refunded merchandise') await ctx.db.patch(s.line._id, { refundedMinor: 1 });
+      await ctx.db.patch(first.id, { refundAllocation: undefined, refund });
+    });
+    await expect(s.request()).rejects.toSatisfy(e => isCommerceError(e, 'PAYMENT_RECONCILIATION_REQUIRED'));
+    expect(await s.returns()).toHaveLength(1);
+  });
+
   it('preserves every cent across sequential piece returns and refunds delivery tax only with delivery', () => {
     const l = {
       pieces: 3,
@@ -2683,6 +3226,7 @@ describe('customer receipts and order access', () => {
       currency: 'usd',
     });
     const receipt = await t.query(api.ordReceipts.receipt, { sessionId: 'cs_legacy_fixture' });
+    if (!id) throw new Error('Unexpected legacy reversal');
     expect(receipt).toEqual({ state: 'legacy_confirmed', disclosure: SPLIT_MAY });
     await t.run((ctx) => ctx.db.patch(id, { status: 'cancelled' }));
     expect(await t.query(api.ordReceipts.receipt, { sessionId: 'cs_legacy_fixture' })).toEqual({
@@ -2759,4 +3303,431 @@ it('reviews Zuo pack quantities from verified warehouse stock without guessing f
  expect(review).toMatchObject({maximum:3,quantity:5});expect(JSON.stringify(review)).not.toContain('111182');
  await s.t.run(async ctx=>{const stock=(await ctx.db.query('catStockRevisions').first())!;await ctx.db.patch(stock._id,{kind:'on_hand'});});
  expect(await s.t.query(api.retailLaunch.cartReview,{...args,attempt:2})).toMatchObject({maximum:0});
+});
+
+
+describe('Ashcroft selling-unit inventory commitments', () => {
+  it('deducts competing carts once and releases only expired unpaid capacity', async () => {
+    const s = await setup();
+    await s.t.run(async ctx => { const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!; await ctx.db.patch(feed._id, { rows: [{ sku: 'BEN123', quantity: 1 }] }); });
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const estimate = (visitorKey: string) => estimateViaGateway(s.t, { lines, channel: 'retail', zip: '95206', address: ADDRESS, visitorKey });
+    const first = await estimate('ashcroft-first-cart'), second = await estimate('ashcroft-second-cart');
+    const args = { idempotencyKey: 'ashcroft-first-intent-key', estimateId: first.estimateId, guestCapability: first.guestCapability, lines, address: ADDRESS, service: 'curbside', acceptTotalMinor: first.totalMinor! };
+    const intent = await s.t.mutation(internal.ordCheckout.createIntent, args);
+    expect(intent.status).toBe('created');
+    expect((await s.t.mutation(internal.ordCheckout.createIntent, args)).status).toBe('existing');
+    await expect(s.t.mutation(internal.ordCheckout.createIntent, { ...args, idempotencyKey: 'ashcroft-second-intent-key', estimateId: second.estimateId, guestCapability: second.guestCapability, acceptTotalMinor: second.totalMinor! })).rejects.toThrow(/committed/);
+    const rows = await s.t.run(ctx => ctx.db.query('ordInventoryReservations').collect());
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ inventoryBasis: 'ashcroft_selling_unit', supplierSku: 'BEN123', packs: 1 });
+    expect(rows[0].ashcroftFeedId).toBeTruthy(); expect(rows[0].warehouseId).toBeUndefined();
+    const cv = (await s.t.run(ctx => ctx.db.get(rows[0].variantId)))!;
+    expect(await s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 1, Date.now(), rows[0].intentId))).toBe(1);
+    await s.t.run(ctx => ctx.db.patch(rows[0]._id, { expiresAt: Date.now() }));
+    expect(await s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 1, Date.now()))).toBe(1);
+    await s.t.run(ctx => ctx.db.patch(rows[0]._id, { status: 'consumed' }));
+    expect(await s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 1, Date.now()))).toBe(0);
+  });
+
+  it.each(['single', 'split', 'legacy-split'])('reconciles the complete acknowledged paid reservation group (%s)', async mode => {
+    const s = await setup();
+    await paidOrder(s, [{ productId: s.ashId, variantId: 'b1', packs: 3 }]);
+    const row = (await s.t.run(ctx => ctx.db.query('ordInventoryReservations').first()))!;
+    const cv = (await s.t.run(ctx => ctx.db.get(row.variantId)))!;
+    expect(row.status).toBe('consumed');
+    if (mode !== 'single') await s.t.run(async ctx => {
+      const { _id, _creationTime, ...copy } = row; void _id; void _creationTime;
+      const legacy = mode === 'legacy-split' ? { inventoryBasis: undefined, supplierSku: undefined, ashcroftFeedId: undefined } : {};
+      await ctx.db.patch(row._id, { packs: 1, ...legacy });
+      await ctx.db.insert('ordInventoryReservations', { ...copy, packs: 2, ...legacy });
+    });
+    const args = { reservationId: row._id, expectedAshcroftFeedId: row.ashcroftFeedId!, evidence: 'Fixture supplier allocation', note: 'Fixture newer count includes acknowledged paid unit', confirmed: true, requestKey: 'ashcroft-reconcile-fixture-key' };
+    await expect(s.admin.mutation(api.ordInventory.reconcile, args)).rejects.toThrow(/newer/);
+    const feedId = await s.t.run(async ctx => {
+      const old = (await ctx.db.get(row.ashcroftFeedId!))!;
+      const { _id, _creationTime, ...rest } = old; void _id; void _creationTime;
+      return ctx.db.insert('ashcroftInventoryFeeds', { ...rest, sha256: 'b'.repeat(64), observedAt: Date.now(), rows: [{ sku: 'BEN123', quantity: 99 }] });
+    });
+    if (mode === 'legacy-split') await expect(s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 99, Date.now()))).rejects.toThrow(/basis/);
+    else expect(await s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 99, Date.now()))).toBe(96);
+    const update = { ...args, expectedAshcroftFeedId: feedId };
+    await expect(s.t.mutation(api.ordInventory.reconcile, update)).rejects.toThrow();
+    await expect(s.admin.mutation(api.ordInventory.reconcile, update)).rejects.toThrow(/handoff and acknowledgement/);
+    const child = (await s.t.run(ctx => ctx.db.query('ordSupplierOrders').first()))!;
+    await s.admin.mutation(api.ordFulfillment.markSubmitted, { supplierOrderId: child._id, supplierPo: 'FIXTURE-ASHCROFT', acceptedCostMinor: 30000 });
+    await s.admin.mutation(api.ordFulfillment.acknowledge, { supplierOrderId: child._id, confirmation: 'Fixture full supplier allocation' });
+    // Withdrawal blocks new sales, but cannot prevent legitimate paid-obligation reconciliation.
+    await s.t.run(ctx => ctx.db.patch(cv._id, { availability: 'out_of_stock' }));
+    await s.admin.mutation(api.ordInventory.reconcile, update);
+    await s.admin.mutation(api.ordInventory.reconcile, update);
+    await expect(s.admin.mutation(api.ordInventory.reconcile, { ...update, note: 'Changed retry' })).rejects.toThrow(/Retry/);
+    const reconciled = await s.t.run(ctx => ctx.db.query('ordInventoryReservations').collect());
+    expect(reconciled.every(r => r.status === 'reconciled' && r.reconciledAshcroftFeedId === feedId)).toBe(true);
+    if (mode === 'legacy-split') expect(reconciled.every(r => r.ashcroftFeedId === undefined && r.inventoryBasis === undefined)).toBe(true);
+    expect(await s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 99, Date.now()))).toBe(99);
+    expect((await s.admin.query(api.ordInventory.pending, { variantId: cv._id })).rows).toHaveLength(0);
+  });
+
+  it.each(['stock-drop', 'missing-hold', 'unknown-basis', 'expired-feed'])('retains one paid exception for %s without creating supplier orders', async failure => {
+    const s = await setup();
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const est = await estimateViaGateway(s.t, { lines, channel: 'retail', zip: '95206', address: ADDRESS, visitorKey: 'ashcroft-payment-stock' });
+    const intent = await s.t.mutation(internal.ordCheckout.createIntent, { idempotencyKey: 'ashcroft-payment-stock-key', estimateId: est.estimateId, guestCapability: est.guestCapability, lines, address: ADDRESS, service: 'curbside', acceptTotalMinor: est.totalMinor! });
+    if (intent.status === 'price_changed') throw new Error('Unexpected fixture price change');
+    await s.t.mutation(internal.ordCheckout.attachSession, { intentId: intent.intentId, sessionId: 'cs_ashcroft_stock' });
+    await s.t.run(async ctx => {
+      const row = (await ctx.db.query('ordInventoryReservations').first())!;
+      const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!;
+      if (failure === 'missing-hold') await ctx.db.delete(row._id);
+      if (failure === 'unknown-basis') await ctx.db.patch(row._id, { inventoryBasis: undefined });
+      if (failure === 'stock-drop') await ctx.db.patch(feed._id, { rows: [{ sku: 'BEN123', quantity: 0 }] });
+      if (failure === 'expired-feed') await ctx.db.patch(feed._id, { validUntil: Date.now() });
+    });
+    const event = { eventId: 'evt_ashcroft_stock', type: 'checkout.session.completed', livemode: false, payloadHash: 'fixture', payload: { id: 'cs_ashcroft_stock', intentId: intent.intentId, payment_status: 'paid', amount_total: intent.totalMinor, currency: 'usd', payment_intent: 'pi_ashcroft_stock', email: 'fixture@example.com' } };
+    await s.t.mutation(internal.ordPayments.receive, event); await processEvents(s.t);
+    await s.t.mutation(internal.ordPayments.receive, { ...event, eventId: 'evt_ashcroft_duplicate' }); await processEvents(s.t);
+    const exceptions = await s.t.run(ctx => ctx.db.query('ordPaidExceptions').collect());
+    expect(exceptions).toHaveLength(1); expect(exceptions[0].reason).toBe('stock_failed');
+    expect(await s.t.run(ctx => ctx.db.query('ordSupplierOrders').collect())).toHaveLength(0);
+    const obligations = await s.t.run(ctx => ctx.db.query('ordInventoryReservations').collect());
+    expect(obligations).toHaveLength(1); expect(obligations[0].status).toBe('consumed');
+  });
+
+  it('rejects ambiguous old obligations and supplier identity changes instead of guessing a basis', async () => {
+    const s = await setup();
+    await paidOrder(s, [{ productId: s.ashId, variantId: 'b1', packs: 1 }]);
+    const row = (await s.t.run(ctx => ctx.db.query('ordInventoryReservations').first()))!;
+    const cv = (await s.t.run(ctx => ctx.db.get(row.variantId)))!;
+    await s.t.run(ctx => ctx.db.patch(row._id, { inventoryBasis: undefined }));
+    await expect(s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 100, Date.now()))).rejects.toThrow(/basis/);
+    expect(await s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 100, Date.now(), undefined, true))).toBe(99);
+    await s.t.run(ctx => ctx.db.patch(row._id, { supplierSku: 'WRONG' }));
+    await expect(s.t.run(ctx => availableAshcroftAfterCommitments(ctx, cv, 100, Date.now(), undefined, true))).rejects.toThrow(/basis/);
+    await expect(s.t.run(ctx => currentAshcroftInventory(ctx, { ...cv, optionKey: 'changed' }, Date.now()))).rejects.toThrow(/identity/);
+    await expect(s.t.run(ctx => currentAshcroftInventory(ctx, { ...cv, supplierSku: 'MISSING' }, Date.now()))).rejects.toThrow(/confirmation/);
+  });
+});
+
+
+describe('approved Ashcroft checkout lifecycle', () => {
+  it('freezes the final approved price and supplier evidence through payment replay and mixed fulfillment', async () => {
+    const s = await approvedAshcroftSetup();
+    const lines = [zuoLine(s), { productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const { est, intent, payload } = await paidOrder(s, lines);
+    const frozen = (await s.t.run(ctx => ctx.db.get(intent.intentId)))!;
+    expect(frozen.merchandiseMinor).toBe(45806 + 80000);
+    expect(frozen.lineSnapshot.find(l => l.supplierCode === 'ashcroft')).toMatchObject({ variantId: s.ashVariantId, supplierSku: 'BEN123', unitPackMinor: 80000, costRevisionId: s.ashCostId, pieces: 1, packs: 1, deliveryAllocMinor: 2900 });
+    expect(frozen.lineSnapshot.find(l => l.supplierCode === 'ashcroft')!.priceRevisionId).toBeTruthy();
+    const reservations = await s.t.run(ctx => ctx.db.query('ordInventoryReservations').collect());
+    expect(reservations.find(r => r.variantId === s.ashVariantId)).toMatchObject({ inventoryBasis: 'ashcroft_selling_unit', supplierSku: 'BEN123', piecesPerPack: 1, packs: 1, status: 'consumed' });
+    expect(reservations.find(r => r.variantId === s.ashVariantId)!.ashcroftFeedId).toBeTruthy();
+    const estimate = (await s.t.run(ctx => ctx.db.get(est.estimateId)))!;
+    expect(estimate.groups.find(g => g.supplierCode === 'ashcroft')).toMatchObject({ freightMinor: 11900, chargeMinor: 2900 });
+    const before = await s.t.run(ctx => ctx.db.query('ordOrderLines').collect());
+    await s.t.run(ctx => ctx.db.patch(s.ashVariantId, { supplierSku: 'REPLACEMENT', currentCostRevisionId: undefined, retailPriceRevisionId: undefined }));
+    await s.t.mutation(internal.ordPayments.receive, { eventId: 'evt_approved_repeat', type: 'checkout.session.completed', livemode: false, payloadHash: 'h', payload });
+    await processEvents(s.t);
+    expect(await s.t.run(ctx => ctx.db.query('ordOrders').collect())).toHaveLength(1);
+    expect(await s.t.run(ctx => ctx.db.query('ordOrderLines').collect())).toEqual(before);
+    const children = await s.t.run(ctx => ctx.db.query('ordSupplierOrders').collect());
+    expect(children).toHaveLength(2);
+    const zuo = children.find(c => c.supplierCode === 'zuo')!;
+    const ash = children.find(c => c.supplierCode === 'ashcroft')!;
+    const edi = await s.t.run(ctx => buildPayload(ctx, zuo));
+    expect(edi.lines.map(l => l.supplierSku)).toEqual(['111182']);
+    await expect(s.t.run(ctx => buildPayload(ctx, ash))).rejects.toThrow(/only for Zuo/);
+    const queue = await s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_ashcroft' });
+    expect(queue[0].items[0]).toMatchObject({ supplierSku: 'BEN123', packs: 1, pieces: 1 });
+    expect(await s.t.run(ctx => ctx.db.query('ordPaidExceptions').collect())).toHaveLength(0);
+  });
+
+  it('uses authenticated approved trade prices and never creates retail referral earnings', async () => {
+    const s = await approvedAshcroftSetup();
+    const userId = await s.t.run(async ctx => {
+      const userId = await ctx.db.insert('users', { email: 'approved-trade@example.com' });
+      await ctx.db.insert('holmProfiles', { userId, displayName: 'Fixture studio', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      return userId;
+    });
+    const trade = s.t.withIdentity({ subject: `${userId}|s`, email: 'approved-trade@example.com' });
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const picker = await trade.query(api.dlvTradeCalculator.catalog, { paginationOpts: { cursor: null, numItems: 20 } });
+    expect(picker.page.find(p => p.id === s.ashId)?.variants[0].id).toBe('b1');
+    const savings = await trade.query(api.dlvTradeCalculator.calculate, { lines });
+    expect(savings).toMatchObject({ tradeSubtotalMinor: 60000, retailComparisonMinor: 80000, baseTradeSavingsMinor: 20000, finalMerchandiseMinor: 60000 });
+    expect(savings.lines[0]).toMatchObject({ productId: s.ashId, variantId: 'b1' });
+    const input = { lines, channel: 'trade' as const, zip: '95206', address: ADDRESS, visitorKey: 'approved-trade-fixture' };
+    await expect(estimateViaGateway(s.t, input)).rejects.toThrow();
+    const est = await estimateViaGateway(trade, input);
+    expect(est).toMatchObject({ status: 'ok', merchandiseMinor: 60000, deliveryChargeMinor: 2900 });
+    const intent = await trade.mutation(internal.ordCheckout.createIntent, { idempotencyKey: 'approved-trade-fixture', estimateId: est.estimateId,
+      lines, address: ADDRESS, service: 'curbside', acceptTotalMinor: est.totalMinor! });
+    if (intent.status === 'price_changed') throw Error('Unexpected price change');
+    const snapshot = (await s.t.run(ctx => ctx.db.get(intent.intentId)))!;
+    expect(snapshot.channel).toBe('trade');
+    expect(snapshot.lineSnapshot[0]).toMatchObject({ unitPackMinor: 60000, variantId: s.ashVariantId, costRevisionId: s.ashCostId });
+    await s.t.mutation(internal.ordCheckout.attachSession, { intentId: intent.intentId, sessionId: 'cs_trade_fixture' });
+    await s.t.mutation(internal.ordPayments.receive, { eventId: 'evt_trade_fixture', type: 'checkout.session.completed', livemode: false, payloadHash: 'fixture',
+      payload: { id: 'cs_trade_fixture', intentId: intent.intentId, payment_status: 'paid', amount_total: intent.totalMinor, currency: 'usd', payment_intent: 'pi_trade_fixture', email: 'approved-trade@example.com', shipping: ADDRESS } });
+    await processEvents(s.t);
+    expect(await s.t.run(ctx => ctx.db.query('ordOrders').collect())).toHaveLength(1);
+    expect(await s.t.run(ctx => ctx.db.query('prgAttributionSnapshots').collect())).toHaveLength(0);
+    expect(await s.t.run(ctx => ctx.db.query('ldgObligations').collect())).toHaveLength(0);
+  });
+
+  it('uses the same approved project tier in the calculator and delivery engine', async () => {
+    const s = await approvedAshcroftSetup();
+    const proposal = (await s.admin.query(api.sysConfig.list, { status: 'proposed' })).records.find(r => r.key === 'project-discount')!;
+    await s.admin.mutation(api.sysConfig.approve, { id: proposal._id });
+    const userId = await s.t.run(async ctx => {
+      const userId = await ctx.db.insert('users', { email: 'project-fixture@example.com' });
+      await ctx.db.insert('holmProfiles', { userId, displayName: 'Project fixture', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      return userId;
+    });
+    const trade = s.t.withIdentity({ subject: `${userId}|s`, email: 'project-fixture@example.com' });
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 17 }];
+    const result = await trade.query(api.dlvTradeCalculator.calculate, { lines });
+    expect(result).toMatchObject({ tradeSubtotalMinor: 1020000, projectTierBps: 300, projectSavingsMinor: 30600, finalMerchandiseMinor: 989400 });
+    const estimate = await estimateViaGateway(trade, { lines, channel: 'trade', zip: '95206', address: ADDRESS, visitorKey: 'approved-project-fixture' });
+    expect(estimate).toMatchObject({ status: 'ok', merchandiseMinor: result.finalMerchandiseMinor, deliveryChargeMinor: 17 * 2900 });
+    const intent = await trade.mutation(internal.ordCheckout.createIntent, { idempotencyKey: 'approved-project-fixture', estimateId: estimate.estimateId, lines, address: ADDRESS,
+      service: 'curbside', acceptTotalMinor: estimate.totalMinor! });
+    expect(intent.status).toBe('created');
+    if (intent.status === 'price_changed') throw Error('Unexpected changed project price');
+    expect((await s.t.run(ctx => ctx.db.get(intent.intentId)))!.lineSnapshot[0].unitPackMinor).toBe(58200);
+    const larger = [{ ...lines[0], packs: 42 }];
+    const floor = await trade.query(api.dlvTradeCalculator.calculate, { lines: larger });
+    expect(floor.projectTierBps).toBe(500);
+    expect(floor.lines[0].finalPackMinor).toBe(57168);
+    // This larger fixture exceeds the automatic per-item shipment limit.
+    await expect(estimateViaGateway(trade, { lines: larger, channel: 'trade', zip: '95206', address: ADDRESS, visitorKey: 'approved-project-floor' })).rejects.toSatisfy(error => isCommerceError(error, 'INVALID_INPUT'));
+
+  });
+
+  it('removes stale, unavailable and legacy-base Ashcroft offers from calculator selection', async () => {
+    const s = await approvedAshcroftSetup();
+    await s.t.run(async ctx => { await ctx.db.insert('holmProfiles', { userId: (await ctx.db.query('users').first())!._id, displayName: 'Fixture', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW }); });
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const picker = () => s.admin.query(api.dlvTradeCalculator.catalog, { paginationOpts: { cursor: null, numItems: 20 } });
+    expect((await picker()).page.some(p => p.id === s.ashId)).toBe(true);
+    const house = (await s.t.run(ctx => ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', s.ashId).eq('channel', 'house')).unique()))!;
+    for (const change of ['cost', 'stock', 'legacy'] as const) {
+      await s.t.run(async ctx => {
+        await ctx.db.patch(s.ashCostId, { feesConfirmedZero: change !== 'cost' });
+        const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!;
+        await ctx.db.patch(feed._id, { rows: [{ sku: 'BEN123', quantity: change === 'stock' ? 0 : 100 }] });
+        await ctx.db.patch(house._id, { pricingMode: change === 'legacy' ? undefined : 'approved_v2' });
+      });
+      expect((await picker()).page.some(p => p.id === s.ashId)).toBe(false);
+      await expect(s.admin.query(api.dlvTradeCalculator.calculate, { lines })).rejects.toThrow();
+    }
+  });
+
+  it.each(['disabled', 'alaska', 'stairs'] as const)('does not offer an automatic approved checkout for %s', async boundary => {
+    const s = await approvedAshcroftSetup();
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    if (boundary === 'disabled') delete process.env.DELIVERY_AUTOMATION_ENABLED;
+    const address = boundary === 'alaska' ? { ...ADDRESS, city: 'Anchorage', state: 'AK', postalCode: '99501' }
+      : boundary === 'stairs' ? { ...ADDRESS, access: { ...STANDARD_ACCESS, stairs: true } } : ADDRESS;
+    const result = estimateViaGateway(s.t, { lines, channel: 'retail', zip: address.postalCode, address, visitorKey: 'approved-boundary-fixture' });
+    if (boundary === 'disabled') await expect(result).rejects.toThrow();
+    else expect((await result).status).not.toBe('ok');
+    expect(await s.t.run(ctx => ctx.db.query('ordCheckoutIntents').collect())).toHaveLength(0);
+  });
+
+  it.each(['cost', 'price', 'stock'] as const)('does not accept a stale approved offer after %s changes', async change => {
+    const s = await approvedAshcroftSetup();
+    const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
+    const est = await estimateViaGateway(s.t, { lines, channel: 'retail', zip: '95206', address: ADDRESS, visitorKey: 'approved-stale-fixture' });
+    expect(est.status).toBe('ok');
+    await s.t.run(async ctx => {
+      if (change === 'cost') await ctx.db.patch(s.ashCostId, { feesConfirmedZero: false });
+      if (change === 'price') await ctx.db.patch(s.ashVariantId, { retailPriceRevisionId: undefined });
+      if (change === 'stock') { const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!; await ctx.db.patch(feed._id, { rows: [{ sku: 'BEN123', quantity: 0 }] }); }
+    });
+    await expect(s.t.mutation(internal.ordCheckout.createIntent, { idempotencyKey: 'approved-stale-fixture', estimateId: est.estimateId, guestCapability: est.guestCapability,
+      lines, address: ADDRESS, service: 'curbside', acceptTotalMinor: est.totalMinor! })).rejects.toThrow();
+    expect(await s.t.run(ctx => ctx.db.query('ordCheckoutIntents').collect())).toHaveLength(0);
+    expect(await s.t.run(ctx => ctx.db.query('ordInventoryReservations').collect())).toHaveLength(0);
+  });
+});
+
+
+describe('live FedEx delivery evidence', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const key of ['DELIVERY_PLANNING_ENABLED', 'FEDEX_RATES_ENABLED', 'FEDEX_API_KEY', 'FEDEX_SECRET_KEY', 'FEDEX_ACCOUNT_NUMBER']) delete process.env[key];
+  });
+  async function liveSetup() {
+    const s = await setup();
+    const id = await s.admin.mutation(api.sysConfig.propose, {
+      kind: 'carrierRule', key: 'zuo-freight', note: 'Synthetic live carrier fixture',
+      value: { ...FREIGHT, rateBasis: 'live_fedex', ltlRatingBasis: 'quote_only', fedex: { rateType: 'ACCOUNT', validityMinutes: 10 } },
+    });
+    await s.admin.mutation(api.sysConfig.approve, { id });
+    Object.assign(process.env, { FEDEX_RATES_ENABLED: 'true', FEDEX_API_KEY: 'fixture-key', FEDEX_SECRET_KEY: 'fixture-secret', FEDEX_ACCOUNT_NUMBER: '123456789' });
+    const transport = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/oauth/token') ? { access_token: 'fixture-token' } : {
+      transactionId: 'fixture-rate', output: { rateReplyDetails: [{ serviceType: 'GROUND_HOME_DELIVERY', ratedShipmentDetails: [{ rateType: 'ACCOUNT', currency: 'USD', totalNetCharge: 123.45 }] }] },
+    })));
+    vi.stubGlobal('fetch', transport);
+    return { ...s, transport };
+  }
+  it('routes sellable product estimates through checkout delivery independently of planning', async () => {
+    const s = await setup();
+    const args = { productId: String(s.productId), variantId: String(s.variantId), channel: 'retail' as const };
+    process.env.DELIVERY_PLANNING_ENABLED = 'false';
+    expect(await s.t.query(api.dlvEstimates.enabled, { productId: args.productId, channel: args.channel })).toBe(true);
+    expect(await s.t.query(api.dlvEstimates.productProfile, args)).not.toHaveProperty('planning');
+    await s.t.run(async ctx => { const listing = await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', s.productId).eq('channel', 'retail')).unique(); await ctx.db.patch(listing!._id, { planningOnly: true }); });
+    expect(await s.t.query(api.dlvEstimates.enabled, { productId: args.productId })).toBe(false);
+    process.env.DELIVERY_PLANNING_ENABLED = 'true';
+    expect(await s.t.query(api.dlvEstimates.productProfile, args)).toHaveProperty('planning', true);
+  });
+  it('leaves a tax budget after a slow cold carrier lookup', async () => {
+    const s = await liveSetup();
+    taxFixture.delay = 1500;
+    const transport = s.transport.getMockImplementation()!;
+    s.transport.mockImplementation(async (url: string) => {
+      if (!url.endsWith('/oauth/token')) vi.setSystemTime(Date.now() + 7000);
+      return transport(url);
+    });
+    const result = await estimateViaGateway(s.t, { lines: [zuoLine(s)], channel: 'retail', zip: '95206', address: ADDRESS, visitorKey: 'slow-carrier-fixture' });
+    expect(result.status).toBe('ok');
+    expect(result.totalMinor).not.toBeNull();
+  });
+  it('warms a server-only rate, applies reserve once, reuses it, and expires it', async () => {
+    const s = await liveSetup();
+    const input = { lines: [zuoLine(s)], channel: 'retail' as const, zip: '95206', visitorKey: 'live-visitor' };
+    const first = await estimateViaGateway(s.t, input);
+    expect(first.status).toBe('ok');
+    expect(s.transport).toHaveBeenCalledTimes(2);
+    const stored = await s.t.run(ctx => ctx.db.get(first.estimateId));
+    expect(stored?.groups[0].freightMinor).toBe(12345 + Math.ceil(12345 * .1));
+    expect(first.expiresAt).toBe(NOW + 600000);
+    const second = await estimateViaGateway(s.t, input);
+    expect(second.deliveryChargeMinor).toBe(first.deliveryChargeMinor);
+    expect(s.transport).toHaveBeenCalledTimes(2);
+    await s.t.run(async ctx => { const rate = (await ctx.db.query('dlvCarrierRates').first())!; await ctx.db.patch(rate._id, { expiresAt: NOW }); });
+    const stale = await s.t.mutation(internal.dlvEstimates.compute, input);
+    expect(stale.status).toBe('quote_required');
+    expect(stale.deliveryChargeMinor).toBeNull();
+  });
+  it('uses the same delivery calculation for ZIP, full address and frozen checkout', async () => {
+    const s = await liveSetup();
+    const lines = [zuoLine(s)];
+    const input = { lines, channel: 'retail' as const, zip: '95206', visitorKey: 'live-visitor' };
+    const product = await estimateViaGateway(s.t, input);
+    const checkout = await estimateViaGateway(s.t, { ...input, address: ADDRESS });
+    expect(checkout.status).toBe('ok');
+    expect(checkout.totalMinor).not.toBeNull();
+    expect(checkout.deliveryChargeMinor).toBe(product.deliveryChargeMinor);
+    const intent = await s.t.mutation(internal.ordCheckout.createIntent, {
+      idempotencyKey: 'live-fedex-checkout-fixture', estimateId: checkout.estimateId,
+      guestCapability: checkout.guestCapability, lines, address: ADDRESS, service: 'curbside', acceptTotalMinor: checkout.totalMinor!,
+    });
+    expect(intent.status).toBe('created');
+    if (intent.status === 'price_changed') throw new Error('Unexpected price change');
+    const stored = await s.t.run(ctx => ctx.db.get(intent.intentId));
+    expect(stored?.deliveryMinor).toBe(checkout.deliveryChargeMinor);
+  });
+  it('new quantity, destination and account cannot reuse the prior rate', async () => {
+    const s = await liveSetup();
+    const input = { lines: [zuoLine(s)], channel: 'retail' as const, zip: '95206', visitorKey: 'live-visitor' };
+    await estimateViaGateway(s.t, input);
+    for (const change of [{ ...input, zip: '10001' }, { ...input, lines: [{ ...zuoLine(s), packs: 2 }] }]) {
+      expect((await s.t.mutation(internal.dlvEstimates.compute, change)).status).toBe('quote_required');
+    }
+    process.env.FEDEX_ACCOUNT_NUMBER = '987654321';
+    expect((await s.t.mutation(internal.dlvEstimates.compute, input)).status).toBe('quote_required');
+  });
+  it('provider failure gives quote-required instead of zero or a modeled fallback', async () => {
+    const s = await liveSetup();
+    s.transport.mockImplementation(async () => new Response('{}', { status: 503 }));
+    const result = await estimateViaGateway(s.t, { lines: [zuoLine(s)], channel: 'retail', zip: '95206', visitorKey: 'live-visitor' });
+    expect(result.status).toBe('quote_required');
+    expect(result.deliveryChargeMinor).toBeNull();
+    expect(await s.t.run(ctx => ctx.db.query('dlvCarrierRates').collect())).toHaveLength(0);
+  });
+  it('an unsigned request never calls the carrier', async () => {
+    const s = await liveSetup();
+    await expect(s.t.action(api.dlvTaxActions.estimate, { lines: [zuoLine(s)], channel: 'retail', zip: '95206', visitorKey: 'live-visitor' })).rejects.toThrow();
+    expect(s.transport).not.toHaveBeenCalled();
+  });
+  async function planningSetup() {
+    const s = await liveSetup();
+    process.env.DELIVERY_PLANNING_ENABLED = 'true';
+    await s.t.run(async ctx => {
+      const configs = await ctx.db.query('sysConfig').collect();
+      for (const c of configs) {
+        if (c.key === 'zuo-freight' && c.status === 'approved') await ctx.db.patch(c._id, { value: { ...c.value, verifiedAt: NOW - 1000 } });
+        if (c.key === 'zuo-95206-curbside' && c.status === 'approved') await ctx.db.patch(c._id, { value: { ...c.value, supplierOrderFeeMinor: 1000, supplierFeeScope: 'order' } });
+      }
+      const cv = (await ctx.db.get(s.variantId))!;
+      const observation = await ctx.db.insert('catSourceObservations', { supplierId: cv.supplierId, variantId: cv._id, field: 'shipping_evidence', extractedValue: 'fixture cartons', observedAt: NOW - 1000, contentHash: 'fixture-shipping', verifier: 'fixture', confidence: 'confirmed', createdAt: NOW });
+      for (const row of await ctx.db.query('catCartons').collect()) await ctx.db.patch(row._id, { sourceObservationId: observation });
+    });
+    return { ...s, input: { lines: [zuoLine(s)], channel: 'retail' as const, zip: '95206', visitorKey: 'planning-fixture' } };
+  }
+  async function plan(s: Awaited<ReturnType<typeof planningSetup>>) {
+    process.env.DELIVERY_REQUEST_SECRET = PERIMETER_SECRET;
+    const proof = await signRequest(PERIMETER_SECRET, 'planning', s.input, { issuedAt: NOW, nonce: randomBytes(24).toString('hex'), rateKey: '2'.repeat(64) });
+    return s.t.action(api.dlvPlanningActions.estimate, { ...s.input, proof });
+  }
+  it('plans through sales holds without creating payment capabilities or clearing holds', async () => {
+    const s = await planningSetup();
+    await s.t.run(ctx => ctx.db.patch(s.variantId, { holds: ['STOCK_UNVERIFIED', 'COST_MISSING', 'MANUAL', 'COMMISSION_UNQUALIFIED'] }));
+    const result = await plan(s);
+    expect(result).toMatchObject({ status: 'ok', payable: false });
+    expect(result.deliveryChargeMinor).toBeGreaterThan(0);
+    expect(result).not.toHaveProperty('estimateId');
+    expect(await s.t.run(ctx => ctx.db.query('dlvEstimates').collect())).toHaveLength(0);
+    expect(await s.t.run(ctx => ctx.db.query('ordCheckoutIntents').collect())).toHaveLength(0);
+    expect((await s.t.run(ctx => ctx.db.get(s.variantId)))?.holds).toContain('COST_MISSING');
+    await expect(s.t.run(ctx => resolveLines(ctx, s.input.lines, 'retail', NOW))).rejects.toThrow();
+  });
+  it('keeps unpublished products private but permits authenticated staff planning', async () => {
+    const s = await planningSetup();
+    await s.t.run(async ctx => { for (const l of await ctx.db.query('commerceListings').collect()) await ctx.db.patch(l._id, { published: false }); });
+    expect((await plan(s)).status).toBe('quote_required');
+    expect(s.transport).not.toHaveBeenCalled();
+    await expect(s.t.action(api.dlvPlanningActions.preview, s.input)).rejects.toThrow();
+    expect(s.transport).not.toHaveBeenCalled();
+    expect((await s.admin.action(api.dlvPlanningActions.preview, s.input)).status).toBe('ok');
+  });
+  it('rejects missing or cross-operation proofs before calling FedEx', async () => {
+    const s = await planningSetup();
+    await expect(s.t.action(api.dlvPlanningActions.estimate, s.input)).rejects.toThrow();
+    process.env.DELIVERY_REQUEST_SECRET = PERIMETER_SECRET;
+    const proof = await signRequest(PERIMETER_SECRET, 'estimate', s.input, { issuedAt: NOW, nonce: randomBytes(24).toString('hex'), rateKey: '2'.repeat(64) });
+    await expect(s.t.action(api.dlvPlanningActions.estimate, { ...s.input, proof })).rejects.toThrow();
+    expect(s.transport).not.toHaveBeenCalled();
+  });
+  it.each(['METHOD_CHANGED', 'CARTON_MISSING', 'SOURCE_ABSENT'] as const)('does not plan with shipping hold %s', async hold => {
+    const s = await planningSetup();
+    await s.t.run(ctx => ctx.db.patch(s.variantId, { holds: [hold] }));
+    expect((await plan(s)).deliveryChargeMinor).toBeNull();
+    expect(s.transport).not.toHaveBeenCalled();
+  });
+  it('uses the documented planning origin without asserting a warehouse assignment', async () => {
+    const s = await planningSetup();
+    await s.t.run(ctx => ctx.db.patch(s.variantId, { warehouseId: undefined, holds: ['STOCK_UNVERIFIED'] }));
+    expect(await plan(s)).toMatchObject({ status: 'ok', payable: false });
+    expect(s.transport).toHaveBeenCalledTimes(2);
+    expect((await s.t.run(ctx => ctx.db.get(s.variantId)))?.warehouseId).toBeUndefined();
+  });
+  it.each(['expired', 'conflicting'] as const)('does not override an %s explicit warehouse', async mode => {
+    const s = await planningSetup();
+    await s.t.run(async ctx => {
+      const cv = (await ctx.db.get(s.variantId))!;
+      await ctx.db.patch(cv.warehouseId!, mode === 'expired' ? { validUntil: NOW - 1 } : { originZip: '10001' });
+    });
+    expect((await plan(s)).deliveryChargeMinor).toBeNull();
+    expect(s.transport).not.toHaveBeenCalled();
+  });
+  it('does not invent a planning amount when FedEx fails', async () => {
+    const s = await planningSetup();
+    s.transport.mockImplementation(async () => new Response('{}', { status: 503 }));
+    expect(await plan(s)).toMatchObject({ status: 'quote_required', payable: false, deliveryChargeMinor: null });
+  });
+
 });

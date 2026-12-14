@@ -5,7 +5,7 @@ import { convexTest } from 'convex-test';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { assertSellable } from './catCore';
+import { assertSellable, evaluate, refreshVariant } from './catCore';
 import { currentZuoStorefrontListing, retailDetail } from './retailStorefront';
 import { publicSearchCard } from './publicSearch';
 import { computeScenarios, recordScenarios } from './catPricing';
@@ -23,18 +23,55 @@ const ADMIN = 'owner@louiemae.com';
 const NOW = Date.now();
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW });
   process.env.CJ_ADMIN_EMAILS = ADMIN;
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   delete process.env.CJ_ADMIN_EMAILS;
   delete process.env.DELIVERY_ADMIN_ROLES;
   delete process.env.CATALOG_PUBLICATION_V2_ENABLED;
   delete process.env.RETAIL_ZUO_CHECKOUT_ENABLED;
   delete process.env.TRADE_CHECKOUT_V2_ENABLED;
+  delete process.env.DELIVERY_PLANNING_ENABLED;
 });
 
 describe('cost evidence authoring', () => {
+  it('corrects recorded zero inventory without replaying source import or enabling sales, and refresh keeps the constraint', async () => {
+    const { t, admin } = await setup();
+    await approve(t, admin, 'freshness-default');
+    await importPackage(admin, [row('ZERO-SOURCE')], 'dry_run');
+    await importPackage(admin, [row('ZERO-SOURCE')], 'commit');
+    const cv = (await t.run(ctx => ctx.db.query('catVariants').first()))!;
+    const observationId = await t.run(async ctx => {
+      await ctx.db.patch(cv._id, { availability: 'in_stock' });
+      return ctx.db.insert('catSourceObservations', { supplierId: cv.supplierId, variantId: cv._id,
+        supplierSku: cv.supplierSku, field: 'supplier_inventory_on_hand',
+        extractedValue: JSON.stringify({ CA_QTY: 0, FL_QTY: 0, kind: 'on_hand', unitBasis: 'unknown' }),
+        observedAt: NOW, confidence: 'confirmed', contentHash: 'zero-source-fixture', verifier: 'fixture', createdAt: NOW });
+    });
+    const args = { dryRun: true, rows: [{ variantId: cv._id, expectedObservationId: observationId,
+      expectedStockRevisionId: cv.currentStockRevisionId ?? null }] };
+    expect((await t.mutation(internal.catEvidence.reconcileZuoAvailability, args)).results[0].status).toBe('ready');
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.availability).toBe('in_stock');
+    const auditCount = () => t.run(async ctx => (await ctx.db.query('sysAuditEvents').collect()).length);
+    const before = await auditCount();
+    expect((await t.mutation(internal.catEvidence.reconcileZuoAvailability, { ...args, dryRun: false })).results[0].status).toBe('applied');
+    expect(await auditCount()).toBe(before + 1);
+    expect((await t.mutation(internal.catEvidence.reconcileZuoAvailability, { ...args, dryRun: false })).results[0].status).toBe('unchanged');
+    expect(await auditCount()).toBe(before + 1);
+    const updated = (await t.run(ctx => ctx.db.get(cv._id)))!;
+    expect(updated).toMatchObject({ availability: 'out_of_stock', currentCostRevisionId: cv.currentCostRevisionId,
+      retailPriceRevisionId: cv.retailPriceRevisionId, tradePriceRevisionId: cv.tradePriceRevisionId });
+    expect((await t.run(ctx => evaluate(ctx, updated, NOW, { simulate: true }))).availability).toBe('out_of_stock');
+    await t.run(ctx => refreshVariant(ctx, cv._id, 'fixture', NOW));
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.availability).toBe('out_of_stock');
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW))).rejects.toSatisfy(e => isCommerceError(e, 'STOCK_UNAVAILABLE'));
+    await t.run(ctx => ctx.db.patch(cv._id, { availability: 'discontinued' }));
+    await t.mutation(internal.catEvidence.reconcileZuoAvailability, { ...args, dryRun: false });
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.availability).toBe('discontinued');
+  });
   it('restores packet delivery allowances without changing approved prices or other publication gates', async () => {
     const { t, admin } = await setup();
     await importPackage(admin, [row('ALLOWANCE')], 'dry_run');
@@ -89,6 +126,7 @@ describe('cost evidence authoring', () => {
     expect(result.results[0].status).toBe('applied');
     const updated = (await t.run(ctx => ctx.db.get(cv._id)))!;
     expect(updated).toMatchObject({ retailPriceRevisionId: cv.retailPriceRevisionId, tradePriceRevisionId: cv.tradePriceRevisionId });
+    expect(updated.availability).toBe('unknown');
     expect(updated.currentStockRevisionId).toBe(cv.currentStockRevisionId);
     expect(updated.holds).toEqual(expect.arrayContaining(['MANUAL', 'STOCK_UNVERIFIED']));
     const cost = (await t.run(ctx => ctx.db.get(updated.currentCostRevisionId!)))!;
@@ -101,10 +139,17 @@ describe('cost evidence authoring', () => {
     await expect(t.mutation(internal.catEvidence.reconcileZuoSource, { ...payload, dryRun: false,
       rows: [{ ...payload.rows[0], caOnHand: 19 }] })).rejects.toThrow(/retry differs/);
     const [updatedSnapshot] = await t.query(internal.catEvidence.supplierSourceSnapshot, { variantIds: [cv._id] });
-    const second = { ...payload, dryRun: false, sourceSha256: 'c'.repeat(64), rows: [{ ...payload.rows[0],
+    const second = { ...payload, dryRun: false, sourceSha256: 'c'.repeat(64), inventoryObservedAt: NOW, rows: [{ ...payload.rows[0],
       expectedCartonFingerprint: updatedSnapshot.cartonFingerprint,
-      expectedCostRevisionId: updated.currentCostRevisionId ?? null, mapPackMinor: 0, status: 'DISC' as const }] };
+      expectedCostRevisionId: updated.currentCostRevisionId ?? null, caOnHand: 0, flOnHand: 0 }] };
+    await expect(t.mutation(internal.catEvidence.reconcileZuoSource, { ...second, inventoryObservedAt: payload.inventoryObservedAt - 1 })).rejects.toThrow(/older supplier/);
+    await expect(t.mutation(internal.catEvidence.reconcileZuoSource, { ...second, sourceObservedAt: payload.sourceObservedAt - 1 })).rejects.toThrow(/older supplier/);
     await t.mutation(internal.catEvidence.reconcileZuoSource, second);
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.availability).toBe('out_of_stock');
+    const [zeroSnapshot] = await t.query(internal.catEvidence.supplierSourceSnapshot, { variantIds: [cv._id] });
+    await t.mutation(internal.catEvidence.reconcileZuoSource, { ...second, sourceSha256: 'd'.repeat(64), rows: [{ ...second.rows[0],
+      expectedCartonFingerprint: zeroSnapshot.cartonFingerprint, expectedCostRevisionId: zeroSnapshot.costRevisionId,
+      mapPackMinor: 0, status: 'DISC' as const }] });
     const discontinued = (await t.run(ctx => ctx.db.get(cv._id)))!;
     expect(discontinued.availability).toBe('discontinued');
     expect(await t.run(ctx => ctx.db.get(discontinued.currentCostRevisionId!))).toMatchObject({ mapMinor: null, mapApplicability: 'unknown' });
@@ -208,6 +253,32 @@ describe('shipping evidence authoring', () => {
 });
 
 describe('stock evidence authoring', () => {
+  it('binds owner-provisional Zuo pieces to the source and withdraws on newer evidence', async () => {
+    const { t, admin, cv, args } = await fixture();
+    await approve(t, admin, 'freshness-default');
+    const sourceObservationId = await t.run(ctx => ctx.db.insert('catSourceObservations', {
+      supplierId: cv.supplierId, variantId: cv._id, field: 'supplier_inventory_on_hand',
+      extractedValue: JSON.stringify({ kind: 'on_hand', CA_QTY: 5, FL_QTY: 99 }),
+      observedAt: args.observedAt, confidence: 'confirmed', contentHash: 'owner-source', verifier: 'fixture', createdAt: NOW,
+    }));
+    const provisional = { ...args, confirmed: false, provisionalAcceptance: { sourceObservationId, authorizationRef: 'Owner instruction: provisional available-to-order pieces, November 27' } };
+    await expect(t.mutation(api.catStock.recordEvidence, provisional)).rejects.toThrow();
+    process.env.DELIVERY_ADMIN_ROLES = JSON.stringify({ [ADMIN]: ['operations'] });
+    await expect(admin.mutation(api.catStock.recordEvidence, provisional)).rejects.toThrow(/Provisional/);
+    delete process.env.DELIVERY_ADMIN_ROLES;
+    for (const change of [{ quantity: '99' }, { confirmed: true }, { unitBasis: 'pack' as const }, { observedAt: NOW }])
+      await expect(admin.mutation(api.catStock.recordEvidence, { ...provisional, ...change })).rejects.toThrow(/Provisional/);
+    const id = await admin.mutation(api.catStock.recordEvidence, provisional);
+    expect(await t.run(ctx => ctx.db.get(id))).toMatchObject({ confirmed: false, kind: 'on_hand', provisionalAcceptance: provisional.provisionalAcceptance });
+    expect((await t.run(async ctx => evaluate(ctx, (await ctx.db.get(cv._id))!, NOW))).availability).toBe('in_stock');
+    expect((await t.run(async ctx => evaluate(ctx, (await ctx.db.get(cv._id))!, NOW + 2 * 86400000))).availability).toBe('unknown');
+    await t.run(ctx => ctx.db.insert('catSourceObservations', {
+      supplierId: cv.supplierId, variantId: cv._id, field: 'supplier_inventory_on_hand',
+      extractedValue: JSON.stringify({ kind: 'on_hand', CA_QTY: 0, FL_QTY: 0 }),
+      observedAt: NOW, confidence: 'confirmed', contentHash: 'new-zero', verifier: 'fixture', createdAt: NOW,
+    }));
+    expect((await t.run(async ctx => evaluate(ctx, (await ctx.db.get(cv._id))!, NOW))).availability).toBe('out_of_stock');
+  });
   async function fixture() {
     const { t, admin } = await setup();
     await importPackage(admin, [row('STOCK')], 'dry_run');
@@ -219,6 +290,48 @@ describe('stock evidence authoring', () => {
     const args = { variantId: cv._id, expectedRevisionId: null, expectedWarehouseId: warehouseId, expectedWarehouseFingerprint: warehouseFingerprint, expectedPiecesPerPack: 2, requestKey: 'stock-evidence-fixture', quantity: '5.000000000', unitBasis: 'piece' as const, kind: 'on_hand' as const, availability: 'in_stock' as const, confirmed: true, observedAt: NOW - 1000, source: 'CA_QTY fixture column', note: 'California only; excludes transit and Florida. Physical on-hand, not supplier allocation.' };
     return { t, admin, cv, args };
   }
+  it('a newer source vetoes older verified stock until a strictly newer stock check is recorded', async () => {
+    const { t, admin, cv, args } = await fixture();
+    await approve(t, admin, 'freshness-default');
+    const oldId = await admin.mutation(api.catStock.recordEvidence, { ...args, kind: 'available_to_sell' });
+    const observationId = await t.run(ctx => ctx.db.insert('catSourceObservations', {
+      supplierId: cv.supplierId, variantId: cv._id, field: 'supplier_inventory_on_hand',
+      extractedValue: JSON.stringify({ CA_QTY: 0, FL_QTY: 0, kind: 'on_hand' }),
+      observedAt: NOW - 500, confidence: 'confirmed', contentHash: 'new-zero-fixture', verifier: 'fixture', createdAt: NOW,
+    }));
+    const view = () => t.run(async ctx => evaluate(ctx, (await ctx.db.get(cv._id))!, Date.now()));
+    expect(await view()).toMatchObject({ availability: 'out_of_stock', holds: expect.arrayContaining(['STOCK_UNVERIFIED']) });
+    await expect(t.mutation(internal.catEvidence.reconcileZuoAvailability, { dryRun: false, rows: [{ variantId: cv._id,
+      expectedObservationId: observationId, expectedStockRevisionId: null }] })).rejects.toThrow(/changed/);
+    const newId = await admin.mutation(api.catStock.recordEvidence, { ...args, expectedRevisionId: oldId,
+      requestKey: 'newer-verified-stock', kind: 'available_to_sell', observedAt: NOW });
+    expect((await view()).availability).toBe('in_stock');
+    expect((await t.mutation(internal.catEvidence.reconcileZuoAvailability, { dryRun: false, rows: [{ variantId: cv._id,
+      expectedObservationId: observationId, expectedStockRevisionId: newId }] })).results[0].status).toBe('unchanged');
+    expect((await view()).holds).not.toContain('STOCK_UNVERIFIED');
+  });
+  it.each(['warehouse', 'pack', 'expired', 'unconfirmed', 'unknown-kind'] as const)('does not let a newer invalid %s stock revision suppress confirmed zero inventory', async invalid => {
+    const { t, admin, cv, args } = await fixture();
+    await approve(t, admin, 'freshness-default');
+    const stockId = await admin.mutation(api.catStock.recordEvidence, { ...args, kind: 'available_to_sell', observedAt: NOW });
+    const observationId = await t.run(async ctx => {
+      await ctx.db.patch(cv._id, { availability: 'in_stock' });
+      if (invalid === 'warehouse') await ctx.db.patch(args.expectedWarehouseId, { originZip: '90012' });
+      if (invalid === 'pack') await ctx.db.patch(cv._id, { piecesPerPack: 3 });
+      if (invalid === 'expired') await ctx.db.patch(stockId, { validUntil: NOW - 1 });
+      if (invalid === 'unconfirmed') await ctx.db.patch(stockId, { confirmed: false });
+      if (invalid === 'unknown-kind') await ctx.db.patch(stockId, { kind: 'unknown' });
+      return ctx.db.insert('catSourceObservations', { supplierId: cv.supplierId, variantId: cv._id,
+        field: 'supplier_inventory_on_hand', extractedValue: JSON.stringify({ CA_QTY: 0, FL_QTY: 0, kind: 'on_hand' }),
+        observedAt: NOW - 500, confidence: 'confirmed', contentHash: `zero-${invalid}`, verifier: 'fixture', createdAt: NOW });
+    });
+    const reconcile = { dryRun: true, rows: [{ variantId: cv._id, expectedObservationId: observationId, expectedStockRevisionId: stockId }] };
+    expect((await t.run(async ctx => evaluate(ctx, (await ctx.db.get(cv._id))!, Date.now()))).availability).toBe('out_of_stock');
+    expect((await t.mutation(internal.catEvidence.reconcileZuoAvailability, reconcile)).results[0].status).toBe('ready');
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.availability).toBe('in_stock');
+    expect((await t.mutation(internal.catEvidence.reconcileZuoAvailability, { ...reconcile, dryRun: false })).results[0].status).toBe('applied');
+    expect(await t.run(ctx => ctx.db.get(cv._id))).toMatchObject({ availability: 'out_of_stock', currentStockRevisionId: stockId });
+  });
   it('restores only stock-excluded drafts after fresh available-to-sell evidence, retaining review holds', async () => {
     const { t, admin, cv, args } = await fixture();
     await approve(t, admin, 'freshness-default');
@@ -322,6 +435,53 @@ async function approve(t: ReturnType<typeof convexTest>, admin: Awaited<ReturnTy
   const rec = records.find((r) => r.key === key)!;
   await admin.mutation(api.sysConfig.approve, { id: rec._id });
 }
+
+describe('catalog freshness traversal', () => {
+  it('continues across pages after a supplier with no approved policy, retaining its holds', async () => {
+    vi.useFakeTimers();
+    const { t, admin } = await setup();
+    await approve(t, admin, 'freshness-default');
+    await importPackage(admin, [row('REFRESH')], 'dry_run');
+    await importPackage(admin, [row('REFRESH')], 'commit');
+    const { skippedId, lastId, beforeHolds } = await t.run(async ctx => {
+      const first = (await ctx.db.query('catVariants').first())!;
+      const supplier = (await ctx.db.get(first.supplierId))!;
+      const { _id: supplierId, _creationTime: supplierCreated, ...supplierFields } = supplier;
+      void supplierId; void supplierCreated;
+      const unapproved = await ctx.db.insert('catSuppliers', { ...supplierFields, code: 'unapproved-fixture', freshnessKey: 'missing-fixture-policy' });
+      await ctx.db.patch(first._id, { supplierId: unapproved });
+      const { _id, _creationTime, ...variantFields } = first;
+      void _id; void _creationTime;
+      let lastId = first._id;
+      for (let i = 0; i < 50; i++) lastId = await ctx.db.insert('catVariants', { ...variantFields, supplierSku: `REFRESH-${i}` });
+      await ctx.db.patch(lastId, { holds: [] });
+      return { skippedId: first._id, lastId, beforeHolds: first.holds };
+    });
+    expect(await t.mutation(internal.catStock.refreshPage, {})).toEqual({ processed: 50, refreshed: 49, skipped: 1 });
+    expect(await t.run(ctx => ctx.db.query('sysMetrics').withIndex('by_name_bucket', q => q.eq('name', 'catalog.freshness.scan_completed')).first())).toBeNull();
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const state = await t.run(async ctx => ({
+      skipped: await ctx.db.get(skippedId), last: await ctx.db.get(lastId),
+      metrics: await ctx.db.query('sysMetrics').collect(),
+    }));
+    expect(state.skipped?.holds).toEqual(beforeHolds);
+    expect(state.last?.holds).toContain('STOCK_UNVERIFIED');
+    const metric = (name: string) => state.metrics.find(m => m.name === `catalog.freshness.${name}`);
+    expect(metric('started')?.count).toBe(1);
+    expect(metric('page')).toMatchObject({ count: 2, sum: 50 });
+    expect(metric('policy_skipped')).toMatchObject({ count: 1, sum: 1 });
+    expect(metric('scan_completed')?.count).toBe(1);
+  });
+
+  it('records an empty scan as completed with zero refreshed variants', async () => {
+    const { t } = await setup();
+    expect(await t.mutation(internal.catStock.refreshPage, {})).toEqual({ processed: 0, refreshed: 0, skipped: 0 });
+    const metrics = await t.run(ctx => ctx.db.query('sysMetrics').collect());
+    expect(metrics.find(m => m.name === 'catalog.freshness.page')).toMatchObject({ count: 1, sum: 0 });
+    expect(metrics.find(m => m.name === 'catalog.freshness.scan_completed')?.count).toBe(1);
+    expect(metrics.some(m => m.name === 'catalog.freshness.policy_skipped')).toBe(false);
+  });
+});
 
 describe('media identity and review', () => {
   async function fixture() {
@@ -926,9 +1086,9 @@ describe('Zuo import (CAT01, PRI01)', () => {
     await importPackage(admin, [row('A'), row('B', { cohort: 'reconciled_66', approvedRetail: '', approvedTrade: '' })], 'dry_run');
     await importPackage(admin, [row('A'), row('B', { cohort: 'reconciled_66', approvedRetail: '', approvedTrade: '' })], 'commit');
     const b = (await t.run((ctx) => ctx.db.query('catVariants').collect())).find((x) => x.supplierSku === 'B')!;
-    await expect(admin.mutation(api.catPricing.assignPolicy, { variantId: b._id, policyKey: 'zuo-approved-5', reason: 'try' })).rejects.toSatisfy((e) => isCommerceError(e, 'FORBIDDEN'));
-    await expect(admin.mutation(api.catPricing.assignPolicy, { variantId: b._id, policyKey: 'zuo-legacy-18', reason: 'try' })).rejects.toThrow();
-    await admin.mutation(api.catPricing.assignPolicy, { variantId: b._id, policyKey: 'zuo-legacy-18', documentRef: 'doc-18-B', reason: 'documented' });
+    await expect(admin.mutation(api.catPricing.assignPolicy, { variantId: b._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: b._id })).reviewHash, policyKey: 'zuo-approved-5', reason: 'try' })).rejects.toSatisfy((e) => isCommerceError(e, 'FORBIDDEN'));
+    await expect(admin.mutation(api.catPricing.assignPolicy, { variantId: b._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: b._id })).reviewHash, policyKey: 'zuo-legacy-18', reason: 'try' })).rejects.toThrow();
+    await admin.mutation(api.catPricing.assignPolicy, { variantId: b._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: b._id })).reviewHash, policyKey: 'zuo-legacy-18', documentRef: 'doc-18-B', reason: 'documented' });
     expect((await t.run((ctx) => ctx.db.get(b._id)))!.marginPolicyKey).toBe('zuo-legacy-18');
   });
 
@@ -957,6 +1117,14 @@ describe('sellability gates and publication (CAT02, OPS01)', () => {
       return { productId, listingId };
     });
     const args = { productId: ids.productId, variantId: 'supplier-variant-1', channel: 'retail' as const };
+    vi.stubEnv('DELIVERY_PLANNING_ENABLED', 'true');
+    vi.stubEnv('DELIVERY_AUTOMATION_ENABLED', 'false');
+    try {
+      expect(await t.query(api.dlvEstimates.enabled, { productId: ids.productId })).toBe(false);
+      vi.stubEnv('DELIVERY_AUTOMATION_ENABLED', 'true');
+      expect(await t.query(api.dlvEstimates.enabled, { productId: ids.productId })).toBe(true);
+    } finally { vi.unstubAllEnvs(); }
+
     expect(await t.query(api.dlvEstimates.productProfile, args)).toEqual({ piecesPerPack: 1, minimumPacks: 2, incrementPacks: 2 });
     expect(await t.query(api.dlvEstimates.productProfile, { ...args, variantId: 'missing' })).toBeNull();
     await expect(t.query(api.dlvEstimates.productProfile, { ...args, channel: 'trade' })).rejects.toThrow();
@@ -981,6 +1149,192 @@ describe('sellability gates and publication (CAT02, OPS01)', () => {
     return { t, admin, cv, productId: cv.productId };
   }
 
+  it('publishes approved content for planning without making held products purchasable', async () => {
+    const { t, admin, cv, productId } = await readyProduct();
+    process.env.DELIVERY_PLANNING_ENABLED = 'true';
+    const revision = await t.run(async ctx => {
+      const product = (await ctx.db.get(productId))!;
+      await ctx.db.patch(productId, { zuoStaging: { sku: cv.supplierSku, pack: cv.piecesPerPack, unitsPerSellUnit: cv.piecesPerPack, runId: 'planning-fixture', manifestSha256: 'a'.repeat(64), payload: 'fixture', sourceEvidence: '{}', excluded: false, exclusionReasons: [], holdReasons: [], status: 'staged_not_orderable' } });
+      await ctx.db.patch(cv._id, { holds: ['MANUAL', 'MEDIA_RIGHTS', 'STOCK_UNVERIFIED', 'COST_MISSING'] });
+      const storageId = await ctx.storage.store(new Blob(['fixture-image']));
+      await ctx.db.insert('catMediaAssets', { productId, variantId: cv._id, role: 'hero', storageId, derivatives: [], contentHash: 'fixture', mime: 'image/jpeg', width: 1200, height: 1200, bytes: 13, sourceUrl: 'https://example.com/photo.jpg', rights: { basis: 'supplier source; website review pending', attributionRequired: false, privateOriginal: false }, altText: 'Oak dining chair pair', verifiedAgainst: { sku: cv.supplierSku, pack: cv.packId }, status: 'verified', createdAt: NOW });
+      return product.revision;
+    });
+    const input = { productId, expectedRevision: revision, variantIds: [cv._id], websiteMediaEvidence: 'Fixture written supplier website image authorization', reason: 'Review exact product and image for planning only' };
+    await expect(t.mutation(api.catPublication.publishPlanning, input)).rejects.toThrow();
+    await expect(admin.mutation(api.catPublication.publishPlanning, { ...input, expectedRevision: revision + 1 })).rejects.toThrow();
+    expect(await admin.mutation(api.catPublication.publishPlanning, input)).toMatchObject({ payable: false, publishedVariants: 1 });
+    const listing = (await t.run(ctx => ctx.db.query('commerceListings').first()))!;
+    expect(listing.planningOnly).toBe(true);
+    expect(listing.fulfillment).toEqual([]);
+    const detail = await t.run(ctx => retailDetail(ctx, productId));
+    expect(detail).toMatchObject({ inStock: false, fulfillmentProvider: 'zuo' });
+    expect(detail?.variants[0].inStock).toBe(false);
+    const oldCost = (await t.run(ctx => ctx.db.get(cv.currentCostRevisionId!)))!;
+    await t.run(ctx => ctx.db.patch(cv.currentCostRevisionId!, { mapApplicability: 'applies', mapUnitBasis: 'pack', mapMinor: 99999999 }));
+    expect(await t.run(ctx => retailDetail(ctx, productId))).toBeNull();
+    await t.run(ctx => ctx.db.patch(cv.currentCostRevisionId!, { mapApplicability: oldCost.mapApplicability, mapUnitBasis: oldCost.mapUnitBasis, mapMinor: oldCost.mapMinor }));
+
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.holds).toContain('STOCK_UNVERIFIED');
+    for (const purpose of ['purchase', 'estimate', 'link'] as const) await expect(t.run(ctx => assertSellable(ctx, cv._id, purpose))).rejects.toThrow(/Planning-only/);
+    await t.run(async ctx => { const asset = (await ctx.db.query('catMediaAssets').first())!; await ctx.db.patch(asset._id, { status: 'rejected' }); });
+    expect(await t.run(ctx => retailDetail(ctx, productId))).toBeNull();
+  });
+
+  it('rechecks live economics without a background hold refresh and never substitutes a candidate price', async () => {
+    const { t, cv } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: true });
+    });
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW))).resolves.toBeTruthy();
+    const cost = (await t.run(ctx => ctx.db.get(cv.currentCostRevisionId!)))!;
+    await t.run(ctx => ctx.db.patch(cost._id, { wholesaleMinor: 30000, wholesalePrecise: '300', mapMinor: 80000 }));
+    for (const purpose of ['publish', 'purchase', 'link', 'estimate'] as const)
+      await expect(t.run(ctx => assertSellable(ctx, cv._id, purpose, NOW))).rejects.toThrow(/does not fund/);
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.holds).toEqual([]);
+    await t.run(ctx => ctx.db.patch(cost._id, { wholesaleMinor: cost.wholesaleMinor, wholesalePrecise: cost.wholesalePrecise, mapMinor: cost.mapMinor }));
+    await t.run(ctx => ctx.db.patch(cv.retailPriceRevisionId!, { status: 'candidate' }));
+    const preview = await t.run(async ctx => computeScenarios(ctx, (await ctx.db.get(cv._id))!));
+    expect(preview.retailApproved).toBe(false);
+    expect(preview.referralQualified).toBe(false);
+    expect(preview.retailMinor).toBe(preview.minimumRetailMinor);
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'publish', NOW))).rejects.toThrow(/No current approved/);
+  });
+
+  it('rejects foreign, future, malformed and inconsistent costs even after holds are cleared', async () => {
+    const { t, cv } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: true });
+    });
+    const cost = (await t.run(ctx => ctx.db.get(cv.currentCostRevisionId!)))!;
+    const other = await t.run(async ctx => {
+      const { _id: _id, _creationTime: _time, ...copy } = cv;
+      void _id; void _time;
+      return ctx.db.insert('catVariants', { ...copy, supplierSku: 'OTHER' });
+    });
+    for (const change of [{ variantId: other }, { effectiveFrom: NOW + 1 }, { supplierFeesMinor: -1 },
+      { wholesaleUnitBasis: 'selling_unit' as const }, { wholesaleMinor: 1.5 }, { wholesalePrecise: '1' }, { wholesalePrecise: '-115' }, { mapMinor: -1 }]) {
+      await t.run(ctx => ctx.db.patch(cost._id, change));
+      await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW))).rejects.toSatisfy(e => isCommerceError(e, 'COST_REVIEW_REQUIRED'));
+      const { _id, _creationTime, ...original } = cost; void _id; void _creationTime;
+      await t.run(ctx => ctx.db.replace(cost._id, original));
+    }
+    await t.run(ctx => ctx.db.patch(cv._id, { cohort: 'not-approved' }));
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW))).rejects.toThrow(/cohort/);
+  });
+
+  it('keeps a foreign channel price intact and records documented margin exception authority', async () => {
+    const { t, admin, cv } = await readyProduct();
+    await t.run(ctx => ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true }));
+    await t.run(ctx => ctx.db.patch(cv._id, { retailPriceRevisionId: cv.tradePriceRevisionId }));
+    await expect(admin.mutation(api.catPricing.approvePrice, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, channel: 'retail', packPriceMinor: 99999, reason: 'Attempt to replace mismatched pointer' })).rejects.toThrow(/does not belong/);
+    expect((await t.run(ctx => ctx.db.get(cv.tradePriceRevisionId!)))?.status).toBe('approved');
+    await t.run(ctx => ctx.db.patch(cv._id, { retailPriceRevisionId: cv.retailPriceRevisionId }));
+    await expect(admin.mutation(api.catPricing.assignPolicy, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, policyKey: 'zuo-legacy-18', reason: 'Document required' })).rejects.toThrow(/document/);
+    await admin.mutation(api.catPricing.assignPolicy, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, policyKey: 'zuo-legacy-18', documentRef: 'fixture:approved-exception', reason: 'Synthetic documented exception' });
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.marginPolicyDocumentRef).toBe('fixture:approved-exception');
+    await t.run(ctx => ctx.db.patch(cv._id, { marginPolicyDocumentRef: undefined }));
+    await expect(t.run(async ctx => computeScenarios(ctx, (await ctx.db.get(cv._id))!))).rejects.toThrow(/approval document/);
+  });
+
+  it('withdraws an unfunded referral offer when the approved commission schedule rises', async () => {
+    const { t, cv } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: true });
+    });
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'link', NOW))).resolves.toBeTruthy();
+    await t.run(async ctx => {
+      const config = (await ctx.db.query('sysConfig').withIndex('by_kind_key_version', q => q.eq('kind', 'commissionSchedule').eq('key', 'commission-schedule')).first())!;
+      const value = config.value as { tiers: { rates: { furniture: number } }[] };
+      value.tiers.at(-1)!.rates.furniture = 2000;
+      await ctx.db.patch(config._id, { value });
+    });
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'link', NOW))).rejects.toThrow(/does not fund/);
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.referralEligible).toBe(true); // Read checks cannot rewrite earned terms or admin records.
+  });
+
+  it('qualifies trade independently of unavailable retail commission configuration', async () => {
+    const { t, cv } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: true });
+      const configs = await ctx.db.query('sysConfig').withIndex('by_kind_key_version', q => q.eq('kind', 'commissionSchedule')).collect();
+      for (const config of configs) await ctx.db.patch(config._id, { status: 'retired' });
+    });
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW, 'trade'))).resolves.toBeTruthy();
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'link', NOW))).rejects.toThrow(/no approved version/);
+  });
+
+  it('keeps unfunded commission promises blocked across repeated recomputation', async () => {
+    const { t, cv } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: true });
+      await ctx.db.patch(cv.retailPriceRevisionId!, { packPriceMinor: 44000 });
+    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await t.run(ctx => recordScenarios(ctx, cv._id, 'fixture'));
+      expect(await t.run(ctx => ctx.db.get(cv._id))).toMatchObject({ referralEligible: true,
+        holds: expect.arrayContaining(['COMMISSION_UNQUALIFIED', 'MARGIN_BELOW_POLICY']) });
+      await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW))).rejects.toThrow();
+    }
+  });
+
+  it('keeps funded trade purchasable after retail approval expires, without bypassing other holds', async () => {
+    const { t, cv } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: true });
+      await ctx.db.patch(cv.retailPriceRevisionId!, { effectiveTo: NOW });
+    });
+    await t.run(ctx => recordScenarios(ctx, cv._id, 'fixture'));
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW, 'trade'))).resolves.toBeTruthy();
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW, 'retail'))).rejects.toThrow();
+    await t.run(ctx => ctx.db.patch(cv._id, { holds: ['MANUAL'] }));
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW, 'trade'))).rejects.toThrow(/MANUAL/);
+  });
+
+  it('fails strict referral qualification without recording success when approval or costs are invalid', async () => {
+    const { t, admin, cv } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: false });
+      await ctx.db.patch(cv.retailPriceRevisionId!, { effectiveTo: NOW });
+    });
+    await expect(t.run(ctx => recordScenarios(ctx, cv._id, 'fixture', { requireReferralQualification: true }))).rejects.toThrow(/does not fund/);
+    expect(await t.run(ctx => ctx.db.query('catScenarioResults').collect())).toHaveLength(0);
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.retailPriceRevisionId!, { effectiveTo: undefined });
+      await ctx.db.patch(cv.currentCostRevisionId!, { feesConfirmedZero: false });
+    });
+    await expect(admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, eligible: true, reason: 'Cannot activate unknown expenses' })).rejects.toThrow();
+    expect((await t.run(ctx => ctx.db.get(cv._id)))?.referralEligible).toBe(false);
+    expect(await t.run(ctx => ctx.db.query('catScenarioResults').collect())).toHaveLength(0);
+    expect((await t.run(ctx => ctx.db.query('sysAuditEvents').collect())).filter(e => e.action === 'referral.enable')).toHaveLength(0);
+  });
+
+  it('funds explicitly non-referral retail offers without silently qualifying them for commissions', async () => {
+    const { t, admin, cv, productId } = await readyProduct();
+    await t.run(async ctx => {
+      await ctx.db.patch(cv.currentCostRevisionId!, { dutiesConfirmedZero: true, inboundConfirmedZero: true, feesConfirmedZero: true });
+      await ctx.db.patch(cv._id, { holds: [], referralEligible: true });
+      await ctx.db.patch(cv.retailPriceRevisionId!, { packPriceMinor: 44000 });
+    });
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW))).rejects.toThrow(/does not fund/);
+    await admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, eligible: false, reason: 'Offer as explicitly non-referral merchandise' });
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'purchase', NOW))).resolves.toBeTruthy();
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'link', NOW))).rejects.toSatisfy(e => isCommerceError(e, 'REFERRAL_INELIGIBLE'));
+    expect((await admin.query(api.catPublication.status, { productId })).gates.economics_review).toEqual([]);
+    await admin.mutation(api.catPricing.approvePrice, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, channel: 'retail', packPriceMinor: 44000, reason: 'Direct sale price funds approved margin' });
+    await expect(admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, eligible: true, reason: 'Attempt unfunded commission eligibility' })).rejects.toThrow(/does not fund/);
+    await admin.mutation(api.catPricing.approvePrice, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, channel: 'retail', packPriceMinor: 50000, reason: 'New price funds commission qualification' });
+    await admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, eligible: true, reason: 'Current price supports the full advertised schedule' });
+    await expect(t.run(ctx => assertSellable(ctx, cv._id, 'link', NOW))).resolves.toBeTruthy();
+  });
+
   it('verifies canonical identity without publishing or resolving unrelated holds, and rejects conflicting mappings', async () => {
     const { t, admin, cv, productId } = await readyProduct();
     await t.run(async ctx => {
@@ -992,10 +1346,19 @@ describe('sellability gates and publication (CAT02, OPS01)', () => {
       await ctx.db.patch(cv._id, { holds: ['MAPPING_MISSING', 'MANUAL', 'COST_MISSING'] });
     });
     const args = { productId, variantIds: [cv._id] };
+    const before = await t.run(async ctx => ({ variant: await ctx.db.get(cv._id), events: await ctx.db.query('sysAuditEvents').collect() }));
+    const preview = await t.mutation(internal.catPublication.reconcileStagedIdentity, args);
+    expect(preview).toMatchObject({ verifiedVariants: 1, mappingsToCreate: 1 });
+    expect(await t.run(ctx => ctx.db.query('catRetailMappings').collect())).toHaveLength(0);
+    expect(await t.run(ctx => ctx.db.get(cv._id))).toEqual(before.variant);
+    expect(await t.run(ctx => ctx.db.query('sysAuditEvents').collect())).toEqual(before.events);
+    await expect(t.mutation(internal.catPublication.reconcileStagedIdentity, { ...args, commit: true })).rejects.toThrow(/revision/);
+    await expect(t.mutation(internal.catPublication.reconcileStagedIdentity, { ...args, commit: true, expectedRevision: preview.productRevision + 1 })).rejects.toThrow(/revision/);
     await expect(t.mutation(api.catPublication.verifyCanonicalIdentity, args)).rejects.toThrow();
     await expect(admin.mutation(api.catPublication.verifyCanonicalIdentity, { ...args, variantIds: [cv._id, cv._id] })).rejects.toThrow(/distinct/);
+    await expect(t.mutation(internal.catPublication.reconcileStagedIdentity, { ...args, commit: true, expectedRevision: preview.productRevision })).resolves.toMatchObject({ verifiedVariants: 1, mappingsToCreate: 1 });
     await expect(admin.mutation(api.catPublication.verifyCanonicalIdentity, args)).resolves.toEqual({ verifiedVariants: 1 });
-    await admin.mutation(api.catPublication.verifyCanonicalIdentity, args);
+    await t.mutation(internal.catPublication.reconcileStagedIdentity, { ...args, commit: true, expectedRevision: preview.productRevision });
     const maps = await t.run(ctx => ctx.db.query('catRetailMappings').collect());
     expect(maps).toHaveLength(1);
     expect(maps[0]).toMatchObject({ holmProductId: productId, retailProductId: productId, holmVariantId: cv._id, retailVariantId: cv._id });
@@ -1005,6 +1368,7 @@ describe('sellability gates and publication (CAT02, OPS01)', () => {
       await ctx.db.patch(maps[0]._id, { retailVariantId: 'conflicting-variant' });
       await ctx.db.patch(cv._id, { holds: ['MAPPING_MISSING', 'MANUAL'] });
     });
+    await expect(t.mutation(internal.catPublication.reconcileStagedIdentity, args)).rejects.toThrow(/conflict/);
     await expect(admin.mutation(api.catPublication.verifyCanonicalIdentity, args)).rejects.toThrow(/conflict/);
     expect((await t.run(ctx => ctx.db.get(cv._id)))?.holds).toContain('MAPPING_MISSING');
     await t.run(ctx => ctx.db.patch(cv._id, { piecesPerPack: cv.piecesPerPack + 1 }));
@@ -1116,9 +1480,9 @@ describe('sellability gates and publication (CAT02, OPS01)', () => {
       await ctx.db.patch(cv._id, { holds: current.holds.filter(h => h !== 'MARGIN_BELOW_POLICY' && h !== 'COMMISSION_UNQUALIFIED'), referralEligible: true });
     });
     expect(await t.run(ctx => recordScenarios(ctx, cv._id, 'fixture'))).toBe(scenarioId);
-    expect(await t.run(ctx => ctx.db.get(cv._id))).toMatchObject({ referralEligible: false, holds: expect.arrayContaining(['MARGIN_BELOW_POLICY', 'COMMISSION_UNQUALIFIED']) });
-    await expect(admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, eligible: true, reason: 'Attempt to override qualification' })).rejects.toThrow();
-    await admin.mutation(api.catPricing.approvePrice, { variantId: cv._id, channel: 'trade', packPriceMinor: 42000, reason: 'Trade price reviewed' });
+    expect(await t.run(ctx => ctx.db.get(cv._id))).toMatchObject({ referralEligible: true, holds: expect.arrayContaining(['MARGIN_BELOW_POLICY', 'COMMISSION_UNQUALIFIED']) });
+    await expect(admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, eligible: true, reason: 'Attempt to override qualification' })).rejects.toThrow();
+    await admin.mutation(api.catPricing.approvePrice, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, channel: 'trade', packPriceMinor: 42000, reason: 'Trade price reviewed' });
     expect((await t.run(ctx => ctx.db.get(cv._id)))?.holds).toContain('MARGIN_BELOW_POLICY');
     const simulation = await t.run(async ctx => computeScenarios(ctx, (await ctx.db.get(cv._id))!));
     const { records } = await admin.query(api.sysConfig.list, { status: 'approved' });
@@ -1127,9 +1491,9 @@ describe('sellability gates and publication (CAT02, OPS01)', () => {
       const id = await admin.mutation(api.sysConfig.propose, { kind: current.kind as 'marginPolicy' | 'roundingPolicy', key, value: current.value, note: 'Fixture new policy version with unchanged commercial terms' });
       await admin.mutation(api.sysConfig.approve, { id });
     }
-    const priceId = await admin.mutation(api.catPricing.approvePrice, { variantId: cv._id, channel: 'retail', packPriceMinor: simulation.minimumRetailMinor, reason: 'Retail funds full schedule' });
+    const priceId = await admin.mutation(api.catPricing.approvePrice, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, channel: 'retail', packPriceMinor: simulation.minimumRetailMinor, reason: 'Retail funds full schedule' });
     expect(await t.run(ctx => ctx.db.get(priceId))).toMatchObject({ marginPolicyVersion: 2, roundingPolicyVersion: 2 });
-    await admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, eligible: true, reason: 'Fresh qualification supports full schedule' });
+    await admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, eligible: true, reason: 'Fresh qualification supports full schedule' });
     expect((await t.run(ctx => ctx.db.get(cv._id)))?.holds).not.toContain('MARGIN_BELOW_POLICY');
     // A later cost gap cannot reuse an old successful qualification.
     await t.run(ctx => ctx.db.patch(cv.currentCostRevisionId!, { feesConfirmedZero: false }));
@@ -1137,7 +1501,7 @@ describe('sellability gates and publication (CAT02, OPS01)', () => {
     expect((await t.run(ctx => ctx.db.get(cv._id)))?.holds).toContain('PRICING_UNVERIFIED');
     const status = await admin.query(api.catPublication.status, { productId });
     expect(status.gates.economics_review.join(' ')).toContain('unknown');
-    await expect(admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, eligible: true, reason: 'Missing expense cannot be overridden' })).rejects.toThrow();
+    await expect(admin.mutation(api.prgLinks.setReferralEligibility, { variantId: cv._id, expectedReviewHash: (await admin.query(api.catPricing.review, { variantId: cv._id })).reviewHash, eligible: true, reason: 'Missing expense cannot be overridden' })).rejects.toThrow();
   });
 
   it('revalidates actual approved trade economics even when stored holds were cleared', async () => {
@@ -1330,7 +1694,7 @@ describe('categories and mechanisms (CAT04, PRI03)', () => {
     });
     const preview = await admin.query(api.catCategories.preview, {});
     const row0 = preview.rows.find((r) => r.productId === productId)!;
-    expect(row0).toMatchObject({ legacyType: 'furniture', proposed: 'decor', lighting: true, changes: true });
+    expect(row0).toMatchObject({ legacyType: 'decor', current: null, proposed: 'decor', lighting: true, changes: true });
     await admin.mutation(api.catCategories.commit, { productIds: [productId], category: 'decor', reason: 'All lighting is décor (v2 §5)' });
     const meta = await t.run((ctx) => ctx.db.query('catProductMeta').first());
     expect(meta!.commissionCategory).toBe('decor');

@@ -1,3 +1,4 @@
+import { mutation as indexedMutation } from './functions';
 import { v } from 'convex/values';
 import { paginationOptsValidator } from 'convex/server';
 import { mutation, query } from './_generated/server';
@@ -42,13 +43,14 @@ export const records = query({
     const page = await ctx.db.query('catVariants').paginate(a.paginationOpts);
     return {
       ...page,
-      page: page.page.map((row) => ({
+      page: await Promise.all(page.page.map(async (row) => ({
         id: row._id,
         sku: row.supplierSku,
         name: row.louieMaeVariantName,
         piecesPerPack: row.piecesPerPack,
         availability: row.availability,
-      })),
+        supplierCode: (await ctx.db.get(row.supplierId))?.code ?? 'unknown',
+      }))),
     };
   },
 });
@@ -71,6 +73,7 @@ export const detail = query({
       .order('desc')
       .take(20);
     return {
+      supplierCode: (await ctx.db.get(s.variant.supplierId))?.code ?? 'unknown',
       variant: {
         id: s.variant._id,
         supplierId: s.variant.supplierId,
@@ -122,7 +125,7 @@ async function retry(ctx: MutationCtx, actor: string, key: string, args: unknown
     throw new CommerceError('INVALID_INPUT', 'Retry differs from saved evidence');
   return { id, hash, result: old?.resultRef };
 }
-export const saveCartons = mutation({
+export const saveCartons = indexedMutation({
   args: {
     variantId: v.id('catVariants'),
     expectedFingerprint: v.string(),

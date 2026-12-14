@@ -8,36 +8,81 @@ import { insertClick } from './holmPartners';
 
 // Projects, boards, collages, inspiration and quiz results follow the account across devices.
 const KEYS = ['tray', 'boards', 'collages', 'inspo', 'quiz'] as const;
-const MAX_CHARS = 800_000; // stay well inside Convex's 1 MB document limit
+export const MAX_BYTES = 800_000; // stay well inside Convex's 1 MB document limit
+const MAX_TOMBSTONES = 300;
+const tombstone = v.object({ id: v.string(), at: v.number() });
+type Tombstone = { id: string; at: number };
 
+/** Deleted item ids, newest first, so a device that still holds one does not bring it back. */
+function joinTombstones(a: readonly Tombstone[] = [], b: readonly Tombstone[] = []) {
+  const at = new Map<string, number>();
+  for (const t of [...a, ...b]) if (t.id.length <= 64) at.set(t.id, Math.max(at.get(t.id) ?? 0, t.at));
+  return [...at].map(([id, at]) => ({ id, at })).sort((x, y) => y.at - x.at).slice(0, MAX_TOMBSTONES);
+}
+
+/**
+ * Returns each saved value under its key, as before, plus `_sync` with the version and
+ * deleted ids per key. Clients that predate versions ignore `_sync`.
+ */
 export const load = query({
   args: {},
   handler: async (ctx) => {
     const me = await viewer(ctx);
     if (!me) return null;
     const out: Record<string, unknown> = {};
+    const sync: Record<string, { version: number; tombstones: Tombstone[] }> = {};
     for (const key of KEYS) {
       const row = await ctx.db
         .query('holmUserState')
         .withIndex('by_user_key', (q) => q.eq('userId', me.userId).eq('key', key))
         .unique();
       if (row) out[key] = row.value;
+      sync[key] = { version: row?.version ?? 0, tombstones: row?.tombstones ?? [] };
     }
+    out._sync = sync;
     return out;
   },
 });
 
+/**
+ * Saves one key. With `expectedVersion`, a value saved meanwhile from another tab or device is
+ * returned as a conflict instead of being overwritten, so the client can merge and retry.
+ * Without it (clients from before versions) the save overwrites, as it always did, and still
+ * advances the version so newer clients notice the change.
+ */
 export const save = mutation({
-  args: { key: v.union(...KEYS.map((k) => v.literal(k))), value: v.any() },
+  args: {
+    key: v.union(...KEYS.map((k) => v.literal(k))),
+    value: v.any(),
+    expectedVersion: v.optional(v.number()),
+    tombstones: v.optional(v.array(tombstone)),
+  },
   handler: async (ctx, a) => {
     const me = await requireUser(ctx);
-    if (JSON.stringify(a.value ?? null).length > MAX_CHARS) throw new Error('This is too large to save to your account.');
+    const size = new globalThis.TextEncoder().encode(JSON.stringify(a.value ?? null)).byteLength;
+    if (size > MAX_BYTES) {
+      if (a.expectedVersion === undefined) throw new Error('This is too large to save to your account.');
+      return { ok: false as const, tooLarge: true as const, size, limit: MAX_BYTES };
+    }
     const row = await ctx.db
       .query('holmUserState')
       .withIndex('by_user_key', (q) => q.eq('userId', me.userId).eq('key', a.key))
       .unique();
-    if (row) await ctx.db.patch(row._id, { value: a.value, updatedAt: Date.now() });
-    else await ctx.db.insert('holmUserState', { userId: me.userId, key: a.key, value: a.value, updatedAt: Date.now() });
+    const current = row?.version ?? 0;
+    if (a.expectedVersion !== undefined && a.expectedVersion !== current)
+      return {
+        ok: false as const,
+        conflict: true as const,
+        currentValue: row?.value ?? null,
+        currentVersion: current,
+        tombstones: row?.tombstones ?? [],
+      };
+    const version = current + 1;
+    const tombstones = joinTombstones(row?.tombstones, a.tombstones);
+    const patch = { value: a.value, updatedAt: Date.now(), version, ...(tombstones.length ? { tombstones } : {}) };
+    if (row) await ctx.db.patch(row._id, patch);
+    else await ctx.db.insert('holmUserState', { userId: me.userId, key: a.key, ...patch });
+    return { ok: true as const, version };
   },
 });
 
@@ -50,10 +95,21 @@ export const inspoUploadUrl = mutation({
   },
 });
 
+/** Inspiration images and Studio room photos: JPEG, PNG or WebP, at most 8 MB. */
+export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Returns the public URL of an uploaded photo, or null for a file that is not a JPEG, PNG or WebP
+ * image or is too large. The file is left in place: nothing records who uploaded it, so this
+ * cannot tell the caller's own upload from any other stored file.
+ */
 export const inspoUrl = mutation({
   args: { fileId: v.id('_storage') },
   handler: async (ctx, a) => {
     await requireUser(ctx);
+    const file = await ctx.db.system.get(a.fileId);
+    if (!file) throw new Error('The image did not upload. Try again.');
+    if (!/^image\/(jpeg|png|webp)$/.test(file.contentType ?? '') || file.size > MAX_PHOTO_BYTES) return null;
     const url = await ctx.storage.getUrl(a.fileId);
     if (!url) throw new Error('The image did not upload. Try again.');
     return url;

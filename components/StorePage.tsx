@@ -8,9 +8,11 @@ import { useSite } from '../contexts/BlogContext';
 import { Product, CollectionType, Category, CollectionConfig } from '../types';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { CollectionSignup } from './CollectionSignup';
-import { SafeImage } from './SafeImage';
+import { ShoppableCard } from './ShoppableCard';
+import { responsiveImage } from '../lib/responsiveImage';
 import { getCategoryParentId, getCategoryLabel } from '../lib/productCategories';
-import { useStoreCatalog, useStoreCategoryOptions, type StoreCardProduct } from './useStoreCatalog';
+import { useStoreCatalog, type StoreCardProduct } from './useStoreCatalog';
+import { useStoreCategoryOptions } from './useStoreCategoryOptions';
 import { useKidsRootPreview } from './useKidsRootPreview';
 
 import { useRecoverableQuery } from '../contexts/useRecoverableQuery';
@@ -38,46 +40,6 @@ interface PreviewProps {
   onSelect: (product: StoreCardProduct) => void;
 }
 const CatalogUnavailable = () => <div role="status" className="py-8 text-center text-earth"><p>Products are temporarily unavailable. Please try again.</p><button className="min-h-11 underline" onClick={() => window.location.reload()}>Reload products</button></div>;
-
-  // Render a product card (reusable for both preview and full grid)
-  const ProductCard: React.FC<{ product: StoreCardProduct; index: number; compact?: boolean; onSelect: (product: StoreCardProduct) => void }> = ({ product, index, compact, onSelect }) => (
-    <FadeIn delay={Math.min(index, 5) * 50} className="group cursor-pointer">
-      <button type="button"
-        className={`block w-full relative aspect-square overflow-hidden bg-white mb-3 rounded-2xl shadow-sm hover:shadow-[0_20px_40px_rgba(0,0,0,0.1)] hover:-translate-y-1 transition-all duration-500 border border-white/40 group`}
-        onClick={() => onSelect(product)}
-      >
-        {product.isNew && !compact && (
-          <span className="absolute top-2 left-2 bg-white/90 backdrop-blur-md px-2 py-1 text-[8px] uppercase tracking-widest text-earth z-10 rounded-sm shadow-sm border border-white/50">
-            New
-          </span>
-        )}
-        <SafeImage
-          src={product.images[0]}
-          media={product.imageMedia} sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
-          alt={product.name}
-          className="w-full h-full object-contain"
-        />
-        {/* Subtle Inner Glow Overlay */}
-        <span className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></span>
-        {!compact && (
-          <span className="absolute bottom-0 left-0 right-0 p-3 translate-y-0 md:translate-y-full md:group-hover:translate-y-0 group-focus-within:translate-y-0 transition-transform duration-500">
-            <span
-              className="block w-full py-3 text-[10px] bg-white/80 backdrop-blur-md shadow-lg border border-white/50 hover:bg-earth hover:text-white transition-colors duration-300"
-            >
-              Quick View
-            </span>
-          </span>
-        )}
-      </button>
-
-      <div className={compact ? 'px-2' : 'px-1'}>
-        <h3 className={`font-serif ${compact ? 'text-sm' : 'text-base'} text-earth leading-tight mb-1 group-hover:text-bronze transition-colors truncate`}>
-          {product.name}
-        </h3>
-        {!product.inStock && <span className="block text-xs uppercase tracking-widest text-bronze">Coming Soon</span>}<span className={`font-serif italic text-earth ${compact ? 'text-sm' : 'text-base'} group-hover:text-bronze transition-colors`}>${product.price}</span>
-      </div>
-    </FadeIn>
-  );
 
   const ProductLoadingGrid: React.FC<{ compact?: boolean }> = ({ compact }) => (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
@@ -121,17 +83,19 @@ const CatalogUnavailable = () => <div role="status" className="py-8 text-center 
         ) : !ready || preview.unavailable ? <CatalogUnavailable /> : previewProducts.length > 0 ? (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
             {previewProducts.map((product, idx) => (
-              <ProductCard key={product.id} product={product} index={idx} compact onSelect={onSelect} />
+              <FadeIn key={product.id} delay={Math.min(idx, 5) * 50}>
+                <ShoppableCard product={product} sizes="(min-width: 768px) 25vw, 50vw" onOpen={() => onSelect(product)} />
+              </FadeIn>
             ))}
           </div>
         ) : (
           <div className="relative w-full max-w-3xl mx-auto rounded-[2rem] my-12 shadow-[0_30px_80px_-20px_rgba(0,0,0,0.3)] group translate-y-0 hover:-translate-y-2 transition-transform duration-700">
             {/* Atmospheric Background Image */}
-            <div
-              className="absolute inset-0 w-full h-full bg-cover bg-center opacity-90 rounded-[2rem] transition-transform duration-1000"
-              style={{
-                backgroundImage: `url('/images/brand/hero-living.png')`,
-              }}
+            <img
+              {...responsiveImage('/images/brand/hero-living.png', '(min-width: 768px) 768px, 100vw')}
+              alt=""
+              loading="lazy"
+              className="absolute inset-0 h-full w-full rounded-[2rem] object-cover opacity-90"
             />
             <div className="absolute inset-0 bg-earth/40 rounded-[2rem]" />
 
@@ -210,7 +174,9 @@ const CatalogUnavailable = () => <div role="status" className="py-8 text-center 
         <div className="flex overflow-x-auto gap-4 md:gap-6 pb-8 snap-x snap-mandatory scrollbar-hide -mx-4 px-4 md:mx-0 md:px-0">
           {featuredProducts.map((product, idx) => (
             <div key={product.id} className="min-w-[260px] md:min-w-[300px] snap-center">
-              <ProductCard product={product} index={idx} onSelect={onSelect} />
+              <FadeIn delay={Math.min(idx, 5) * 50}>
+                <ShoppableCard product={product} sizes="(min-width: 768px) 300px, 260px" onOpen={() => onSelect(product)} />
+              </FadeIn>
             </div>
           ))}
 
@@ -244,7 +210,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
       id: collection,
       title: collection.charAt(0).toUpperCase() + collection.slice(1),
       subtitle: 'Collection',
-      heroImage: 'https://images.unsplash.com/photo-1595428774223-ef52624120d2?q=80&w=2000',
+      heroImage: '/images/brand/hero-living.png',
       subcategories: []
     };
   }, [siteContent.collections, collection]);
@@ -395,7 +361,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
   };
 
   return (
-    <main ref={mainRef} className="bg-cream min-h-screen pt-20" data-lm-collection-ready={!storefrontIsLoading && !catalogUnavailable && siteContentStatus === 'ready' ? collection : undefined}>
+    <main ref={mainRef} className="bg-cream min-h-screen pt-20 lg:pt-32 2xl:pt-28" data-lm-collection-ready={!storefrontIsLoading && !catalogUnavailable && siteContentStatus === 'ready' ? collection : undefined}>
       {viewLevel !== 'ROOT' && <h1 className="sr-only">{selectedCategory === 'All' ? config.title : `${config.subcategories.find(category => category.id === selectedCategory)?.title || selectedCategory} — ${config.title}`}</h1>}
 
       {/* Unified Header Section - Clean cream background with centered title for all collections */}
@@ -428,7 +394,9 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
                 <div className="flex overflow-x-auto gap-4 md:gap-6 pb-8 snap-x snap-mandatory scrollbar-hide -mx-4 px-4 md:mx-0 md:px-0">
                   {rootPreview.products.map((product, idx) => (
                     <div key={product.id} className="min-w-[260px] md:min-w-[300px] snap-center">
-                      <ProductCard product={product} index={idx} onSelect={handleSelectProduct} />
+                      <FadeIn delay={Math.min(idx, 5) * 50}>
+                        <ShoppableCard product={product} sizes="(min-width: 768px) 300px, 260px" onOpen={() => handleSelectProduct(product)} />
+                      </FadeIn>
                     </div>
                   ))}
 
@@ -454,7 +422,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
       {viewLevel === 'CATEGORY' && (
         <>
           {/* Back Button */}
-          <div className="sticky top-[73px] z-30 bg-cream/95 backdrop-blur-md border-b border-earth/10 px-4 md:px-8 py-4">
+          <div className="sticky top-[73px] lg:top-[96px] 2xl:top-[73px] z-30 bg-cream/95 backdrop-blur-md border-b border-earth/10 px-4 md:px-8 py-4">
             <div className="container mx-auto flex items-center justify-between">
               <button
                 onClick={() => handleCategoryChange(getBackDestination())}
@@ -486,7 +454,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
       {viewLevel === 'PRODUCT' && (
         <>
           {/* Filter & Toolbar */}
-          <div className="sticky top-[73px] z-30 bg-gradient-to-r from-[#1a130a]/95 via-[#2d1f12]/95 to-[#1a130a]/95 backdrop-blur-3xl border-b border-white/10 px-4 md:px-8 py-4 transition-all duration-300 shadow-xl">
+          <div className="sticky top-[73px] lg:top-[96px] 2xl:top-[73px] z-30 bg-gradient-to-r from-[#1a130a]/95 via-[#2d1f12]/95 to-[#1a130a]/95 backdrop-blur-3xl border-b border-white/10 px-4 md:px-8 py-4 transition-all duration-300 shadow-xl">
             <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-white/20 to-transparent"></div>
             <div className="container mx-auto flex flex-col md:flex-row justify-between items-center gap-4 relative z-10">
               <div className="flex min-w-0 md:flex-1 items-center gap-3 overflow-x-auto no-scrollbar w-full md:w-auto pb-2 md:pb-0">
@@ -537,13 +505,12 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
               ) : filteredProducts.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-24 animate-fade-in-up md:min-h-[60vh]">
                   <div className="relative w-full max-w-3xl mx-auto rounded-[2rem] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.3)] translate-y-0 hover:-translate-y-2 transition-transform duration-700">
-                    {/* Atmospheric Parallax Background Image */}
-                    <div
-                      className="absolute inset-0 w-full h-full bg-cover bg-center opacity-90 rounded-[2rem]"
-                      style={{
-                        backgroundImage: `url('/images/brand/hero-living.png')`,
-                        backgroundAttachment: 'fixed'
-                      }}
+                    {/* Atmospheric Background Image */}
+                    <img
+                      {...responsiveImage('/images/brand/hero-living.png', '(min-width: 768px) 768px, 100vw')}
+                      alt=""
+                      loading="lazy"
+                      className="absolute inset-0 h-full w-full rounded-[2rem] object-cover opacity-90"
                     />
                     <div className="absolute inset-0 bg-earth/40 rounded-[2rem]" />
 
@@ -569,48 +536,15 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-10">
                   {filteredProducts.map((product, idx) => (
-                    <FadeIn key={product.id} delay={Math.min(idx, 5) * 50} className="group min-w-0">
-                      <div className="relative mb-4">
-                        {product.isNew && (
-                          <span className="pointer-events-none absolute top-3 left-3 bg-white/90 px-2 py-1 text-[9px] uppercase tracking-widest text-earth z-10 rounded-sm">
-                            New
-                          </span>
-                        )}
-                        {product.variantCount > 1 && (
-                          <span className="pointer-events-none absolute top-3 right-3 bg-bronze/90 px-2 py-1 text-[9px] uppercase tracking-widest text-white z-10 rounded-sm">
-                            Multiple Options
-                          </span>
-                        )}
-                        <button
-                          className={`block w-full relative ${collection === 'furniture' || collection === 'decor' ? 'aspect-square' : 'aspect-[3/4]'} overflow-hidden bg-[#f3efe8] rounded-sm`}
-                          type="button"
-                          aria-label={`Quick View ${product.name}`}
-                          onClick={() => handleSelectProduct(product)}
-                        >
-                          <SafeImage
-                            src={product.images[0]}
-                            media={product.imageMedia} sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
-                            alt={product.name}
-                            className="w-full h-full object-contain"
-                          />
-                          <span className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors"></span>
-                          <span className="absolute bottom-0 left-0 right-0 p-3 opacity-100 md:opacity-0 md:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200">
-                            <span className="block text-center w-full bg-white/90 backdrop-blur-sm text-earth py-3 text-[10px] uppercase tracking-[0.2em] hover:bg-earth hover:text-white transition-colors shadow-lg">
-                              Quick View
-                            </span>
-                          </span>
-                        </button>
-                      </div>
-
-                      <div className="flex flex-col gap-2">
-                        <div className="min-w-0">
-                          <h2 className="font-serif text-lg text-earth leading-tight mb-1 group-hover:text-bronze transition-colors">
-                            {product.name}
-                          </h2>
-                          <p className="text-[10px] uppercase tracking-widest text-muted-earth">{product.category}</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="text-sm text-earth whitespace-nowrap">${product.price.toLocaleString('en-US')}</span>{!product.inStock && <span className="text-xs text-bronze">Coming Soon</span>}</div>
-                      </div>
+                    <FadeIn key={product.id} delay={Math.min(idx, 5) * 50}>
+                      <ShoppableCard
+                        product={product}
+                        category={product.category}
+                        portrait={collection !== 'furniture' && collection !== 'decor'}
+                        sizes="(min-width: 1024px) 25vw, (min-width: 768px) 50vw, 100vw"
+                        headingLevel="h2"
+                        onOpen={() => handleSelectProduct(product)}
+                      />
                     </FadeIn>
                   ))}
                 </div>
@@ -626,7 +560,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
       )}
 
       {/* Product Modal */}
-      <LazyProductPreview productId={selectedProductId} initialVariantId={initialVariantId} collectionTitle={config.title} presentation="collection" onClose={() => handleSelectProduct(null)} />
+      <LazyProductPreview productId={selectedProductId} initialVariantId={initialVariantId} collectionTitle={config.title} onClose={() => handleSelectProduct(null)} />
     </main>
   );
 };

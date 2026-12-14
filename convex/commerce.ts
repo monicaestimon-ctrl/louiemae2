@@ -1,10 +1,12 @@
+import { internalMutation as indexedInternalMutation, mutation as indexedMutation } from './functions';
 import { paginationOptsValidator } from 'convex/server';
 import { v } from 'convex/values';
-import { query, mutation, internalMutation, internalQuery } from './_generated/server';
+import { query, internalQuery } from './_generated/server';
 import { mutation as productMutation } from './functions';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { draft, channel, provider } from './commerceTables';
 import { blankCommerceDraft, listingSnapshot, validateDraft } from '../lib/commerce';
+import { retailCollectionFor } from './retailCollection';
 import { evaluateProductCjReadiness } from '../lib/cjFulfillmentReadiness';
 import { listingReady } from './commerceReadiness';
 import { assertCjPricingReady } from '../lib/cjPricingReview';
@@ -33,7 +35,7 @@ export const record = internalQuery({
   args: { id: v.id('commerceProducts') },
   handler: (ctx, { id }) => ctx.db.get(id),
 });
-export const save = mutation({
+export const save = indexedMutation({
   args: { id: v.id('commerceProducts'), revision: v.number(), draft },
   handler: async (ctx, args) => {
     const actor = await requireCjAdminIdentity(ctx);
@@ -60,7 +62,7 @@ export const save = mutation({
     return revision;
   },
 });
-export const imported = internalMutation({
+export const imported = indexedInternalMutation({
   args: { sourceKey: v.string(), provider, draft, actor: v.string() },
   handler: async (ctx, args) => {
     const existing = await ctx.db
@@ -103,7 +105,7 @@ export const cjLibrary = query({
     };
   },
 });
-export const linkCj = mutation({
+export const linkCj = indexedMutation({
   args: { id: v.id('products') },
   handler: async (ctx, { id }) => {
     await requireCjAdminIdentity(ctx);
@@ -220,6 +222,10 @@ export const publish = productMutation({
       channel: c,
       snapshot: listingSnapshot(p.draft, provider, c),
     }));
+    const meta =
+      provider === 'ashcroft' && args.channels.includes('retail')
+        ? await ctx.db.query('catProductMeta').withIndex('by_product', (q) => q.eq('productId', p._id)).first()
+        : null;
     for (const item of ready) {
       const old = await ctx.db
         .query('commerceListings')
@@ -227,9 +233,11 @@ export const publish = productMutation({
           q.eq('productId', p._id).eq('channel', item.channel)
         )
         .unique();
+      const retailCollection = item.channel === 'retail' ? retailCollectionFor(p, meta, item.snapshot) : undefined;
       const data = {
         productId: p._id,
         ...item,
+        ...(retailCollection !== undefined ? { collection: retailCollection } : {}),
         fulfillment: p.draft.variants,
         published: true,
         revision: p.revision,
@@ -286,7 +294,7 @@ export const catalog = query({
     };
   },
 });
-export const refreshCj = mutation({
+export const refreshCj = indexedMutation({
   args: { id: v.id('commerceProducts'), revision: v.number() },
   handler: async (ctx, a) => {
     const actor = await requireCjAdminIdentity(ctx);

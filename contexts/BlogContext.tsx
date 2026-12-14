@@ -7,7 +7,9 @@ import { api } from '../convex/_generated/api';
 import { Id } from '../convex/_generated/dataModel';
 import { BlogPost, SiteContent, CustomPage, Product, NavLink, CollectionConfig } from '../types';
 import { BLOG_POSTS as INITIAL_POSTS, INITIAL_SITE_CONTENT, PRODUCTS as INITIAL_PRODUCTS } from '../constants';
-import { AdminCatalogDemandContext, StorefrontCatalogDemandContext, useCatalogDemand } from './AdminCatalogDemand';
+import { DemandContext, useDemandRegistry, useCustomPagesDemand, useEditorialDemand, type DemandChannel } from './AdminCatalogDemand';
+export { useCustomPagesDemand, useEditorialDemand };
+import { storefrontRoute } from '../lib/storefrontNavigation';
 import { usePublicEditorialPosts, type EditorialStatus } from './usePublicEditorialPosts';
 import { usePublicSiteContent, type PublicContentStatus } from './usePublicSiteContent';
 import { useSiteAccount, type AccountStatus } from './useSiteAccount';
@@ -38,7 +40,7 @@ interface SiteContextType {
   addProduct: (product: Omit<Product, 'id'>) => Promise<string | null>;
   addProducts: (products: Omit<Product, 'id'>[]) => Promise<string[]>;
   updateProduct: (id: string, product: Partial<Product>) => Promise<void>;
-  deleteProduct: (id: string) => void;
+  deleteProduct: (id: string) => Promise<void>;
   // Site Content Actions
   updateSiteContent: (section: keyof SiteContent, data: Partial<SiteContent[keyof SiteContent]>) => Promise<void>;
   // Custom Page Actions
@@ -54,33 +56,53 @@ interface SiteContextType {
 }
 
 const SiteContext = createContext<SiteContextType | undefined>(undefined);
+/** Feeds the landing route needs, requested on the first render so SSR content is never replaced by an idle state. */
+const landingDemand = (): DemandChannel | undefined => {
+  const route = storefrontRoute(window.location);
+  if (route === 'blog') return 'editorial';
+  if (route.startsWith('#pages/')) return 'customPages';
+};
 
 /** Supply public fallback presentation without treating unavailable configuration as writable data. */
 export const SiteProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // --- Auth State (using Convex Auth) ---
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   const { signIn: authSignIn, signOut: authSignOut } = useAuthActions();
-  const { requested: adminCatalogRequested, register: registerAdminCatalog } = useCatalogDemand();
-  const { requested: storefrontCatalogRequested, register: registerStorefrontCatalog } = useCatalogDemand();
+  const demand = useDemandRegistry(landingDemand);
+  const adminCatalogRequested = !!demand.counts.adminCatalog;
+  const storefrontCatalogRequested = !!demand.counts.storefrontCatalog;
+  const editorialRequested = !!demand.counts.editorial;
+  const customPagesRequested = !!demand.counts.customPages;
   const account = useSiteAccount(isAuthenticated, isAuthLoading);
   const adminSession = account.session;
   const siteOwner = isAuthenticated && adminSession?.owner === true;
   const needsAdminCatalog = siteOwner && adminCatalogRequested;
+  const needsAdminEditorial = siteOwner && editorialRequested;
 
   // --- Convex Queries ---
-  const adminEditorial = useRecoverableQuery(api.blogPosts.listAdmin, siteOwner ? {} : 'skip');
+  const adminEditorial = useRecoverableQuery(api.blogPosts.listAdmin, needsAdminEditorial ? {} : 'skip');
   const adminPosts = adminEditorial.data;
-  const publicEditorial = usePublicEditorialPosts(!siteOwner);
+  const publicEditorial = usePublicEditorialPosts(!siteOwner && editorialRequested);
   const convexPosts = siteOwner ? adminPosts : publicEditorial.posts;
-  const editorialStatus: EditorialStatus = siteOwner
-    ? adminEditorial.status === 'unavailable' ? 'unavailable' : adminPosts === undefined ? 'loading' : adminPosts.length ? 'ready' : 'empty'
-    : publicEditorial.status;
-  const adminCatalog = useRecoverableQuery(api.products.list, needsAdminCatalog ? {} : 'skip');
-  const storefrontCatalog = useRecoverableQuery(api.products.listForStorefront, !needsAdminCatalog && storefrontCatalogRequested ? {} : 'skip');
-  const adminProducts = adminCatalog.data;
-  const storefrontProducts = storefrontCatalog.data;
-  const convexProducts = needsAdminCatalog ? adminProducts : storefrontProducts;
-  const publicContent = usePublicSiteContent();
+  // Until a consumer registers, the feed is unread, not empty: never show "coming soon" for it.
+  const editorialStatus: EditorialStatus = !editorialRequested
+    ? 'loading'
+    : siteOwner
+      ? adminEditorial.status === 'unavailable'
+        ? 'unavailable'
+        : adminPosts === undefined
+          ? 'loading'
+          : adminPosts.length
+            ? 'ready'
+            : 'empty'
+      : publicEditorial.status;
+  const catalog = useRecoverableQuery(
+    needsAdminCatalog ? api.products.list : api.products.listForStorefront,
+    needsAdminCatalog || storefrontCatalogRequested ? {} : 'skip'
+  );
+  const convexProducts = catalog.data;
+  const adminProducts = needsAdminCatalog ? convexProducts : undefined;
+  const publicContent = usePublicSiteContent(customPagesRequested);
   const convexSiteContent = publicContent.siteContent;
   const convexCustomPages = publicContent.customPages;
 
@@ -315,8 +337,8 @@ export const SiteProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } as any);
   };
 
-  const deleteProduct = (id: string) => {
-    removeProduct({ id: id as Id<"products"> });
+  const deleteProduct = async (id: string): Promise<void> => {
+    await removeProduct({ id: id as Id<"products"> });
   };
 
   // --- Deep merge utility for nested objects ---
@@ -419,7 +441,7 @@ export const SiteProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       siteContentStatus: publicContent.siteContentStatus,
       customPagesStatus: publicContent.customPagesStatus,
       products,
-      catalogStatus: needsAdminCatalog ? adminCatalog.status : storefrontCatalog.status,
+      catalogStatus: catalog.status,
       retryEditorial: siteOwner ? adminEditorial.retry : () => window.location.reload(),
       siteContent,
       isLoading,
@@ -447,11 +469,7 @@ export const SiteProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       updateCollection,
       deleteCollection
     }}>
-      <AdminCatalogDemandContext.Provider value={registerAdminCatalog}>
-        <StorefrontCatalogDemandContext.Provider value={registerStorefrontCatalog}>
-          {children}
-        </StorefrontCatalogDemandContext.Provider>
-      </AdminCatalogDemandContext.Provider>
+      <DemandContext.Provider value={demand.register}>{children}</DemandContext.Provider>
     </SiteContext.Provider>
   );
 };

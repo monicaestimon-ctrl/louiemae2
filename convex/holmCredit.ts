@@ -2,6 +2,7 @@
 // order in progress), used (−), released (0, a hold given back) and restored (+, returned after a
 // refund). The balance is the sum, so reserved credit can't be spent twice.
 import { v } from 'convex/values';
+import { internal } from './_generated/api';
 import { internalMutation, mutation, query } from './_generated/server';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
@@ -14,7 +15,7 @@ import { applyCreditEvent } from './ldgCore';
 import { claimKey } from './sysCore';
 
 const DAY = 864e5;
-/** Stripe Checkout sessions expire after 24 hours; a hold still open after this is released. */
+/** Legacy pre-reservation checkouts retain their existing 25-hour safety net. */
 const CHECKOUT_HOLD_MS = 25 * 3600e3;
 
 export async function creditBalance(ctx: QueryCtx, userId: Id<'users'>) {
@@ -120,20 +121,26 @@ export const restoreOnRefund = internalMutation({
 });
 
 /**
- * Hourly safety net for holds: a storefront checkout that never completed (its session has
- * expired) and a /trade quote that was cancelled or not paid in time give the credit back; a
- * quote that was paid uses it.
+ * Hourly safety net for pre-reservation checkouts and unpaid/cancelled trade quotes.
+ * New storefront checkouts settle with verified Stripe lifecycle evidence. Pagination
+ * keeps those retained holds from starving later rows.
  */
 export const settleStaleHolds = internalMutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, a) => {
     if (flag('CREDIT_V2_ENABLED')) return; // v2 holds are released by their checkout intent or quote
     const now = Date.now();
-    const holds = await ctx.db.query('holmCredits').withIndex('by_kind', (q) => q.eq('kind', 'reserved')).take(200);
-    for (const h of holds) {
+    const page = await ctx.db.query('holmCredits').withIndex('by_kind', (q) => q.eq('kind', 'reserved'))
+      .paginate({ cursor: a.cursor ?? null, numItems: 200 });
+    for (const h of page.page) {
       const [type, id] = (h.ref ?? '').split(':');
       if (type === 'checkout') {
-        if (now - h.at > CHECKOUT_HOLD_MS) await settleCredit(ctx, h.ref!, 'released');
+        const checkoutId = ctx.db.normalizeId('retailCheckouts', id);
+        const inventoryHold = checkoutId ? await ctx.db.query('legacyAshcroftInventoryHolds')
+          .withIndex('by_checkout', q => q.eq('retailCheckoutId', checkoutId)).first() : null;
+        // New checkouts release credit with verified Stripe lifecycle evidence.
+        // A local timer cannot prove an ambiguous session was never paid.
+        if (!inventoryHold && now - h.at > CHECKOUT_HOLD_MS) await settleCredit(ctx, h.ref!, 'released');
       } else if (type === 'project') {
         const pid = ctx.db.normalizeId('commerceProjects', id);
         const p = pid ? await ctx.db.get(pid) : null;
@@ -141,5 +148,6 @@ export const settleStaleHolds = internalMutation({
         else if (!p || p.status === 'cancelled' || now - p.createdAt > HOLM_PARTNERS.quoteHoldDays * DAY) await settleCredit(ctx, h.ref!, 'released');
       }
     }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.holmCredit.settleStaleHolds, { cursor: page.continueCursor });
   },
 });

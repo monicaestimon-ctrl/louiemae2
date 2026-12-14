@@ -1,56 +1,24 @@
 /* eslint-disable */
 // @ts-nocheck
-import { HouseStaffGate } from './admin/HouseStaffGate';
-import { TradeAccount, TradeWelcome, TradeApplication, ProjectDeliveryPanel, ProductDeliveryEstimate, ProgramHubV2, TeamPanel } from './deferredFeatures';
-import { DeliveryCalculatorDisclosure } from './DeliveryCalculatorDisclosure';
-import { TradeNewsletter } from './TradeNewsletter';
-import { ProgressiveSections } from './ProgressiveSections';
-import { DiscoverCatalog } from './DiscoverCatalog';
+import { HOLM_COLOR_WORDS, matchHolmQuery } from '../lib/holmDiscoveryMatch';
+import { HOLM_MATERIAL_LABELS, HOLM_TYPE_LABELS, toneDistance } from '../lib/holmCatalogFacets';
 import { SaveBoardMenu } from './SaveBoardMenu';
 import { CatalogProductCard } from './CatalogProductCard';
-import { ProductPrice as Price } from './ProductPrice';
-import { formatHolmPrice as fmt } from './formatHolmPrice';
-import { products as PRODUCTS, productsById as BY_ID, catalogGeneration, useCatalogRevision } from './catalogStore';
-import { usePrivateIndexing } from '../components/usePrivateIndexing';
-import React, { useState, useEffect, useLayoutEffect, useRef, useId, useMemo, startTransition } from 'react';
+import { products as PRODUCTS, productsById as BY_ID } from './catalogStore';
+import React, { useEffect } from 'react';
 import htm from 'htm';
 import type { HolmProduct } from './catalog';
 import { displayProduct } from './catalogLookup';
-import { plannerGeometry, rugExtents as rugExt, clampRug as rugClamp } from './plannerGeometry';
-import { studioGeometry, studioStyle as styleOf, frameAspect as frameAR } from './studioGeometry';
-import { holmLegacyId } from '../lib/holmProductIdentity';
-import { editorSelections, reconcileEditorSelections, editorOrderQuantity } from './editorSelections';
-import { editorShortcutsBlocked } from './editorShortcuts';
-import { useProjectCatalog, projectResolutionMessage } from './useProjectCatalog';
-import { useSavedBoardShelf } from './useSavedBoardShelf';
-import { PlannerReview } from './PlannerReview';
-import { usePlannerPersistence } from './usePlannerPersistence';
-import { Modal } from '../components/Modal';
-import { useFormValidation } from '../components/forms/useFormValidation';
-import { ValidationSummary } from '../components/forms/ValidationSummary';
-import { customerMessage } from '../lib/errors';
-import { navigatePlainLink } from '../lib/navigation';
-import { useQuery, useMutation, useAction } from 'convex/react';
-import { SPLIT_MAY } from '../lib/customerCopy';
-import { partnerCopy, partnerTerms, rateRows } from '../lib/holmPartners';
-import { activeRef, captureRefFromUrl, pieceShareUrl, rememberRef, shareOrigin, visitorId } from '../lib/partnerLink';
-import { useAuthActions } from '@convex-dev/auth/react';
-import { api } from '../convex/_generated/api';
-import { phoneCut } from './phoneCut.mjs';
-import {LazyDeliveryQuoteAccess as DeliveryQuoteAccess} from '../components/delivery/LazyDeliveryQuoteAccess';
-import { projectLines } from './projectLines';
-import { resolveProjectProduct, resolveProjectItems, sameProjectSelection, sameSavedRow, restoreProjectItem, projectItemKey, mergeProjectItem } from './projectIdentity';
-import { SafeImage } from '../components/SafeImage';
-import DeliveryBoundary from '../components/delivery/DeliveryBoundary';
-import { area as polyArea, inside as inPoly, centroid as polyCentre, bounds as polyBounds, setWallLength } from '../lib/holmPlan';
+import { studioGeometry, studioStyle as styleOf } from './studioGeometry';
+import { pieceShareUrl, shareOrigin } from '../lib/partnerLink';
+import { projectItemKey } from './projectIdentity';
 
 export const html = htm.bind(React.createElement);
 
 
 /* ================= data ================= */
-const MAT = {leather:'Leather',velvet:'Velvet',boucle:'Bouclé',rattan:'Rattan',brass:'Brass',wood:'Wood'};
-
-const TYPE = {sofa:'Sofas',sectional:'Sectionals',ottoman:'Ottomans',bench:'Benches',lighting:'Lighting',chair:'Chairs',stool:'Stools',table:'Tables'};
+const MAT = HOLM_MATERIAL_LABELS;
+const TYPE = HOLM_TYPE_LABELS;
 
 // The catalog comes from the live House listings (see catalog.ts). Curated pieces keep
 // their numeric ids so hero films, scenes and cutouts stay attached to the right product.
@@ -67,26 +35,8 @@ const cut = (id: number) => byId(id).cutout || byId(id).img;
 
 const pinItUrl=(media,desc,link='https://www.louiemae.com/retail-furniture')=>`https://www.pinterest.com/pin/create/button/?url=${encodeURIComponent(link)}&media=${encodeURIComponent(media)}&description=${encodeURIComponent(desc)}`;
 
-// three.js loads on demand, the first time a 3D view mounts, so other pages never pay for it.
-let threeP=null;
 
-const loadThree=()=>window.THREE?Promise.resolve(window.THREE):(threeP||=import('three').then(m=>(window.THREE=m),e=>{threeP=null;throw e}));
-
-// Light values below were tuned in three's legacy units; r155+ lights are physical, so they scale by pi.
-const LX=Math.PI;
-
-function useThree(){const [T,setT]=useState(()=>window.THREE||null);const [failed,setFailed]=useState(false);
-  useEffect(()=>{if(T)return;let live=true;loadThree().then(m=>live&&setT(m),()=>live&&setFailed(true));return()=>{live=false}},[]);return [T,failed]}
-
-
-const SPACES = {
-  cafe:{label:'Café',head:['For cafés that keep',' the block ','awake.'],em:1,lede:'Banquettes, benches and warm leather that hold up to a full Saturday and still look good at closing.',picks:[2,13,12,9],bg:'#EADCC6',fg:'#2B211A',accent:'#A65F2C',line:'rgba(43,33,26,.22)',mats:['leather','rattan']},
-  coffee:{label:'Coffee bar',head:['Counter seats, slow mornings, ','a line out the door.',''],em:1,lede:'Compact ottomans and strap benches for tight floor plans, with rattan light hung over the bar.',picks:[21,15,8,24],bg:'#E3D3BC',fg:'#2B211A',accent:'#8A5530',line:'rgba(43,33,26,.22)',mats:['leather','rattan']},
-  restaurant:{label:'Restaurant',head:['Dining rooms people ','book twice.',''],em:1,lede:'Olive velvet, walnut and pendant light for rooms built around a long dinner.',picks:[4,12,20,23],bg:'#DCD9C3',fg:'#25221A',accent:'#5F5C3C',line:'rgba(37,34,26,.22)',mats:['velvet','leather']},
-  bar:{label:'Bar & lounge',head:['After hours, in ','cognac and brass.',''],em:1,lede:'Low sectionals and tufted ottomans that turn a back room into the reason people stay for one more.',picks:[5,17,11,16],bg:'#211812',fg:'#F3E8D8',accent:'#D9A66C',line:'rgba(243,232,216,.24)',mats:['velvet','leather','brass']},
-  work:{label:'Workspace',head:['Lounges that make the office ','worth the commute.',''],em:1,lede:'Bouclé corners and benches for lobbies, lounges and the meeting nobody books a room for.',picks:[7,18,19,3],bg:'#ECE7DE',fg:'#2B2620',accent:'#7D6B52',line:'rgba(43,38,32,.2)',mats:['boucle','leather']},
-  staging:{label:'Model home',head:['Staging that sells ','the square footage.',''],em:1,lede:'For agents, builders and developers: ivory bouclé, brass light and pieces that photograph well in daylight.',picks:[7,10,22,11],bg:'#EFE6D6',fg:'#2B211A',accent:'#A27C45',line:'rgba(43,33,26,.2)',mats:['boucle','brass']},
-};
+import { HOLM_SPACES as SPACES } from '../lib/holmSpaces';
 
 const SPACE_KEYS = Object.keys(SPACES);
 
@@ -95,33 +45,20 @@ const COMMUNITY = [];
 
 const load=(k,d)=>{try{const v=localStorage.getItem('hol:'+k);return v?JSON.parse(v):d}catch(e){return d}};
 
-const store=(k,v)=>{try{localStorage.setItem('hol:'+k,JSON.stringify(v))}catch(e){}};
+// Returns false when the value could not be kept (storage full, say). Call it inside braces in an
+// effect: an effect's return value is taken as its cleanup.
+const store=(k,v)=>{try{localStorage.setItem('hol:'+k,JSON.stringify(v));return true}catch(e){return false}};
 
 const hex2rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 
-const cdist=(a,b)=>{const[x,y,z]=hex2rgb(a),[p,q,r]=hex2rgb(b);return Math.hypot(x-p,y-q,z-r)};
+const cdist = toneDistance;
 
 const uid=()=>Math.random().toString(36).slice(2,9);
 
 const copyText=async(t,toast)=>{try{await navigator.clipboard.writeText(t);toast('Link copied')}catch(e){toast('Copy blocked here. Select the link and copy it.')}};
 
-const COLOR_WORDS={cognac:'#A0612F',tan:'#B07A4A',brown:'#6B4A33',olive:'#5E6338',green:'#5E6338',ivory:'#E7DFD0',cream:'#E7DFD0',white:'#E7DFD0',grey:'#CFCBC4',gray:'#CFCBC4',black:'#2A2522',brass:'#B58D52',gold:'#B58D52',natural:'#C9A46C',warm:'#A0612F',light:'#E7DFD0',dark:'#2A2522'};
-
-function matchPrompt(q){
-  const w=q.toLowerCase();
-  let scored=PRODUCTS.map(p=>{let s=0;
-    if(w.includes(p.mat)||(p.mat==='boucle'&&w.includes('bouc')))s+=5;
-    if(w.includes(p.type)||w.includes(p.type.replace(/s$/,'')))s+=3;
-    if(w.includes('light')&&p.type==='lighting')s+=2;
-    if(w.includes('seat')&&p.seats>0)s+=1;
-    Object.entries(COLOR_WORDS).forEach(([k,c])=>{if(w.includes(k)&&cdist(c,p.tone)<60)s+=3});
-    SPACE_KEYS.forEach(k=>{const sp=SPACES[k];if(w.includes(k)||w.includes(sp.label.toLowerCase().split(' ')[0])){if(sp.picks.includes(p.id))s+=4;if(sp.mats.includes(p.mat))s+=1}});
-    if(w.includes(p.name.toLowerCase()))s+=8;
-    return {p,s}});
-  const top=Math.max(0,...scored.map(x=>x.s));
-  scored=scored.filter(x=>x.s>0&&x.s>=top*.5).sort((a,b)=>b.s-a.s||a.p.id-b.p.id);
-  return scored.map(x=>x.p);
-}
+const COLOR_WORDS = HOLM_COLOR_WORDS;
+function matchPrompt(query: string) { return matchHolmQuery(query, PRODUCTS, SPACES); }
 
 
 /* ================= icons ================= */
@@ -186,15 +123,16 @@ function SaveMenu({ctx,product,onDone,returnFocus,align='right'}){
   return html`<${SaveBoardMenu} boards=${ctx.boards} catalog=${BY_ID} product=${product}
     onSave=${(selected,boardId)=>ctx.saveTo(selected.id,boardId,false,selected)}
     onCreate=${(title,selected)=>ctx.createBoard(title,selected.id,false,selected)}
+    onUnsave=${ctx.unsaveFrom&&((selected,boardId)=>ctx.unsaveFrom({pid:selected.id,lid:selected.lid,vid:selected.vid},boardId,true))}
     onClose=${onDone} returnFocus=${returnFocus} align=${align}/>`;
 }
 
 
 /** Typed controls delegate to the existing source/variant-aware owner operations. */
-function PinCard({p,ctx}){
-  const available=ctx.savedProducts?ctx.savedProducts.get(p.id)?.lid===p.lid:has(p.id);
+function PinCard({p,ctx,verified=false}){
+  const available=verified||(ctx.savedProducts?ctx.savedProducts.get(p.id)?.lid===p.lid:has(p.id));
   return html`<${CatalogProductCard} product=${p} boards=${ctx.boards} mode=${ctx.mode} available=${available}
-    pinterestUrl=${pinItUrl(p.img,p.name+' '+p.line+' · Louie Mae',pieceShareUrl(shareOrigin(),p.id,ctx.me.refCode,'pin'))}
+    pinterestUrl=${pinItUrl(p.img,p.name+' '+p.line+' · Louie Mae',pieceShareUrl(shareOrigin(),p.id))}
     icons=${{down:I('down',{width:14}),pinterest:I('pint'),studio:I('brush'),add:I('plus')}}
     onOpen=${identity=>ctx.openPin(identity.pid,identity)}
     onSave=${(selected,boardId)=>ctx.saveTo(selected.id,boardId,false,selected)}
@@ -213,8 +151,8 @@ function BoardPin({b,ctx}){
   </div>`;
 }
 
-function Wall({items,ctx,density='normal',mixBoards}){
-  const out=[];items.forEach((p,i)=>{out.push(html`<${PinCard} key=${projectItemKey({pid:p.id,lid:p.lid,vid:p.vid})} p=${p} ctx=${ctx}/>`);if(mixBoards?.length&&i%5===2){const b=mixBoards[Math.floor(i/5)%mixBoards.length];out.push(html`<${BoardPin} key=${'b'+b.id+i} b=${b} ctx=${ctx}/>`)}});
+function Wall({items,ctx,density='normal',mixBoards,verified=false}){
+  const out=[];items.forEach((p,i)=>{out.push(html`<${PinCard} key=${projectItemKey({pid:p.id,lid:p.lid,vid:p.vid})} p=${p} ctx=${ctx} verified=${verified}/>`);if(mixBoards?.length&&i%5===2){const b=mixBoards[Math.floor(i/5)%mixBoards.length];out.push(html`<${BoardPin} key=${'b'+b.id+i} b=${b} ctx=${ctx}/>`)}});
   return html`<div className=${'wall '+(density==='compact'?'compact':density==='wide'?'wide':'')}>${out}</div>`;
 }
 
@@ -371,7 +309,7 @@ function BoardPreview({els,bg,page,shape,poly,products=BY_ID}){const P=pageOf(pa
 
 // Partner links: a visitor id stays on this device; a partner code is remembered for 30 days.
 // visitorId, activeRef and the saved partner code live in lib/partnerLink.ts, shared with the storefront.
-const errText=e=>e?.data||String(e?.message||'').replace(/^.*Uncaught Error: /,'').split('\n')[0]||'Something went wrong. Try again.';
+const errText=e=>{const d=e?.data;if(typeof d==='string'&&d)return d;if(d&&typeof d==='object'&&typeof d.message==='string'&&d.message)return d.message;return String(e?.message||'').replace(/^.*Uncaught (?:Convex)?Error: /,'').split('\n')[0]||'Something went wrong. Try again.'};
 
 const dataUrlBlob=async src=>(await fetch(src)).blob();
 
@@ -382,21 +320,7 @@ function dimsText(p){const m=String(p.facts||'').match(/(\d+(?:\.\d+)?)\s*[×x]\
 // Share links: one stable link per board and mode, tagged with the route it left through.
 const bundleUrl=(slug,ch)=>`${location.origin}/b/${slug}?c=${ch}`;
 
-// GLB pieces load on demand with Draco, Meshopt and KTX2 support, then are scaled to the
-// catalog's W × D × H exactly (whatever units the file was made in) with their base on the floor.
-let gltfP=null;
+export { MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl };
 
-function gltfLoader(renderer){return gltfP||=Promise.all([loadThree(),import('three/examples/jsm/loaders/GLTFLoader.js'),import('three/examples/jsm/loaders/DRACOLoader.js'),import('three/examples/jsm/loaders/KTX2Loader.js'),import('three/examples/jsm/libs/meshopt_decoder.module.js')]).then(([T,{GLTFLoader},{DRACOLoader},{KTX2Loader},{MeshoptDecoder}])=>{
-  const l=new GLTFLoader();const draco=new DRACOLoader();draco.setDecoderPath('/trade/decoders/draco/');l.setDRACOLoader(draco);l.setMeshoptDecoder(MeshoptDecoder);
-  if(renderer){const k=new KTX2Loader();k.setTranscoderPath('/trade/decoders/basis/');k.detectSupport(renderer);l.setKTX2Loader(k)}return l})}
-
-const glbCache=new Map();
-
-async function loadGLB(url,renderer){if(!glbCache.has(url))glbCache.set(url,gltfLoader(renderer).then(l=>l.loadAsync(url)).catch(e=>{glbCache.delete(url);throw e}));const g=await glbCache.get(url);return g.scene.clone(true)}
-
-// Scale a model so its bounding box is exactly w × d × h metres, centred, standing on y = 0.
-function fitToDims(T,obj,dims){const box=new T.Box3().setFromObject(obj);const size=box.getSize(new T.Vector3());
-  if(size.x>0&&size.y>0&&size.z>0)obj.scale.multiply(new T.Vector3(dims.w/100/size.x,dims.h/100/size.y,dims.d/100/size.z));
-  const b2=new T.Box3().setFromObject(obj);const c=b2.getCenter(new T.Vector3());obj.position.x-=c.x;obj.position.z-=c.z;obj.position.y-=b2.min.y;
-  obj.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true}});return obj}
-export { MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims };
+/** Put a saved collage first, dropping its previous copy by id. Never matches by title. */
+export const replaceCollage=(cs:any[],c:any)=>[c,...cs.filter(x=>x.id!==c.id)];

@@ -1,3 +1,4 @@
+import { mutation as indexedMutation } from './functions';
 import { customerFacing } from '../lib/delivery/publicErrors';
 import { assertDeliveryBounds } from '../lib/delivery/requestBounds';
 import { v } from 'convex/values';
@@ -297,7 +298,7 @@ export const updateRequest = mutation({
     });
   },
 });
-export const attachQuote = mutation({
+export const attachQuote = indexedMutation({
   args: { id: v.id('dlvQuoteRequests'), versionId: v.id('ordQuoteVersions') },
   handler: async (ctx, a) => {
     const actor = await requireDeliveryRole(ctx, 'operations');
@@ -365,7 +366,7 @@ export const recoverQuote = mutation({
     return { id: r._id };
   },
 });
-export const acceptQuote = mutation({
+export const acceptQuote = indexedMutation({
   args: {
     id: v.id('dlvQuoteRequests'),
     versionId: v.id('ordQuoteVersions'),
@@ -453,7 +454,7 @@ export const closeRequest = mutation({
       return { status: a.outcome };
     }),
 });
-export const prepareCheckout = mutation({
+export const prepareCheckout = indexedMutation({
   args: { id: v.id('dlvQuoteRequests'), guestCapability: v.optional(v.string()) },
   handler: async (ctx, a) =>
     customerFacing(async () => {
@@ -465,6 +466,39 @@ export const prepareCheckout = mutation({
       const q = r.quoteVersionId ? await ctx.db.get(r.quoteVersionId) : null;
       if (r.status !== 'accepted' || q?.status !== 'accepted' || q.projectId !== r.projectId)
         throw new CommerceError('QUOTE_EXPIRED');
+      // A timed-out Stripe setup retains its inventory hold. Resume that frozen attempt
+      // before a fresh stock calculation can count the checkout's own hold against it.
+      if (q.checkoutIntentId) {
+        const intent = await ctx.db.get(q.checkoutIntentId);
+        if (!intent || !['failed', 'expired'].includes(intent.status)) {
+          const previous = intent ? await ctx.db.get(intent.estimateId) : null;
+          const now = Date.now();
+          if (!intent || !previous || previous.manualQuoteVersionId !== q._id ||
+            !['created', 'session_open'].includes(intent.status) || intent.expiresAt <= now ||
+            previous.expiresAt <= now || q.expiresAt <= now)
+            throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED');
+          // Exact retries in another tab reuse a token without revoking any receipt capability.
+          const token = r.userId ? capability() : await digest({ intentId: intent._id, quoteCapability: a.guestCapability });
+          if (!r.userId) {
+            const guestCapabilityHash = await digest(token);
+            const hashes = intent.guestRetryCapabilityHashes ?? [];
+            if (!hashes.includes(guestCapabilityHash) && hashes.length >= 32)
+              throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', 'Resume the original payment link or contact support');
+            await ctx.db.patch(intent._id, {
+              guestCapabilityHash: intent.guestCapabilityHash ?? previous.guestCapabilityHash,
+              guestRetryCapabilityHashes: hashes.includes(guestCapabilityHash) ? hashes : [...hashes, guestCapabilityHash],
+            });
+            await ctx.db.patch(previous._id, { guestCapabilityHash });
+          }
+          return {
+            estimateId: previous._id,
+            ...(!r.userId ? { guestCapability: token } : {}),
+            lines: q.lines.map(l => ({ productId: l.productId, variantId: l.variantId, packs: l.packs })),
+            address: q.address!, service: q.service, acceptTotalMinor: intent.totalMinor,
+            email: r.email, expiresAt: Math.min(previous.expiresAt, intent.expiresAt, q.expiresAt),
+          };
+        }
+      }
       const out = await computeManualQuote(ctx, q);
       const token = capability(),
         now = Date.now();
@@ -476,7 +510,7 @@ export const prepareCheckout = mutation({
         .order('desc')
         .first();
       if (
-        previous &&
+        !q.checkoutIntentId && previous &&
         previous.expiresAt > now &&
         previous.sourceVersionsHash === out.sourceVersionsHash
       ) {

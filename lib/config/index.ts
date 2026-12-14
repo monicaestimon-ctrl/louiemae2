@@ -3,6 +3,7 @@ import { validModeledParcel } from '../delivery/modeledParcel';
 // status; customer paths only read `approved` records. These parsers validate a record's value
 // for its kind, so a typo can't become a live price, rate or schedule.
 import { CommerceError } from '../errors';
+import { ATTRIBUTION_WINDOW_MS } from '../attribution';
 
 export const CONFIG_KINDS = [
   'marginPolicy',
@@ -66,6 +67,19 @@ export type PricingAssumptions = {
   overheadBps: number;
   allowanceBySize: Record<'SMALL' | 'MEDIUM' | 'LARGE' | 'OVERSIZE' | 'LTL', number>;
 };
+/** Independent per-selling-unit budget; no Zuo size allowance or $10 handling default. */
+export type AshcroftPricingAssumptions = {
+  supplierCode: 'ashcroft';
+  wholesaleUnitBasis: 'selling_unit';
+  supplierPaymentReserveBps: number;
+  handlingPerSellingUnitMinor: number;
+  fixedProcessingPerSellingUnitMinor: number;
+  processingBps: number;
+  returnsBps: number;
+  overheadBps: number;
+  /** Explicit guaranteed reduction only. Zero means actual approved trade prices, not a universal 25%. */
+  fundedTradeDiscountBps: number;
+};
 export type DeliveryLadder = {
   tiersMinor: number[];
   quoteAboveMinor: number;
@@ -86,6 +100,14 @@ export type PayoutSchedule = {
   cutoffLocalTime: string;
   minimumMinor: number;
 };
+export type PayoutReadinessPolicy = {
+  /** The connected Stripe account's transfers capability must be active (Express accounts). */
+  requireStripeTransfersActive: boolean;
+  /** Off-platform (manual) payouts need an approved W-9. */
+  requireW9ForManual: boolean;
+  /** Express accounts have their tax details collected by Stripe; keep false unless the owner decides otherwise. */
+  requireTaxApprovedForAutomatic: boolean;
+};
 export type ClearingPolicy = { clearAfterDays: number };
 export type CreditPolicy = {
   awardMinor: number;
@@ -95,6 +117,15 @@ export type CreditPolicy = {
   dualReward: 'forbidden' | 'allowed';
 };
 export type EstimatePolicy = { validityMinutes: number; zipNonbinding: boolean };
+export type ReturnPolicy = {
+  windowDays: number;
+  windowBasis?: 'paid_at' | 'delivered_at';
+  restockingBps: number;
+  refundOriginalDelivery: boolean;
+  customerPaysReturnFreight: boolean;
+  damageClaimDays?: number;
+  requiresAuthorization: boolean;
+};
 export type DeliveryServicePolicy = {
   code: string;
   modes: Partial<
@@ -171,6 +202,16 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
         bad(kind, 'targetBps or blocksAutomaticSale is required');
       return o as MarginPolicy;
     }
+    case 'returnPolicy': {
+      int(kind, o.windowDays, 'windowDays');
+      if (o.windowBasis !== undefined && o.windowBasis !== 'paid_at' && o.windowBasis !== 'delivered_at')
+        bad(kind, 'windowBasis must be paid_at or delivered_at');
+      bps(kind, o.restockingBps, 'restockingBps');
+      for (const field of ['refundOriginalDelivery', 'customerPaysReturnFreight', 'requiresAuthorization'])
+        if (typeof o[field] !== 'boolean') bad(kind, `${field} must be a boolean`);
+      if (o.damageClaimDays !== undefined) int(kind, o.damageClaimDays, 'damageClaimDays');
+      return o as ReturnPolicy;
+    }
     case 'deliveryRule': {
       if (o.supplierOrderFeeMinor !== undefined)
         int(kind, o.supplierOrderFeeMinor, 'supplierOrderFeeMinor');
@@ -179,11 +220,24 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
         !['order', 'shipment'].includes(String(o.supplierFeeScope))
       )
         bad(kind, 'supplierFeeScope invalid');
+      if (o.engine === 'sum_groups' && o.display !== 'single_line_with_groups')
+        bad(kind, 'mixed sum_groups delivery rule requires display single_line_with_groups');
+      if (o.display !== undefined && o.display !== 'single_line_with_groups')
+        bad(kind, 'unsupported delivery display mode');
       return o;
     }
     case 'pricingAssumptions': {
       for (const f of ['supplierPaymentReserveBps', 'processingBps', 'returnsBps', 'overheadBps'])
         bps(kind, o[f], f);
+      if (o.supplierCode === 'ashcroft') {
+        if (o.wholesaleUnitBasis !== 'selling_unit') bad(kind, 'Ashcroft requires selling-unit assumptions');
+        for (const f of ['handlingPerSellingUnitMinor', 'fixedProcessingPerSellingUnitMinor']) int(kind, o[f], f);
+        int(kind, o.fundedTradeDiscountBps, 'fundedTradeDiscountBps', 0, 9999);
+        if (o.handlingPerPieceMinor !== undefined || o.allowanceBySize !== undefined)
+          bad(kind, 'Ashcroft cannot inherit Zuo physical-piece or size allowances');
+        return o as AshcroftPricingAssumptions;
+      }
+      if (o.supplierCode !== undefined && o.supplierCode !== 'zuo') bad(kind, 'Unknown pricing supplier');
       int(kind, o.handlingPerPieceMinor, 'handlingPerPieceMinor');
       const a = obj(kind, o.allowanceBySize);
       for (const s of ['SMALL', 'MEDIUM', 'LARGE', 'OVERSIZE', 'LTL'])
@@ -238,6 +292,10 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
       str(kind, o.tz, 'tz');
       int(kind, o.minimumMinor, 'minimumMinor');
       return o as PayoutSchedule;
+    case 'payoutReadinessPolicy':
+      for (const f of ['requireStripeTransfersActive', 'requireW9ForManual', 'requireTaxApprovedForAutomatic'])
+        if (typeof o[f] !== 'boolean') bad(kind, `${f} must be true or false`);
+      return o as PayoutReadinessPolicy;
     case 'clearingPolicy':
       int(kind, o.clearAfterDays, 'clearAfterDays', 0, 365);
       return o as ClearingPolicy;
@@ -272,13 +330,20 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
         if (!/^\d{5}$/.test(zip)) bad(kind, 'blocked destination must be a five-digit ZIP');
       return o as DeliveryControls;
     case 'carrierRule': {
-      if (o.rateBasis !== undefined && !['supplier_rate', 'modeled_parcel'].includes(String(o.rateBasis)))
+      if (o.rateBasis !== undefined && !['supplier_rate', 'modeled_parcel', 'live_fedex'].includes(String(o.rateBasis)))
         bad(kind, 'Unknown delivery rate basis');
       if (o.rateBasis === 'modeled_parcel' && !validModeledParcel(o.modeledParcel))
         bad(kind, 'A complete dated modeled-parcel table and package limits are required');
       if (o.modeledParcel !== undefined && o.rateBasis !== 'modeled_parcel')
         bad(kind, 'Parcel planning data requires an explicit modeled rate basis');
 
+      if (o.rateBasis === 'live_fedex') {
+        const fedex = obj(kind, o.fedex);
+        if (!['ACCOUNT', 'LIST'].includes(String(fedex.rateType))) bad(kind, 'FedEx rate type required');
+        const minutes = int(kind, fedex.validityMinutes, 'FedEx validity minutes', 1);
+        if (minutes > 30) bad(kind, 'FedEx rate validity cannot exceed 30 minutes');
+        if (o.ltlRatingBasis !== 'quote_only') bad(kind, 'Live parcel rates cannot authorize LTL');
+      } else if (o.fedex !== undefined) bad(kind, 'FedEx settings require live rate basis');
       const r = obj(kind, o.rule),
         ground = obj(kind, r.ground),
         ltl = obj(kind, r.ltl);
@@ -358,7 +423,9 @@ export function parseConfig(kind: ConfigKind, value: unknown): unknown {
       int(kind, o.costMapMaxDays, 'costMapMaxDays', 1, 365);
       return o as FreshnessPolicy;
     case 'attributionPolicy':
-      int(kind, o.windowMs, 'windowMs', 1);
+      if (o.windowMs !== ATTRIBUTION_WINDOW_MS || o.lastClickWins !== true || o.basketScope !== true ||
+          o.rateProtection !== 'max(protected,current)' || typeof o.consentUnknownAllowsStorage !== 'boolean')
+        bad(kind, 'Requires the implemented 30-day last-click basket policy and explicit consent setting');
       return o as AttributionPolicy;
     case 'tierPolicy':
       if (!TIME.test(String(o.dailyLocal))) bad(kind, 'dailyLocal must be HH:MM');
@@ -452,4 +519,6 @@ export type ConfigSeed = {
   value: unknown;
   note: string;
   decision?: string;
+  /** Who approved a seeded `approved` record. Defaults to the v2 specification. */
+  approvedBy?: string;
 };

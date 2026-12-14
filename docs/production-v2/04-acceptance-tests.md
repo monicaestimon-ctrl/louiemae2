@@ -27,8 +27,8 @@ Every requirement gets a test ID, an environment, a code or config revision, an 
 | ACC01 | Creator and trade memberships on one identity | Shared tier and payout beneficiary, separate permissions, no second account required | S05, S24 | convex | `convex/prgMemberships.test.ts` |
 | ACC02 | Unapproved trade access or a direct endpoint call | Trade pricing and checkout denied without leaking private data | S25 | convex | `convex/holmTradeOnly.test.ts` |
 | REF01 | HOLM Copy retail referral link | Correct published Louie Mae variant destination and a tracked retail purchase | S26, S27 | convex + ui | `convex/prgLinks.test.ts` |
-| REF02 | Last valid click, direct visit, expired click, self click | Deterministic winning eligible attribution with an exact 30-day boundary | S27 | unit + convex | `lib/attribution.test.ts` |
-| REF03 | Rate reduction, rate increase, category change | Valid protected window honored, higher eligible rate applied, earned terms immutable | S27, S29 | convex | `convex/prgAttribution.test.ts` |
+| REF02 | Last valid click, direct visit, expiry, self click, more than 200 visits, paged account association | Newest eligible attribution with deterministic ties and exact 30-day boundary; bounded scans never silently truncate; consent and account ownership preserved across association pages | S27 | unit + convex + component | `lib/programsV2.test.ts`, `convex/referralSelection.test.ts`, `contexts/__tests__/referralAssociation.test.tsx` |
+| REF03 | Rate reduction, rate increase, category change, generic/cross-product basket scope and missing history | Valid protected window honored using the recorded historical schedule/exception/category; higher eligible rate applied; earlier records immutable; incomplete history requires review | S27, S29 | convex | `convex/programsV2.test.ts` (implemented deterministic regressions; production lifecycle remains separately gated) |
 | REF04 | Tier crossing, rolling expiry and refund | Pre-purchase and new-tier timing as defined. No retroactive rewrite of earned rates. | S28 | convex | `convex/prgTiers.test.ts` |
 | LED01 | Duplicate or out-of-order paid and refund events | Exactly one obligation and correct cumulative reversals | S29 | convex | `convex/ldgCommissions.test.ts` |
 | LED02 | Partial refund, dispute won or lost | Correct pending, cleared and paid adjustments and restoration, with no duplication | S29 | convex | `convex/ldgCommissions.test.ts` |
@@ -69,3 +69,15 @@ Every requirement gets a test ID, an environment, a code or config revision, an 
 ```
 
 A row may say PASSED only when the observed result matches the expected one in the named environment. "Compiles", "deployed" or "configured" is not evidence for a behavioural test.
+
+### Commission reserve acceptance
+
+`convex/commissionReserve.test.ts` verifies current visible exceptions, protected historical schedule/category rates, exact 30-day expiry, seed approval versus nominal effective dates, future quote-expiry boundaries, millisecond replacement protection, ignored invalid visits, complete scan bounds, exception validation and category lineage. It also verifies that unrelated pricing audits cannot hide category changes. Direct and referred retail delivery call the same reserve service without a buyer/referrer parameter; trade resolution continues to reserve zero retail-referral commission. Existing earned commission records are not modified.
+## Current Zuo economics regression coverage
+
+Catalog and checkout fixtures verify that foreign or future cost records, negative or fractional expenses, inconsistent precise costs, invalid MAP amounts and unauthorized margin cohorts cannot establish sellability. Cost or commission increases withdraw an unfunded offer even with empty stored holds. Candidate prices remain useful for planning but cannot publish or enable referrals. Cross-channel price pointers cannot supersede the referenced price. Documented margin exceptions retain their approval reference. Trade and explicitly non-referral retail offers qualify without a retail commission reserve, while new referral links require fully funded published rates. These are automated fixtures, not proof of supplier evidence or production activation.
+
+
+### Ashcroft identity and cost-basis acceptance
+
+`catAshcroft.test.ts` covers read-only preview, unchanged listings, exact-source commit, idempotent retries, SKU/legacy-variant collisions, changed quantity basis, conflicting channel mappings, explicit selling-unit costs and Zuo backwards compatibility. `CatalogCostEvidence.test.tsx` verifies one wholesale charge for an Ashcroft set and no Zuo handling assumption. Catalog tests reject incompatible Zuo cost basis; mixed-order recovery tests retain independent supplier checks and reject explicit stock withdrawal. These fixtures do not establish current supplier cost, rights, MAP exemption or inventory evidence.

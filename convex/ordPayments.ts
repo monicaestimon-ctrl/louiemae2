@@ -16,6 +16,7 @@ import { convertPaidQuote } from './dlvQuoteLifecycle';
 import { paymentStockFailure, retainPaidCommitments } from './ordInventory';
 import { acceptsPlatformPayment } from '../lib/paymentMode';
 import { handleRefundUpdate, refundEventTypes } from './ordRefundFollowup';
+import { assertNoReversal, projectReversal, isBlockingReversal, reversalPayload, reversalsFor, reversalSummary } from './ordReversalEvidence';
 
 export type SessionPayload = {
   id: string;
@@ -36,10 +37,18 @@ export const receive = internalMutation({
       return false; // A different mode or connected account cannot mutate platform checkout.
     const seen = await ctx.db.query('sysPaymentEvents').withIndex('by_event', (q) => q.eq('eventId', a.eventId)).first();
     if (seen) return false;
-    const id = await ctx.db.insert('sysPaymentEvents', { provider: 'stripe', eventId: a.eventId, type: a.type, livemode: a.livemode, ...(a.account ? { account: a.account } : {}), payloadHash: a.payloadHash, payload: a.payload, receivedAt: Date.now(), status: 'received', attempts: 0 });
+    // A reversal is keyed by its payment intent so order creation can see it even when it
+    // arrives before the asynchronous checkout completion is processed.
+    const reversal = isBlockingReversal(a.type, a.payload) ? reversalPayload(a.type, a.payload) : null;
+    const id = await ctx.db.insert('sysPaymentEvents', { provider: 'stripe', eventId: a.eventId, type: a.type, livemode: a.livemode, ...(a.account ? { account: a.account } : {}), payloadHash: a.payloadHash, payload: a.payload, ...(reversal ? { paymentIntentId: reversal.paymentIntentId } : {}), receivedAt: Date.now(), status: 'received', attempts: 0 });
+    if (reversal && !refundEventTypes.has(a.type)) {
+      await projectReversal(ctx, (await ctx.db.get(id))!);
+    }
     if (refundEventTypes.has(a.type)) {
       // Invalidate stale staff proofs in the same transaction that acknowledges this event.
       await handleRefundUpdate(ctx, (await ctx.db.get(id))!);
+    }
+    if (reversal || refundEventTypes.has(a.type)) {
       await ctx.db.patch(id, { status: 'processed', attempts: 1, processedAt: Date.now() });
       return true;
     }
@@ -60,6 +69,19 @@ async function handleSession(ctx: MutationCtx, s: SessionPayload, kind: 'complet
   if (intent.status === 'paid') return 'processed'; // duplicate delivery
   const existing = await ctx.db.query('ordOrders').withIndex('by_payment', (q) => q.eq('paymentIntentId', s.payment_intent ?? '')).first();
   if (existing && s.payment_intent) return 'processed';
+  const reversals = await reversalsFor(ctx, s.payment_intent);
+  if (reversals.length) {
+    // Refunded or disputed before the order existed: never create the order, supplier tasks,
+    // commission or credit redemption. Staff reconcile it as a paid exception.
+    const prior = await ctx.db.query('ordPaidExceptions').withIndex('by_session', (q) => q.eq('stripeSessionId', s.id)).first();
+    if (prior) return 'processed';
+    const exceptionId = await ctx.db.insert('ordPaidExceptions', { intentId: intent._id, paymentIntentId: s.payment_intent!, stripeSessionId: s.id, reason: 'payment_reversed', evidence: { sessionId: s.id, amount: s.amount_total, currency: s.currency, paymentIntent: s.payment_intent, intentStatus: intent.status, reversals: reversalSummary(reversals) }, status: 'open', createdAt: Date.now() });
+    await ctx.db.patch(intent._id, { status: 'exception' });
+    await retainPaidCommitments(ctx, intent._id);
+    await openReview(ctx, 'payment_reversed_before_order', 'ordPaidExceptions', exceptionId, 'This payment was refunded or disputed before its order was created. No order or supplier work exists; verify the payment in Stripe and resolve the exception. Do not charge, refund or fulfill automatically.');
+    await bumpMetric(ctx, 'payment.exception');
+    return 'processed';
+  }
   const evidence = { sessionId: s.id, amount: s.amount_total, currency: s.currency, paymentIntent: s.payment_intent, intentStatus: intent.status };
   const mismatch = s.currency !== 'usd' || s.amount_total !== intent.totalMinor || (intent.stripeSessionId && intent.stripeSessionId !== s.id);
   const expired = intent.status !== 'session_open' || intent.expiresAt <= Date.now();
@@ -80,6 +102,8 @@ async function handleSession(ctx: MutationCtx, s: SessionPayload, kind: 'complet
 /** One transactional order/credit/attribution/tax path for verified normal or recovered payments. */
 export async function finishVerifiedOrder(ctx: MutationCtx, intent: Doc<'ordCheckoutIntents'>,
   payment: Parameters<typeof createOrderFromIntent>[2]) {
+  // Every creation path (including staff recovery) refuses a payment already reversed.
+  await assertNoReversal(ctx, payment.paymentIntentId);
   await ctx.db.patch(intent._id, { status: 'paid' });
   const orderId = await createOrderFromIntent(ctx, intent, payment);
   if (intent.creditReservationRef) await settleCredit(ctx, intent.creditReservationRef, 'redeemed', intent.creditMinor, orderId);
@@ -107,6 +131,7 @@ export const process = internalMutation({
       return;
     }
     let outcome: 'processed' | 'ignored' = 'ignored';
+    if (isBlockingReversal(ev.type, ev.payload) && !refundEventTypes.has(ev.type)) outcome = await projectReversal(ctx, ev);
     if (refundEventTypes.has(ev.type)) outcome = await handleRefundUpdate(ctx, ev);
     else if (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') outcome = await handleSession(ctx, ev.payload as SessionPayload, 'completed');
     else if (ev.type === 'checkout.session.expired' || ev.type === 'checkout.session.async_payment_failed') outcome = await handleSession(ctx, ev.payload as SessionPayload, 'expired');
@@ -130,4 +155,10 @@ export const backlog = internalQuery({
     const oldest = await ctx.db.query('sysPaymentEvents').withIndex('by_status_received', (q) => q.eq('status', 'received')).first();
     return { oldestReceivedAt: oldest?.receivedAt ?? null };
   },
+});
+
+/** Read-only check for other order-creation paths: reversal evidence stored for a payment intent. */
+export const reversalEvidence = internalQuery({
+  args: { paymentIntentId: v.string() },
+  handler: async (ctx, a) => reversalSummary(await reversalsFor(ctx, a.paymentIntentId)),
 });

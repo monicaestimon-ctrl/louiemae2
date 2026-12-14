@@ -1,4 +1,5 @@
-/* global window, document */
+import { EDITOR_ONLY_SELECTOR, editorStylesLoaded, readHolmStyles } from './holm-css.mjs';
+/* global window, document, getComputedStyle */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import axe from 'axe-core';
@@ -35,14 +36,14 @@ const output = await build({
           contents:
             path === 'convex'
               ? `export const useMutation=()=>()=>{window.writes++;throw Error('No writes allowed')}`
-              : `import{useState}from'react';import{getFunctionName}from'convex/server';const empty=[];const assets=[{productId:'fixture-chair',name:'Fixture chair',image:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',dimsCm:null}];export function useRecoverableQuery(ref){const[retry,setRetry]=useState(false);window.queries++;return window.location.search.includes('unavailable')&&!retry?{status:'unavailable',retry:()=>{window.retries++;setRetry(true)}}:{status:'ready',data:getFunctionName(ref)==='holmAssets:readiness'?assets:empty,retry:()=>{}}}`,
+              : `import{useState}from'react';import{getFunctionName}from'convex/server';const empty=[];const pricing=[{productId:'held-fixture',name:'Held fixture sofa',variant:'Tan',sku:'FIXTURE-HELD',costCents:0,retailCents:200000,tradeCents:0,projectCents:0,tradeMarginBps:null,projectMarginBps:null,afterEliteBps:null,flags:['Cost review required: new offers unavailable']}];const assets=[{productId:'fixture-chair',name:'Fixture chair',image:'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',dimsCm:null}];export function useRecoverableQuery(ref){const[retry,setRetry]=useState(false);window.queries++;return window.location.search.includes('unavailable')&&!retry?{status:'unavailable',retry:()=>{window.retries++;setRetry(true)}}:{status:'ready',data:getFunctionName(ref)==='holmAssets:readiness'?assets:getFunctionName(ref)==='holm:adminPricing'?pricing:empty,retry:()=>{}}}`,
         }));
       },
     },
   ],
 });
 const css =
-  (await readFile('trade/style.css', 'utf8')) + (await readFile('trade/admin/staff.css', 'utf8'));
+  (await readHolmStyles()) + (await readFile('trade/admin/staff.css', 'utf8'));
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', req.url === '/app.js' ? 'text/javascript' : 'text/html');
   res.end(
@@ -92,6 +93,29 @@ try {
     ]) {
       await click(tab);
       await page.waitForFunction(() => !document.querySelector('[role="status"]'));
+      if (tab === 'Pricing') {
+        await page.waitForSelector('tbody tr');
+        const cells = await page.$$eval('tbody tr:first-child td', nodes => nodes.map(n => n.textContent.trim()));
+        assert.equal(cells[2], 'Missing');
+        assert.equal(cells[4], 'Unavailable');
+        assert.equal(cells[5], 'Unavailable');
+        assert.equal(cells[6], '—');
+        assert.equal(cells[7], '—');
+        assert.match(cells[9], /Cost review required/);
+        // The exclude dialog is a shared sheet (.sheet.share.manage) that must be styled by the
+        // startup stylesheets alone: this page never loads editors.css.
+        assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false, 'editors.css leaked into the staff fixture');
+        await click('Exclude from commission');
+        await page.waitForSelector('form.sheet.share');
+        const sheet = await page.$eval('form.sheet.share', (form) => {
+          const style = getComputedStyle(form);
+          return { padding: style.padding, display: style.display, width: form.getBoundingClientRect().width };
+        });
+        assert.deepEqual({ padding: sheet.padding, display: sheet.display }, { padding: '28px', display: 'grid' }, 'exclude dialog lost its sheet styles');
+        assert.ok(sheet.width <= 560, `exclude dialog is ${sheet.width}px wide`);
+        await click('Cancel');
+        await page.waitForFunction(() => !document.querySelector('form.sheet.share'));
+      }
       if (tab === 'Asset readiness') {
         await click('Fixture chair');
         await page.waitForSelector('.rd-body');

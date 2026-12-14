@@ -1,11 +1,11 @@
 import { installOptionalFieldMonitoring } from '../lib/quality/fieldEntry';
 import { startAfterVisibleContent } from '../lib/visibleStartup';
 import { installPrivateLocationPolicy } from '../lib/privateIndexing';
-import './style.css';
+import './critical.css';
 import { loadModule, showStartupFailure } from '../lib/moduleRecovery';
 
 // Lazy photos stay clear until they have arrived, then fade in over their warm placeholder
-// (style.css, "Photos arrive gently"). Load and error don't bubble, so listen in capture.
+// (app.css, "Photos arrive gently"). Load and error don't bubble, so listen in capture.
 const arrived = (e: Event) => {
   if (e.target instanceof HTMLImageElement) e.target.dataset.lo = '';
 };

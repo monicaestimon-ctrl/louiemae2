@@ -1,11 +1,13 @@
 import { expiredWebhookRows } from './webhookExpiryMaintenance';
 import { catalogPageOptions } from '../lib/catalogPagination';
 import { v } from "convex/values";
-import { mutation, query } from "./functions";
+import { internalMutation, mutation, query } from "./functions";
 import { requireCjAdminIdentity } from "./cjAdminAccess";
 
-import type { QueryCtx } from './_generated/server';
+import type { MutationCtx, QueryCtx } from './_generated/server';
+import { internal } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
+import { backfillRetailListingCollectionsPage, RETAIL_COLLECTION_BACKFILL_PAGE_SIZE } from './retailLaunch';
 
 // Expiration alone does not make an unsaved review disposable. Use the same
 // eligibility checks for previews and execution, within the current transaction.
@@ -18,6 +20,17 @@ async function disposableImportPayloads(ctx: Pick<QueryCtx, 'db'>, payloads: Doc
             (item.status === 'imported' || item.status === 'skipped')) eligible.push(payload);
     }
     return eligible;
+}
+
+/**
+ * Clear expired model diagnostics while keeping sourceSnapshot, normalizedFacts and
+ * finalDescription. Expiry becomes 0 so a compacted row leaves the expired range and
+ * cannot block later batches (rows compacted before this fix are released too).
+ */
+async function compactAudit(ctx: Pick<MutationCtx, 'db'>, audit: Doc<'descriptionAudits'>, now: number) {
+    await ctx.db.patch(audit._id, audit.compactedAt
+        ? { debugExpiresAt: 0 }
+        : { generatedDraft: undefined, rawModelResponse: undefined, compactedAt: now, debugExpiresAt: 0 });
 }
 
 async function disposableImportJobs(ctx: Pick<QueryCtx, 'db'>, jobs: Doc<'batchImportJobs'>[]) {
@@ -169,15 +182,7 @@ export const cleanup = mutation({
 
         if (!args.dryRun) {
             for (const payload of payloads) await ctx.db.delete(payload._id);
-            for (const audit of auditsToCompact) {
-                await ctx.db.patch(audit._id, {
-                    // Supplier snapshots remain inputs to legacyEvidence recovery.
-                    // Expire model diagnostics without discarding source provenance.
-                    generatedDraft: undefined,
-                    rawModelResponse: undefined,
-                    compactedAt: now,
-                });
-            }
+            for (const audit of audits) await compactAudit(ctx, audit, now);
             for (const log of terminalLogs) await ctx.db.patch(log._id, {
                 payload: undefined,
                 // Zero means no diagnostic payload remains eligible. Preserve
@@ -234,6 +239,102 @@ export const cleanup = mutation({
                 inventoryPollRuns: pollRuns.length,
                 sourcingWorkerRuns: sourcingRuns.length,
                 aiRequestUsage: aiRequestUsage.length,
+            },
+        };
+    },
+});
+
+/** Hard cap on scheduled continuations per 6h cron run (1 initial + 10 continuations = up to 1,100 rows/table/6h). */
+export const MAX_SCHEDULED_CLEANUP_CONTINUATIONS = 10;
+
+// Kept optional in args for deploy-skew compatibility with any in-flight continuation;
+// patched rows leave the collection===undefined range so no cursor is needed.
+const retailBackfillCursorValidator = v.object({
+    afterCreationTime: v.number(),
+    skipIds: v.array(v.string()),
+});
+
+/**
+ * Scheduled bounded lifecycle cleanup across ephemeral operational tables.
+ * Deletes at most `limit` (default/max 100) expired rows per table per transaction,
+ * compacting expired model diagnostics on descriptionAudits while preserving all
+ * supplier source snapshots, unfinished batch reviews, and webhook records.
+ * Also runs one bounded page of the idempotent retail listing collection backfill
+ * (self-terminating once no unindexed published retail listings remain, including
+ * non-storefront providers marked `'none'`, adding zero cron invocations).
+ * When any table fills its batch (or held payloads / legacy listings remain),
+ * schedules a bounded continuation up to MAX_SCHEDULED_CLEANUP_CONTINUATIONS per cron run so
+ * sustained backlogs (e.g. up to 1,440/day aiRequestUsage rows) drain reliably.
+ */
+export const cleanupExpiredScheduled = internalMutation({
+    args: {
+        now: v.optional(v.number()),
+        limit: v.optional(v.number()),
+        payloadCursor: v.optional(v.string()),
+        payloadDone: v.optional(v.boolean()),
+        retailBackfillCursor: v.optional(retailBackfillCursorValidator),
+        retailBackfillDone: v.optional(v.boolean()),
+        continuationsRemaining: v.optional(v.number()),
+    },
+    handler: async (ctx, args) => {
+        const now = cleanupCutoff(args.now);
+        const limit = clampLimit(args.limit ?? 100, 100);
+        const [workerRuns, pollRuns, aiRequestUsage, payloadPage, audits] = await Promise.all([
+            ctx.db.query("cjWorkerRuns").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).take(limit),
+            ctx.db.query("cjInventoryPollRuns").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).take(limit),
+            ctx.db.query("aiRequestUsage").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).take(limit),
+            // Payloads held by an unfinished review stay in the expired range; page past them once per run.
+            args.payloadDone
+                ? Promise.resolve({ page: [] as Doc<"batchImportPayloads">[], isDone: true, continueCursor: "" })
+                : ctx.db.query("batchImportPayloads").withIndex("by_expiry", q => q.gt("expiresAt", 0).lt("expiresAt", now)).paginate({ cursor: args.payloadCursor ?? null, numItems: limit }),
+            ctx.db.query("descriptionAudits").withIndex("by_debug_expiry", q => q.gt("debugExpiresAt", 0).lt("debugExpiresAt", now)).take(limit),
+        ]);
+
+        const payloads = await disposableImportPayloads(ctx, payloadPage.page);
+        const auditsToCompact = audits.filter(audit => !audit.compactedAt);
+
+        for (const run of workerRuns) await ctx.db.delete(run._id);
+        for (const run of pollRuns) await ctx.db.delete(run._id);
+        for (const usage of aiRequestUsage) await ctx.db.delete(usage._id);
+        for (const payload of payloads) await ctx.db.delete(payload._id);
+        for (const audit of audits) await compactAudit(ctx, audit, now);
+
+        const retailBackfill = args.retailBackfillDone
+            ? { isDone: true }
+            : await backfillRetailListingCollectionsPage(ctx, {
+                  limit: RETAIL_COLLECTION_BACKFILL_PAGE_SIZE,
+              });
+
+        const remainingContinuations = Math.min(
+            Math.max(Math.floor(args.continuationsRemaining ?? MAX_SCHEDULED_CLEANUP_CONTINUATIONS), 0),
+            MAX_SCHEDULED_CLEANUP_CONTINUATIONS
+        );
+        const hasMore =
+            workerRuns.length === limit ||
+            pollRuns.length === limit ||
+            aiRequestUsage.length === limit ||
+            audits.length === limit ||
+            !payloadPage.isDone ||
+            !retailBackfill.isDone;
+        if (hasMore && remainingContinuations > 0) {
+            await ctx.scheduler.runAfter(0, internal.dataLifecycle.cleanupExpiredScheduled, {
+                now,
+                limit,
+                ...(payloadPage.isDone ? { payloadDone: true } : { payloadCursor: payloadPage.continueCursor }),
+                ...(retailBackfill.isDone ? { retailBackfillDone: true } : {}),
+                continuationsRemaining: remainingContinuations - 1,
+            });
+        }
+
+        return {
+            deleted: {
+                cjWorkerRuns: workerRuns.length,
+                cjInventoryPollRuns: pollRuns.length,
+                aiRequestUsage: aiRequestUsage.length,
+                batchImportPayloads: payloads.length,
+            },
+            compacted: {
+                descriptionAudits: auditsToCompact.length,
             },
         };
     },
