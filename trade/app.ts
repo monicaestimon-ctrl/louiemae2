@@ -3,7 +3,9 @@
 import { useRecoverableQuery } from '../contexts/useRecoverableQuery';
 import { useReferralAssociation } from '../contexts/useReferralAssociation';
 import { usePendingStudioSeed } from './pendingStudioSeed';
-import {Studio,Room,Quiz,ShareSheet} from './DesignTools';
+import { withCollageIds } from './collageIds';
+import { registerAccountSync, signOutOfHolm } from './holmSession';
+import {Studio,Room,Quiz,ShareSheet,Manage} from './DesignTools';
 import { html, MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims } from './editorShared';
 export {html} from './editorShared';
 /* eslint-disable */
@@ -1135,7 +1137,7 @@ function PinDetail({ctx}){
   const p=ctx.detailProduct;const idx=PRODUCTS.findIndex(x=>x.id===p.id);
   const [view,setView]=useState('studio');const [bd,setBd]=useState('#ECE3D5');const [scale,setScale]=useState(false);
   const [qty,setQty]=useState(p.minimum||1);const [proj,setProj]=useState(ctx.tray.active);const [zone,setZone]=useState('');
-  const [save,setSave]=useState(null);const [open,setOpen]=useState('details');
+  const [save,setSave]=useState(null);const [open,setOpen]=useState('details');const [naming,setNaming]=useState(null);
   const [simF,setSimF]=useState('tone');const [bundle,setBundle]=useState([]);const [mini,setMini]=useState(false);const [loupe,setLoupe]=useState(null);const [tilt,setTilt]=useState([0,0]);
   
   const scRef=useRef(),addRef=useRef(),stageRef=useRef();
@@ -1231,9 +1233,10 @@ function PinDetail({ctx}){
         <div className="pp-block">
           <span className="pp-lbl">Add to</span>
           <div className="g2f" style=${{gap:8}}>
-            <select className="field" aria-label="Project" value=${P.id} onChange=${e=>{if(e.target.value==='__new'){const n=prompt('Name the new project');if(n&&n.trim()){const id=ctx.createProject(n.trim());setProj(id);setZone('')}return}setProj(e.target.value);setZone('')}}>${ctx.tray.projects.map(x=>html`<option key=${x.id} value=${x.id}>${x.name}</option>`)}<option value="__new">+ New project…</option></select>
-            <select className="field" aria-label="Area" value=${Z} onChange=${e=>{if(e.target.value==='__new'){const n=prompt('Name the new area, e.g. Patio or Bar');if(n&&n.trim()){ctx.addZone(P.id,n.trim());setZone(n.trim())}return}setZone(e.target.value)}}>${P.zones.map(z=>html`<option key=${z}>${z}</option>`)}<option value="__new">+ New area…</option></select>
+            <select className="field" aria-label="Project" value=${P.id} onChange=${e=>{if(e.target.value==='__new')return setNaming('project');setProj(e.target.value);setZone('')}}>${ctx.tray.projects.map(x=>html`<option key=${x.id} value=${x.id}>${x.name}</option>`)}<option value="__new">+ New project…</option></select>
+            <select className="field" aria-label="Area" value=${Z} onChange=${e=>{if(e.target.value==='__new')return setNaming('area');setZone(e.target.value)}}>${P.zones.map(z=>html`<option key=${z}>${z}</option>`)}<option value="__new">+ New area…</option></select>
           </div>
+          ${naming&&html`<${Manage} kind="name" onClose=${()=>setNaming(null)} ...${naming==='project'?{title:'New project',label:'Project name',placeholder:'e.g. Harbor Street lobby',taken:ctx.tray.projects.map(x=>x.name),submit:n=>{setProj(ctx.createProject(n));setZone('')}}:{title:'New area in '+P.name,label:'Area name',placeholder:'e.g. Patio or Bar',taken:P.zones,submit:n=>{ctx.addZone(P.id,n);setZone(n)}}}/>`}
           <button ref=${addRef} className="btn btn-ink btn-lg pp-add" onClick=${e=>add()}>${I('tray',{width:18})} Add ${qty>1?qty+' ':''}to ${P.name}</button>
           <div className="pp-tier"><span>${tierLine(after,P.name)}</span></div>
           <div className="row pp-acts">
@@ -1464,7 +1467,7 @@ function Tray({ctx,open=true}){
   const {tray,setTrayState}=ctx;const proj=tray.projects.find(p=>p.id===tray.active);
   const [step,setStep]=useState(0);const [view,setView]=useState('staged');const [tab,setTab]=useState('tray');
   const [newP,setNewP]=useState(false);const [pn,setPn]=useState('');const [drag,setDrag]=useState(null);const [over,setOver]=useState(null);
-  const [qc,setQc]=useState(false);
+  const [qc,setQc]=useState(false);const [edit,setEdit]=useState(false);
   const [del,setDel]=useState(()=>{const d=load('del',{});return {when:'asap',date:'',recv:['white','threshold','dock'].includes(d.recv)?d.recv:'white',notes:'',teamNote:'',name:'',email:ctx.me.email||'',phone:'',business:ctx.me.businessName||'',line1:'',city:'',state:'',postal:''}});
   const [ref,setRef]=useState('');const [busy,setBusy]=useState(false);const feedback=useFormValidation();const pending=useRef(false);const stepHeading=useRef(null);const lastStep=useRef(step);useLayoutEffect(()=>{if(lastStep.current!==step){stepHeading.current?.focus();lastStep.current=step}},[step]);const tokRef=useRef(null);const requestQuote=useMutation(api.holm.requestQuote);
   // Store credit: pre-set from the Hub setting, changeable for this request.
@@ -1497,11 +1500,12 @@ function Tray({ctx,open=true}){
   const fld=(k,label,ph,type='text',auto)=>html`<div><label className="lbl" htmlFor=${'tv-'+k}>${label}</label><input id=${'tv-'+k} className="field" type=${type} autoComplete=${auto} value=${del[k]} placeholder=${ph} aria-invalid=${!!feedback.errors[k]} aria-describedby=${feedback.errors[k]?'tv-'+k+'-error':undefined} onInput=${e=>{setDel({...del,[k]:e.target.value});feedback.clear(k);feedback.clear('_form')}}/>${feedback.errors[k]&&html`<p id=${'tv-'+k+'-error'} className="delivery-error">${feedback.errors[k]}</p>`}</div>`;
   const strip=items.flatMap(i=>Array.from({length:Math.min(i.qty,3)},(_,k)=>({...i,k})));const stripCm=strip.reduce((s,i)=>s+(i.p.dimsCm?.w??i.p.widthCm??100)+30,0);
   return html`<${Modal} open=${open} label="Project tray" onClose=${()=>ctx.setTray(false)}><div className="tray-scrim" onClick=${()=>ctx.setTray(false)}></div>
-  ${qc&&html`<${QuoteComposer} ctx=${ctx} onClose=${()=>setQc(false)}/>`}
+  ${qc&&html`<${QuoteComposer} ctx=${ctx} onClose=${()=>setQc(false)}/>`}${edit&&html`<${Manage} key=${proj.id} kind="project" ctx=${ctx} id=${proj.id} onClose=${()=>setEdit(false)}/>`}
   <section className="tv">
     <header className="tv-head">
       <div className="row" style=${{justifyContent:'space-between'}}>
         <h2 ref=${stepHeading} tabIndex="-1">Project tray · ${STEPS[step]}</h2>
+        <span style=${{flex:1}}></span><button className="btn btn-line btn-sm manage-trigger" disabled=${busy} onClick=${()=>setEdit(true)}>Edit project</button>
         <button className="ib" aria-label="Close tray" onClick=${()=>ctx.setTray(false)}>${I('x')}</button>
       </div>
       <div className="ptabs" role="group" aria-label="Projects">${tray.projects.map(p=>html`<button key=${p.id} disabled=${busy} aria-pressed=${p.id===tray.active} className=${p.id===tray.active?'on':''} onClick=${()=>setTrayState(t=>({...t,active:p.id}))}>${p.name} <span className="mono ix-dim">${p.items.reduce((s,i)=>s+i.qty,0)}</span></button>`)}
@@ -1657,7 +1661,7 @@ function Inspo({ctx}){
       ctx.addInspo([{...item,src:p.src,title:p.title.slice(0,60),source:'pinterest',link:p.link,author:p.author}]);setPinUrl('');ctx.toast('Pin added to My Inspo')}
     catch(e){ctx.toast(errText(e))}setPinBusy(false)};
   const add=async files=>{const fs=[...files].filter(x=>x.type.startsWith('image/'));if(!fs.length)return;setBusy(true);const out=[];
-    for(const x of fs){try{const item=await fileToInspo(x);if(ctx.me.signedIn){const id=await uploadBlob(uploadUrl,await dataUrlBlob(item.src));item.src=await urlOf({fileId:id})}out.push(item)}catch(e){}}
+    for(const x of fs){try{const item=await fileToInspo(x);if(ctx.me.signedIn){const id=await uploadBlob(uploadUrl,await dataUrlBlob(item.src));const u=await urlOf({fileId:id});if(!u)throw 0;item.src=u}out.push(item)}catch(e){}}
     ctx.addInspo(out);setBusy(false);ctx.toast(out.length?`${out.length} image${out.length===1?'':'s'} added to My Inspo`:'Those files could not be added')};
   useEffect(()=>{const h=e=>{const fs=[...(e.clipboardData?.files||[])];if(fs.length){e.preventDefault();add(fs);return}
     const t=e.clipboardData?.getData('text')||'';if(/(pinterest\.[a-z.]+\/pin\/|pin\.it\/)/i.test(t)&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName||'')){e.preventDefault();addPin(t)}};
@@ -1747,14 +1751,15 @@ function BoardDetail({ctx}){
   const savedCatalog=useProjectCatalog(b?.pins||[],BY_ID);
   const productFor=identity=>resolveProjectProduct(identity,savedCatalog.products)||displayProduct(new Map(),identity.pid);
   ctx={...ctx,savedProducts:savedCatalog.products};
-  const [tab,setTab]=useState('pins');const [secF,setSecF]=useState('all');const [org,setOrg]=useState(false);const [picked,setPicked]=useState([]);const [ns,setNs]=useState('');const [adding,setAdding]=useState(false);const [mat,setMat]=useState('all');const [share,setShare]=useState(false);
+  const [tab,setTab]=useState('pins');const [secF,setSecF]=useState('all');const [org,setOrg]=useState(false);const [picked,setPicked]=useState([]);const [ns,setNs]=useState('');const [adding,setAdding]=useState(false);const [mat,setMat]=useState('all');const [share,setShare]=useState(false);const [edit,setEdit]=useState(false);
   if(!b)return html`<main className="wrap"><h1>Board unavailable</h1><p>This board no longer exists.</p><button className="btn btn-line" onClick=${()=>ctx.go('boards')}>Back to boards</button></main>`;
-  const pins=b.pins.filter(p=>secF==='all'||p.sec===secF).map(identity=>({identity,key:projectItemKey(identity),p:productFor(identity)})).filter(row=>mat==='all'||row.p.mat===mat);
+  const unsectioned=b.pins.filter(p=>!p.sec).length;
+  const pins=b.pins.filter(p=>secF==='all'||(p.sec||'')===secF).map(identity=>({identity,key:projectItemKey(identity),p:productFor(identity)})).filter(row=>mat==='all'||row.p.mat===mat);
   const unavailable=b.pins.some(identity=>!productFor(identity).lid);
   return html`<main className="wrap">
     <div className="ph-head" style=${{alignItems:'flex-start'}}><div><button className="btn btn-line btn-sm" onClick=${()=>ctx.go('boards')}>${I('back',{width:15})} Boards</button>
       <h1 style=${{marginTop:18}}>${b.title}</h1><p className="mute" style=${{marginTop:8}}>${b.pins.length} pins · ${b.sections.length} sections${b.secret?' · Secret board':''}</p></div>
-      <div className="row" style=${{flexWrap:'wrap'}}><button className="btn btn-line" onClick=${()=>ctx.toStudio(b.pins.slice(0,6).map(x=>({pid:x.pid,lid:x.lid,vid:x.vid})),b.title)}>${I('brush',{width:16})} Open in Studio</button><button className="btn btn-cog" onClick=${()=>setShare(true)}>${I('share',{width:16})} Share</button></div></div>
+      <div className="row" style=${{flexWrap:'wrap'}}><button className="btn btn-line" onClick=${()=>ctx.toStudio(b.pins.slice(0,6).map(x=>({pid:x.pid,lid:x.lid,vid:x.vid})),b.title)}>${I('brush',{width:16})} Open in Studio</button><button className="btn btn-line manage-trigger" onClick=${()=>setEdit(true)}>Edit board</button><button className="btn btn-cog" onClick=${()=>setShare(true)}>${I('share',{width:16})} Share</button></div></div>
     ${[...savedCatalog.states.values()].some(row=>row.status!=='resolved')&&html`<div role="status" className="note">${savedCatalog.pending?'Checking saved products.':savedCatalog.preparing?'Saved products need verification.':savedCatalog.failed?'Saved products could not be checked. Reload to try again.':'Some saved products are unavailable or have conflicting identities.'} Your pins are preserved; unavailable pieces cannot be added to a project.</div>`}
     <div className="row" style=${{justifyContent:'space-between',flexWrap:'wrap',borderBottom:'1px solid var(--line)'}}>
       <div className="tabs left" style=${{margin:0}}>${[['pins','Pins'],['shop','Shop'],['organize','Organize']].map(([k,l])=>html`<button key=${k} className=${tab===k?'on':''} onClick=${()=>{setTab(k);setOrg(k==='organize');setPicked([])}}>${l}</button>`)}</div>
@@ -1762,6 +1767,7 @@ function BoardDetail({ctx}){
     ${tab!=='shop'&&html`<div className="filters" style=${{border:0,paddingTop:16}}>
       <button className=${'chip'+(secF==='all'?' on':'')} onClick=${()=>setSecF('all')}>All sections</button>
       ${b.sections.map(s=>html`<button key=${s} className=${'chip'+(secF===s?' on':'')} onClick=${()=>setSecF(s)}>${s} <span className="mono">${b.pins.filter(p=>p.sec===s).length}</span></button>`)}
+      ${unsectioned>0&&html`<button className=${'chip manage-trigger'+(secF===''?' on':'')} aria-pressed=${secF===''} onClick=${()=>setSecF('')}>No section <span className="mono">${unsectioned}</span></button>`}
       ${adding?html`<form className="row" onSubmit=${e=>{e.preventDefault();if(!ns.trim())return;ctx.updateBoard(b.id,x=>({...x,sections:[...x.sections,ns.trim()]}));setNs('');setAdding(false)}}><input className="field" style=${{height:34,width:170}} autoFocus placeholder="Section name" aria-label="Section name" value=${ns} onInput=${e=>setNs(e.target.value)}/><button className="btn btn-ink btn-sm">Add</button></form>`:html`<button className="chip" onClick=${()=>setAdding(true)}>${I('plus',{width:14})} Section</button>`}
       <span className="sep"></span>
       ${[['all','Any material'],...Object.entries(MAT)].map(([k,l])=>html`<button key=${k} className=${'chip'+(mat===k?' on':'')} onClick=${()=>setMat(k)}>${l}</button>`)}
@@ -1774,6 +1780,7 @@ function BoardDetail({ctx}){
       <div className="panel" style=${{alignSelf:'start',display:'grid',gap:12}}><h3>Shop the board</h3><div className="sumrow"><span>${b.pins.length} pieces</span><span>${unavailable?'Review saved items':fmt(b.pins.reduce((s,x)=>{const p=productFor(x);return s+pr(p,ctx.mode)*p.minimum},0))}</span></div><button className="btn btn-ink" disabled=${unavailable} onClick=${()=>{if(unavailable)return;b.pins.forEach(x=>{const p=productFor(x);ctx.addToTray(x.pid,p.minimum,null,true,p)});ctx.toast(`${b.pins.length} pieces added to ${ctx.activeProject.name}`,{label:'Open tray',fn:()=>ctx.setTray(true)})}}>Add all to tray</button><p className="help">Shared in shoppable mode, this tab is what your client sees, with your partner link attached.</p></div>
     </div>`:html`<div className=${org?'wall organize':'wall'}>${pins.map(({p,key})=>org?html`<button key=${key} className="pin" onClick=${()=>setPicked(picked.includes(key)?picked.filter(x=>x!==key):[...picked,key])} aria-pressed=${picked.includes(key)}><div className="pin-img" style=${{outline:picked.includes(key)?'3px solid var(--cognac)':'none',outlineOffset:2}}><img src=${p.img} alt=${p.name} style=${{aspectRatio:p.ar,opacity:picked.includes(key)?.75:1}}/>${picked.includes(key)&&html`<span className="oos" style=${{left:'auto',right:10,top:10,bottom:'auto',background:'var(--cognac)',color:'#fff'}}>Selected</span>`}</div><div className="pin-meta"><b>${p.name}</b></div></button>`:html`<${PinCard} key=${key} p=${p} ctx=${ctx}/>`)}</div>`}
     ${share&&html`<${ShareSheet} ctx=${ctx} title=${b.title} doc=${pinsDoc(b.title,b.pins)} selections=${b.pins} ids=${b.pins.map(x=>x.pid)} boardKey=${'pins-'+b.id} onClose=${()=>setShare(false)}/>`}
+    ${edit&&html`<${Manage} key=${b.id} kind="board" ctx=${ctx} id=${b.id} onClose=${()=>{setEdit(false);setSecF('all')}}/>`}
   </main>`;
 }
 
@@ -2044,11 +2051,9 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const [boards,setBoards]=useState(()=>load('boards',BOARD_SEED));
   const [tray,setTrayState]=useState(()=>{const t=load('tray',TRAY_SEED);const projects=(t.projects||[]).map(p=>({...p,items:(p.items||[])}));return projects.length?{...t,later:(t.later||[]),projects,active:projects.some(p=>p.id===t.active)?t.active:projects[0].id}:TRAY_SEED});
   // Collages saved before they carried ids get one as they load, so autosave updates them in place.
-  const withIds=cs=>cs.map(c=>c.id?c:{...c,id:uid()});
-  const [collages,setCollages]=useState(()=>withIds(load('collages',[])));
+  const [collages,setCollages]=useState(()=>withCollageIds(load('collages',[])));
   const [likes,setLikes]=useState([]);const [recent,setRecent]=useState([]);
   const [inspo,setInspo]=useState(()=>load('inspo',INSPO_SEED));const [roomWall,setRoomWall]=useState(null);
-  useEffect(()=>store('inspo',inspo),[inspo]);
   const [pin,setPin]=useState(null);const [pinIdentity,setPinIdentity]=useState(null);const [pinReturnsToTray,setPinReturnsToTray]=useState(false);const [trayOpen,setTray]=useState(false);
   usePrivateIndexing(!!me.signedIn || trayOpen);
   const [menu,setMenu]=useState(false);const [toastS,setToastS]=useState(null);
@@ -2058,25 +2063,16 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   // a visit through a partner link (?ref=CODE&ch=channel)
   const recordClick=useMutation(api.holmPartners.recordClick);
   useEffect(()=>{if(!/^#?admin/.test(location.hash))captureRefFromUrl(recordClick,getRoute())},[]);
-  // projects, boards, collages and inspiration follow the account
-  const remote=useQuery(api.holmSync.load,me.signedIn?{}:'skip');const saveState=useMutation(api.holmSync.save);const synced=useRef(false);
-  useEffect(()=>{if(!me.signedIn)synced.current=false},[me.signedIn]);
-  useEffect(()=>{if(!me.signedIn||!remote||synced.current)return;synced.current=true;
-    const push=(key,value)=>saveState({key,value}).catch(()=>{});
-    // the account wins on matching ids; work from this device that the account doesn't have is kept
-    const localProjects=tray.projects.filter(p=>p.items.length&&!(remote.tray?.projects||[]).some(r=>r.id===p.id));
-    if(remote.tray?.projects?.length){const projects=[...remote.tray.projects.map(p=>({...p,items:(p.items||[])})),...localProjects];const merged={...remote.tray,later:(remote.tray.later||[]),projects,active:projects.some(p=>p.id===remote.tray.active)?remote.tray.active:projects[0].id};setTrayState(merged);if(localProjects.length)push('tray',merged)}
-    else if(tray.projects.some(p=>p.items.length))push('tray',tray);
-    const remoteBoards=Array.isArray(remote.boards)?remote.boards:[];
-    const localBoards=boards.filter(b=>b.pins.length&&!remoteBoards.some(r=>r.id===b.id));
-    if(remoteBoards.length){const merged=[...remoteBoards,...localBoards];setBoards(merged);if(localBoards.length)push('boards',merged)}
-    else if(localBoards.length)push('boards',boards);
-    if(Array.isArray(remote.collages))setCollages(withIds(remote.collages));
-    if(Array.isArray(remote.inspo))setInspo(l=>[...remote.inspo,...l.filter(x=>!/^https?:/.test(x.src)&&!remote.inspo.some(y=>y.id===x.id))]);
-    if(!Array.isArray(remote.collages)&&collages.length)push('collages',collages.map(c=>({...c,bg:c.bg?.img?.startsWith('data:')?{color:'#EFE6D8'}:c.bg,els:c.els.filter(e=>!String(e.src||'').startsWith('data:'))})));
-  },[me.signedIn,remote]);
-  const syncSave=(key,value)=>{if(!me.signedIn||!synced.current)return;const t=setTimeout(()=>saveState({key,value}).catch(()=>{}),1500);return()=>clearTimeout(t)};
-  useEffect(()=>store('space',space),[space]);useEffect(()=>syncSave('tray',tray),[tray,me.signedIn]);useEffect(()=>syncSave('boards',boards),[boards,me.signedIn]);useEffect(()=>syncSave('collages',collages.map(c=>({...c,bg:c.bg?.img?.startsWith('data:')?{color:'#EFE6D8'}:c.bg,els:c.els.filter(e=>!String(e.src||'').startsWith('data:'))}))),[collages,me.signedIn]);useEffect(()=>syncSave('inspo',inspo.filter(x=>/^https?:/.test(x.src))),[inspo,me.signedIn]);useEffect(()=>store('mode',modePref),[modePref]);useEffect(()=>store('boards',boards),[boards]);useEffect(()=>store('tray',tray),[tray]);useEffect(()=>store('collages',collages),[collages]);
+  // projects, boards, collages and inspiration follow the account: holmCloudSync loads after sign-in, merges edits from other tabs and devices, and reports failed saves
+  const remote=useQuery(api.holmSync.load,me.signedIn?{}:'skip');const saveState=useMutation(api.holmSync.save);
+  // A sync that fails to load resolves to null and shows the Retry banner; Retry loads it again.
+  const [syncIssue,setSyncIssue]=useState(null);const [syncTry,setSyncTry]=useState(0);const sync=useRef(null);const live=useRef({});live.current={tray,boards,collages,inspo};
+  const stopSync=()=>{sync.current?.then(s=>s?.stop());sync.current=null};
+  useEffect(()=>{const off=registerAccountSync({drain:()=>sync.current?.then(s=>s?.drain()),stop:stopSync});return()=>{off();stopSync()}},[]);
+  useEffect(()=>{if(!me.signedIn){stopSync();setSyncIssue(null);return}if(!remote)return;const setters={tray:setTrayState,boards:setBoards,collages:setCollages,inspo:setInspo};if(!sync.current){const q=import('./holmCloudSync').then(m=>m.createCloudSync({save:saveState,read:k=>live.current[k],write:(k,v)=>{live.current={...live.current,[k]:v};setters[k](v)},issue:setSyncIssue}),()=>{if(sync.current===q){sync.current=null;setSyncIssue({key:'tray',kind:'failed'})}return null});sync.current=q}const p=sync.current;p.then(s=>{if(s&&sync.current===p)s.remote(remote)})},[me.signedIn,remote,syncTry]);
+  // each account value is stored on this device, then reported to the sync with whether that worked (a stopped sync ignores it)
+  const keep=(k,v)=>useEffect(()=>{const kept=store(k,v);sync.current?.then(s=>s?.changed(k,kept))},[v]);
+  useEffect(()=>{store('space',space)},[space]);useEffect(()=>{store('mode',modePref)},[modePref]);keep('boards',boards);keep('tray',tray);keep('collages',collages);keep('inspo',inspo);
   const go=r=>{setPinReturnsToTray(false);if(getRoute()===r){scrollTo({top:0,behavior:'smooth'});setPin(null)}else location.hash=r};
   const toast=(msg,action)=>setToastS({msg,action,k:Date.now()});
   const activeProject=tray.projects.find(p=>p.id===tray.active);
@@ -2093,6 +2089,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const saveTo=(pid,bid,quiet,verifiedProduct)=>{const selected=verifiedProduct?.id===pid?verifiedProduct:detailProduct?.id===pid?detailProduct:BY_ID.get(pid);if(!selected?.lid||!selected?.vid){toast('This product needs review before it can be saved.');return}setBoards(bs=>bs.map(b=>b.id===bid?{...b,t:Date.now(),pins:b.pins.some(x=>sameProjectSelection(x,{pid,lid:selected.lid,vid:selected.vid}))?b.pins:[{pid,lid:selected.lid,vid:selected.vid,sec:b.sections[0]||''},...b.pins]}:b).sort((a,b)=>b.t-a.t));if(!quiet){const b=boards.find(x=>x.id===bid);toast(`Saved to ${b?b.title:'board'}`,{label:'View',fn:()=>{setBoard(bid);go('board')}})}};
   const createBoard=(title,pid,secret=false,verifiedProduct)=>{const selected=pid?(verifiedProduct?.id===pid?verifiedProduct:detailProduct?.id===pid?detailProduct:BY_ID.get(pid)):null;if(pid&&(!selected?.lid||!selected?.vid)){toast('This product needs review before it can be saved.');return null}const id='b'+uid();setBoards(bs=>[{id,title,secret,collab:0,sections:[],pins:pid?[{pid,lid:selected.lid,vid:selected.vid,sec:''}]:[],t:Date.now()},...bs]);if(pid)toast('Saved to '+title);return id};
   const updateBoard=(id,fn)=>setBoards(bs=>bs.map(b=>b.id===id?fn(b):b));
+  const unsaveFrom=(identity,bid,quiet)=>{const b=boards.find(x=>x.id===bid);const i=b?b.pins.findIndex(x=>sameProjectSelection(x,identity)):-1;if(i<0)return;const pin=b.pins[i];updateBoard(bid,x=>({...x,pins:x.pins.filter(y=>!sameProjectSelection(y,identity))}));const undo=()=>updateBoard(bid,x=>x.pins.some(y=>sameProjectSelection(y,identity))?x:{...x,pins:[...x.pins.slice(0,i),{...pin,sec:x.sections.includes(pin.sec)?pin.sec:''},...x.pins.slice(i)]});if(!quiet)toast('Removed from '+b.title,{label:'Undo',fn:undo});return undo};
   const imageSearch=f=>{const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=c.height=48;const g=c.getContext('2d');g.drawImage(img,0,0,48,48);const d=g.getImageData(0,0,48,48).data;const buckets={};for(let i=0;i<d.length;i+=4){const k=[d[i]>>5,d[i+1]>>5,d[i+2]>>5].join();(buckets[k]=buckets[k]||{n:0,r:0,g:0,b:0});const B=buckets[k];B.n++;B.r+=d[i];B.g+=d[i+1];B.b+=d[i+2]}
     const pal=Object.values(buckets).sort((a,b)=>b.n-a.n).slice(0,5).map(B=>rgb2hex(B.r/B.n,B.g/B.n,B.b/B.n));setImgQ({src:r.result,pal});setQuery('');go('discover')};img.src=r.result};r.readAsDataURL(f)};
   const toStudio=(ids,title)=>{setStudioSeed({ids,title:title||'New collage'});setNonce(n=>n+1);setPin(null);go('studio')};
@@ -2101,8 +2098,8 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const createProject=name=>{const id=uid();setTrayState(t=>({...t,projects:[...t.projects,{id,name,target:20,zones:['Main room'],items:[]}]}));toast(`Project "${name}" created`);return id};
   const addZone=(pid,z)=>setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===pid&&!p.zones.includes(z)?{...p,zones:[...p.zones,z]}:p)}));
   const inspoCtx={inspo,addInspo:items=>setInspo(l=>[...items,...l]),removeInspo:id=>setInspo(l=>l.filter(x=>x.id!==id)),updateInspo:(id,o)=>setInspo(l=>l.map(x=>x.id===id?{...x,...o}:x)),roomWall,setRoomWall,inspoToStudio:(x,ids=[])=>{setStudioSeed({inspo:x,ids,title:x.title});setNonce(n=>n+1);go('studio')}};
-  const signInThen=r=>{setAfterSignIn(r);try{sessionStorage.setItem('hol:after',r)}catch{}go('welcome')};const signOut=async()=>{await authSignOut();synced.current=false;['tray','boards','collages','inspo'].forEach(k=>{try{localStorage.removeItem('hol:'+k)}catch(e){}});setTrayState(TRAY_SEED);setBoards(BOARD_SEED);setCollages([]);setInspo(INSPO_SEED);toast('Signed out');go('home')};
-  const ctx={...inspoCtx,catalogComplete,serverDiscovery,requestCatalog:onCatalogIntent,detailProduct,projectCatalog,projectReview,me,afterSignIn,signInThen,signOut,route,go,space,setSpace,mode,setMode,boards,saveTo,createBoard,updateBoard,tray,setTrayState,activeProject,trayCount,addToTray,setTray,setMenu,pin,openPin,recent,createProject,addZone,addToProject,toggleLike:id=>setLikes(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]),likes,toast,query,setQuery,imgQ,setImgQ,imageSearch,studioSeed,setStudioSeed,roomSeed,setRoomSeed,toStudio,board,setBoard,trend,setTrend,collages,saveCollage:(c,quiet)=>{setCollages(cs=>[c,...cs.filter(x=>c.id?x.id!==c.id:x.title!==c.title)]);if(!quiet)toast('Collage saved',{label:'View',fn:()=>go('boards')})},setTarget:n=>{setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===t.active?{...p,target:n}:p)}));toast(`Seat target for ${activeProject.name} set to ${n}`,{label:'Open tray',fn:()=>setTray(true)})}};
+  const signInThen=r=>{setAfterSignIn(r);try{sessionStorage.setItem('hol:after',r)}catch{}go('welcome')};const signOut=()=>signOutOfHolm(authSignOut,()=>{setTrayState(TRAY_SEED);setBoards(BOARD_SEED);setCollages([]);setInspo(INSPO_SEED);toast('Signed out');go('home')});
+  const ctx={...inspoCtx,catalogComplete,serverDiscovery,requestCatalog:onCatalogIntent,detailProduct,projectCatalog,projectReview,me,afterSignIn,signInThen,signOut,route,go,space,setSpace,mode,setMode,boards,setBoards,saveTo,createBoard,updateBoard,unsaveFrom,tray,setTrayState,activeProject,trayCount,addToTray,setTray,setMenu,pin,openPin,recent,createProject,addZone,addToProject,toggleLike:id=>setLikes(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]),likes,toast,query,setQuery,imgQ,setImgQ,imageSearch,studioSeed,setStudioSeed,roomSeed,setRoomSeed,toStudio,board,setBoard,trend,setTrend,collages,saveCollage:(c,quiet)=>{setCollages(cs=>[c,...cs.filter(x=>x.id?x.id!==c.id:x.title!==c.title)]);if(!quiet)toast('Collage saved',{label:'View',fn:()=>go('boards')})},syncCollagePhoto:(id,src,url)=>setCollages(cs=>cs.map(c=>c.id===id&&c.bg?.img===src?{...c,bg:{...c.bg,img:url}}:c)),setTarget:n=>{setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===t.active?{...p,target:n}:p)}));toast(`Seat target for ${activeProject.name} set to ${n}`,{label:'Open tray',fn:()=>setTray(true)})}};
   const pages={inspo:Inspo,home:Home,discover:Discover,trend:Trend,studio:Studio,room:Room,boards:Boards,board:BoardDetail,profile:Profile,hub:Hub,trade:Trade,quiz:Quiz,account:Account,welcome:Welcome,admin:AdminPage,sourcing:Sourcing,'partner-terms':PartnerTerms};
   const Page=pages[route]||Home;
   // Keep persistence hooks alive while entry screens own the UI. Studio cleanup
@@ -2119,6 +2116,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
     ${(trayOpen||pinReturnsToTray)&&html`<${Tray} ctx=${ctx} open=${trayOpen}/>`}
     ${menu&&html`<${IndexMenu} ctx=${ctx}/>`}
     <${Toast} t=${toastS} onClose=${()=>setToastS(null)}/>
+    ${syncIssue&&html`<div className="toast sync-alert" role="alert"><span>${syncIssue.kind==='tooLarge'?`Your ${{tray:'projects',boards:'boards',collages:'collages',inspo:'inspiration images'}[syncIssue.key]} are over the 800 KB account limit, so recent changes are only on this device. Remove uploaded photos or older items, then retry.`:'Could not save changes to your account.'}</span><button onClick=${()=>{if(sync.current)sync.current.then(s=>s?.retry());else{setSyncIssue(null);setSyncTry(n=>n+1)}}}>Retry</button></div>`}
   <//>`;
 }
 

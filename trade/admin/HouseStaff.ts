@@ -4,6 +4,7 @@ import htm from 'htm';
 import { useMutation } from 'convex/react';
 import { useRecoverableQuery } from '../../contexts/useRecoverableQuery';
 import { StaffQueryState } from './StaffQueryState';
+import { Modal } from '../../components/Modal';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import type { Id } from '../../convex/_generated/dataModel';
 import { api } from '../../convex/_generated/api';
@@ -676,13 +677,70 @@ function PricingAdmin({ ctx }: { ctx: StaffContext }) {
   const rows = query.data;
   const [only, setOnly] = useState(true);
   const exclude = useMutation(api.holmAdmin.addExclusion);
+  const [excluding, setExcluding] = useState<Pricing | null>(null);
+  const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState('');
   const excludePiece = (r: Pricing) => {
-    const reason = prompt(`Exclude ${r.name} from partner commission? Give a reason:`);
-    if (reason && reason.trim())
-      exclude({ kind: 'product', value: r.productId, reason })
-        .then(() => ctx.toast(`${r.name} excluded from commission`))
-        .catch((e) => ctx.toast(errText(e)));
+    setReason('');
+    setReasonError('');
+    setExcluding(r);
   };
+  const confirmExclude = (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    const why = reason.trim();
+    if (!excluding) return;
+    if (!why) {
+      setReasonError('Give a reason for the exclusion.');
+      return;
+    }
+    const r = excluding;
+    setExcluding(null);
+    exclude({ kind: 'product', value: r.productId, reason: why })
+      .then(() => ctx.toast(`${r.name} excluded from commission`))
+      .catch((e) => ctx.toast(errText(e)));
+  };
+  const excludeDialog = excluding
+    ? html`<${Modal}
+        open=${true}
+        label="Exclude from commission"
+        onClose=${() => setExcluding(null)}
+        initialFocus="#exclude-reason"
+      >
+        <div
+          className="scrim"
+          onClick=${(e: { target: unknown; currentTarget: unknown }) =>
+            e.target === e.currentTarget && setExcluding(null)}
+        >
+          <form className="sheet share manage" noValidate onSubmit=${confirmExclude}>
+            <h2 className="manage-h">Exclude ${excluding.name} from partner commission?</h2>
+            <div>
+              <label className="lbl" htmlFor="exclude-reason">Reason</label>
+              <input
+                id="exclude-reason"
+                className="field"
+                value=${reason}
+                maxLength=${300}
+                aria-invalid=${!!reasonError}
+                aria-describedby=${reasonError ? 'exclude-reason-error' : undefined}
+                onChange=${(e: ValueEvent) => {
+                  setReason(e.target.value);
+                  setReasonError('');
+                }}
+              />
+              ${reasonError &&
+              html`<p id="exclude-reason-error" className="manage-err">${reasonError}</p>`}
+            </div>
+            <div className="row manage-acts">
+              <span className="manage-gap"></span>
+              <button type="button" className="btn btn-line" onClick=${() => setExcluding(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-ink">Exclude</button>
+            </div>
+          </form>
+        </div>
+      <//>`
+    : null;
   if (rows === undefined) return html`<${StaffQueryState} query=${query} />`;
   const flagged = rows.filter((r) => r.flags.length);
   const list = only ? flagged : rows;
@@ -804,6 +862,7 @@ function PricingAdmin({ ctx }: { ctx: StaffContext }) {
           <h3>Nothing flagged</h3>
           <p>Every piece keeps the full trade discount above the margin floor.</p>
         </div>`}
+    ${excludeDialog}
   </div>`;
 }
 

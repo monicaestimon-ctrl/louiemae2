@@ -414,6 +414,9 @@ export const holmTables = {
     key: v.string(),
     value: v.any(),
     updatedAt: v.number(),
+    // Added for conflict-safe sync. Rows written before it have neither field and read as version 0.
+    version: v.optional(v.number()),
+    tombstones: v.optional(v.array(v.object({ id: v.string(), at: v.number() }))),
   }).index('by_user_key', ['userId', 'key']),
 
   holmClientQuotes: defineTable({

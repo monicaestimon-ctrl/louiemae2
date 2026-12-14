@@ -88,7 +88,9 @@ const COMMUNITY = [];
 
 const load=(k,d)=>{try{const v=localStorage.getItem('hol:'+k);return v?JSON.parse(v):d}catch(e){return d}};
 
-const store=(k,v)=>{try{localStorage.setItem('hol:'+k,JSON.stringify(v))}catch(e){}};
+// Returns false when the value could not be kept (storage full, say). Call it inside braces in an
+// effect: an effect's return value is taken as its cleanup.
+const store=(k,v)=>{try{localStorage.setItem('hol:'+k,JSON.stringify(v));return true}catch(e){return false}};
 
 const hex2rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 
@@ -164,6 +166,7 @@ function SaveMenu({ctx,product,onDone,returnFocus,align='right'}){
   return html`<${SaveBoardMenu} boards=${ctx.boards} catalog=${BY_ID} product=${product}
     onSave=${(selected,boardId)=>ctx.saveTo(selected.id,boardId,false,selected)}
     onCreate=${(title,selected)=>ctx.createBoard(title,selected.id,false,selected)}
+    onUnsave=${ctx.unsaveFrom&&((selected,boardId)=>ctx.unsaveFrom({pid:selected.id,lid:selected.lid,vid:selected.vid},boardId,true))}
     onClose=${onDone} returnFocus=${returnFocus} align=${align}/>`;
 }
 

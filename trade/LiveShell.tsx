@@ -87,7 +87,7 @@ function CatalogShell({ me, suspended = false }: { me: FunctionReturnType<typeof
     return shell ? null : <main className="holm-boot" aria-busy="true"><p role="status">Opening House of Louie Mae…</p></main>;
   }
   return <>{empty && <Recovery empty retry={() => window.location.reload()} />}
-    <div hidden={empty} inert={empty}><ModalSuspensionContext.Provider value={empty || suspended}>{hasContent && <CatalogApp suspended={suspended} serverDiscovery={serverDiscovery} key={me?.signedIn && me.verified ? 'trade' : 'retail'} catalogComplete={status === 'Exhausted'} onCatalogIntent={catalogDemand.request} />}</ModalSuspensionContext.Provider></div></>;
+    <div hidden={empty} inert={empty}><ModalSuspensionContext.Provider value={empty || suspended}>{hasContent && <CatalogApp suspended={suspended} serverDiscovery={serverDiscovery} key={me?.signedIn ? `${me.email}:${me.verified ? 'trade' : 'retail'}` : 'retail'} catalogComplete={status === 'Exhausted'} onCatalogIntent={catalogDemand.request} />}</ModalSuspensionContext.Provider></div></>;
 }
 
 /** Resolve account access before starting a viewer-specific catalog subscription. */

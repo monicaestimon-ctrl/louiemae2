@@ -8,6 +8,7 @@ vi.mock('@convex-dev/auth/react',()=>({useAuthActions:()=>({signOut:mocks.signOu
 vi.mock('convex/react',()=>({useMutation:()=>mocks.ensure,useQuery:(ref:Parameters<typeof getFunctionName>[0],args:unknown)=>{mocks.queries(getFunctionName(ref),args);return getFunctionName(ref)==='holm:signInOptions'?{google:true}:null}}));
 vi.mock('./app',()=>({Hub:({ctx}:{ctx:{go:(route:string)=>void;toast:(message:string)=>void}})=><main><h1>Independent hub fixture</h1><button onClick={()=>ctx.go('welcome')}>Hub sign in</button><button onClick={()=>ctx.toast('Copied')}>Copy fixture</button></main>}));
 import { AccountEntry } from './AccountEntry';
+import { registerAccountSync } from './holmSession';
 const member:ComponentProps<typeof AccountEntry>['me']={signedIn:true,email:'member@example.test',displayName:'Member',businessName:'Studio',tradeStatus:'approved',verified:true,taxExemptApproved:false,partner:false,partnerTier:null,refCode:null,admin:false};
 beforeEach(()=>{vi.resetAllMocks();mocks.ensure.mockResolvedValue(null);window.history.replaceState(null,'','/trade/#account');sessionStorage.clear();localStorage.clear();});
 afterEach(()=>cleanup());
@@ -32,10 +33,20 @@ it('retains private drafts on failed sign-out and prevents duplicate requests',a
  expect(screen.getByRole('button',{name:'Signing out…'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'Signing out…'}));expect(mocks.signOut).toHaveBeenCalledOnce();
  await act(async()=>reject(new Error('offline')));expect(screen.getByRole('alert')).toHaveTextContent('could not sign you out');expect(localStorage.getItem('hol:tray')).toBe('private draft');
 });
-it('clears private local project state only after successful sign-out',async()=>{
- mocks.signOut.mockResolvedValue(null);localStorage.setItem('hol:tray','private draft');localStorage.setItem('unrelated','keep');
+it('saves pending account changes, then clears private local project state only after successful sign-out',async()=>{
+ const order:string[]=[];const stop=vi.fn(()=>order.push('stop'));
+ const off=registerAccountSync({drain:async()=>{order.push('drain')},stop});
+ mocks.signOut.mockImplementation(async()=>{order.push('signOut')});localStorage.setItem('hol:tray','private draft');localStorage.setItem('hol:sync-deleted','{}');localStorage.setItem('hol:sync-seen','{}');localStorage.setItem('unrelated','keep');
  render(<AccountEntry me={member} route="account"/>);fireEvent.click(await screen.findByRole('button',{name:'Log out'}));
- await waitFor(()=>expect(location.hash).toBe('#welcome'));expect(localStorage.getItem('hol:tray')).toBeNull();expect(localStorage.getItem('unrelated')).toBe('keep');
+ await waitFor(()=>expect(location.hash).toBe('#welcome'));off();expect(order).toEqual(['drain','signOut','stop']);
+ for(const key of ['hol:tray','hol:sync-deleted','hol:sync-seen'])expect(localStorage.getItem(key)).toBeNull();expect(localStorage.getItem('unrelated')).toBe('keep');
+});
+it('stays signed in, keeping private local state, when the member keeps unsaved changes',async()=>{
+ const stop=vi.fn();const off=registerAccountSync({drain:async()=>false,stop});
+ mocks.signOut.mockResolvedValue(undefined);localStorage.setItem('hol:tray','private draft');
+ render(<AccountEntry me={member} route="account"/>);fireEvent.click(await screen.findByRole('button',{name:'Log out'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Log out'})).toBeEnabled());off();
+ expect(mocks.signOut).not.toHaveBeenCalled();expect(stop).not.toHaveBeenCalled();expect(localStorage.getItem('hol:tray')).toBe('private draft');expect(location.hash).toBe('#account');
 });
 
 it('keeps hub sign-in return intent and local feedback independent of inventory',async()=>{

@@ -8,6 +8,7 @@ const TradeWelcome = deferredFeature(() => import('./TradeWelcome').then(m => ({
 const TradeHub = deferredFeature(() => import('./app').then(m => ({ default: m.Hub })), 'Trade Hub');
 const TradeApplication = deferredFeature(() => import('./TradeApplication').then(m => ({ default: m.TradeApplication })), 'Trade application');
 import { usePrivateIndexing } from '../components/usePrivateIndexing';
+import { signOutOfHolm } from './holmSession';
 
 const navigate = (route: string) => { window.location.hash = route; };
 const artwork: string[][] = [];
@@ -40,11 +41,7 @@ export function AccountEntry({ me, route }: {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError('');
     try {
-      await signOut();
-      for (const key of ['tray', 'boards', 'collages', 'inspo']) {
-        try { localStorage.removeItem(`hol:${key}`); } catch { /* Optional storage. */ }
-      }
-      navigate('welcome');
+      await signOutOfHolm(signOut, () => navigate('welcome'));
     } catch { setError('We could not sign you out. Please try again.'); }
     finally { pending.current = false; setBusy(false); }
   };

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HolmProduct } from './catalog';
-import type { SavedProductIdentity } from './projectIdentity';
+import { sameProjectSelection, type SavedProductIdentity } from './projectIdentity';
 import { useSavedBoardShelf } from './useSavedBoardShelf';
 
 export type SaveBoard = {
@@ -15,6 +15,8 @@ export type SaveBoardMenuProps = {
   product: HolmProduct;
   onSave: (product: HolmProduct, boardId: string) => void;
   onCreate: (title: string, product: HolmProduct) => string | null;
+  /** Removes the piece from a board that already holds it; the caller offers Undo. */
+  onUnsave?: (product: HolmProduct, boardId: string) => (() => void) | undefined;
   onClose: () => void;
   returnFocus?: HTMLElement | null;
   align?: 'left' | 'right';
@@ -27,6 +29,7 @@ export function SaveBoardMenu({
   product,
   onSave,
   onCreate,
+  onUnsave,
   onClose,
   returnFocus,
   align = 'right',
@@ -40,6 +43,7 @@ export function SaveBoardMenu({
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
+  const [removed, setRemoved] = useState<{ title: string; undo: () => void } | null>(null);
   const headingId = useId();
   const nameId = useId();
   const errorId = useId();
@@ -260,12 +264,23 @@ export function SaveBoardMenu({
           </div>
           {matches.map((board) => {
             const cover = board.pins[0] ? productFor(board.pins[0]) : null;
+            const saved =
+              !!onUnsave &&
+              board.pins.some((pin) =>
+                sameProjectSelection(pin, { pid: product.id, lid: product.lid, vid: product.vid })
+              );
             return (
               <button
                 type="button"
                 key={board.id}
-                className="bp"
+                className={saved ? 'bp on' : 'bp'}
+                aria-pressed={onUnsave ? saved : undefined}
                 onClick={() => {
+                  if (saved) {
+                    const undo = onUnsave?.(product, board.id);
+                    if (undo) setRemoved({ title: board.title, undo });
+                    return;
+                  }
                   onSave(product, board.id);
                   finish();
                 }}
@@ -281,10 +296,29 @@ export function SaveBoardMenu({
                     {board.pins.length} pins{board.secret ? ' · Secret' : ''}
                   </small>
                 </span>
-                <span className="go btn btn-cog btn-sm">Save</span>
+                <span className={saved ? 'go btn btn-line btn-sm' : 'go btn btn-cog btn-sm'}>
+                  {saved ? 'Saved · Remove' : 'Save'}
+                </span>
               </button>
             );
           })}
+          {removed && (
+            <div className="row" style={{ padding: '2px 8px 6px', justifyContent: 'space-between' }}>
+              <p role="status" className="help" style={{ margin: 0 }}>
+                Removed from {removed.title}.
+              </p>
+              <button
+                type="button"
+                className="btn btn-line btn-sm undo-save"
+                onClick={() => {
+                  removed.undo();
+                  setRemoved(null);
+                }}
+              >
+                Undo
+              </button>
+            </div>
+          )}
           {!matches.length && (
             <p role="status">
               {query ? 'No boards match your search.' : 'Create a board to save this piece.'}
