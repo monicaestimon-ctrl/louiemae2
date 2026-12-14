@@ -202,7 +202,7 @@ try {
   await page.screenshot({ path: 'artifacts/lighthouse/admin-css-isolation-1280.png' });
   await page.screenshot({ path: 'outputs/admin-css-isolation-1280.png' });
   const report = {
-    scope: 'Built storefront main-*.css + lazy AdminPage-*.css isolation across / -> #admin -> / at 1280px; .below-fold-tall home sections measured at 320/390/412/600/767/1350px',
+    scope: 'Built storefront main-*.css + lazy AdminPage-*.css isolation across / -> #admin -> / at 1280px; .below-fold-tall home sections measured at 320/390/412/600/700/767/900/1023/1350px',
     mainCssFile,
     adminCssFile,
     before,
@@ -213,7 +213,7 @@ try {
   // .below-fold-tall placeholder at every phone width, down to 320px, so a skipped section never
   // reports a box smaller than its real content (and never overlaps the next section's targets).
   const tallSections = [];
-  for (const [width, height] of [[320, 740], [390, 844], [412, 823], [600, 900], [767, 900], [1350, 940]]) {
+  for (const [width, height] of [[320, 740], [390, 844], [412, 823], [600, 900], [700, 900], [767, 900], [900, 900], [1023, 900], [1350, 940]]) {
     const home = await browser.newPage();
     await home.setViewport({ width, height });
     const homeErrors = [];

@@ -22,17 +22,20 @@ function isCoveredByStartupShell(): boolean {
 
 async function start() {
   // Request app.css and every startup chunk at once so they download in parallel; each stage
-  // below then awaits its chunk (bounded by loadModule's 10s timeout) and yields to the main
+  // below then awaits its chunk (JS chunks bounded by loadModule's 10s timeout) and yields to the main
   // thread (scheduler.yield, else a setTimeout(0) task) before the next stage's work.
-  const appCssPromise = loadEager(() => import('./app.css'));
+  // Decide once, before any await: the home route with #holm-shell renders on critical.css
+  // and must not wait for app.css, but a later app.css failure must still win over React.
+  const coveredByShell = isCoveredByStartupShell();
+  // On the shell-covered home route the page is already usable on critical.css, so a merely
+  // slow app.css must not tear it down: only a real load error (HTTP/network) is fatal there,
+  // with no stall timeout. Every other route waits for app.css under loadModule's timeout.
+  const appCssPromise = coveredByShell ? import('./app.css') : loadEager(() => import('./app.css'));
   const reactPromise = loadEager(() => import('react'));
   const reactDomPromise = loadEager(() => import('react-dom/client'));
   const convexPromise = loadEager(() => import('../lib/convexBoot'));
   const shellPromise = loadEager(() => import('./LiveShell'));
 
-  // Decide once, before any await: the home route with #holm-shell renders on critical.css
-  // and must not wait for app.css, but a later app.css failure must still win over React.
-  const coveredByShell = isCoveredByStartupShell();
   let appCssFailed = false;
   let reactRoot: Root | null = null;
   if (coveredByShell) {
@@ -40,9 +43,12 @@ async function start() {
     // recovery screen is the only content left in #root and React never re-renders over it.
     void appCssPromise.catch((error: unknown) => {
       appCssFailed = true;
-      reactRoot?.unmount();
-      reactRoot = null;
-      showStartupFailure(error);
+      try {
+        reactRoot?.unmount();
+      } finally {
+        reactRoot = null;
+        showStartupFailure(error);
+      }
     });
   }
 

@@ -325,6 +325,8 @@ try {
     const run = await openTrade({ hash: '#discover', css: { delayMs: 100, fail: true } });
     await run.page.waitForSelector('#startup-error-heading', { timeout: 15000 });
     await assertStartupFailureOnly(run.page, run.consoleErrors, 'discover app.css 503');
+    assert.deepEqual(run.foreign, [], 'discover app.css 503: requests left the fixture origin');
+    assert.deepEqual(await run.page.evaluate(() => window.__fixture.commands), [], 'discover app.css 503: commands are prohibited');
     const state = await fixtureState(run.page);
     assert.deepEqual(run.pageErrors, []);
     assert.deepEqual(state.rejections, []);
@@ -366,6 +368,8 @@ try {
     for (const release of held.asset.splice(0)) release();
     await run.page.waitForSelector('#startup-error-heading', { timeout: 15000 });
     await assertStartupFailureOnly(run.page, run.consoleErrors, 'home app.css fails before commit');
+    assert.deepEqual(run.foreign, [], 'home app.css fails before commit: requests left the fixture origin');
+    assert.deepEqual(await run.page.evaluate(() => window.__fixture.commands), [], 'home app.css fails before commit: commands are prohibited');
     const state = await fixtureState(run.page);
     assert.deepEqual(run.pageErrors, []);
     assert.deepEqual(state.rejections, []);
@@ -382,6 +386,8 @@ try {
     run.released().css();
     await run.page.waitForSelector('#startup-error-heading', { timeout: 15000 });
     await assertStartupFailureOnly(run.page, run.consoleErrors, 'home app.css fails after commit');
+    assert.deepEqual(run.foreign, [], 'home app.css fails after commit: requests left the fixture origin');
+    assert.deepEqual(await run.page.evaluate(() => window.__fixture.commands), [], 'home app.css fails after commit: commands are prohibited');
     const state = await fixtureState(run.page);
     assert.deepEqual(run.pageErrors, []);
     assert.deepEqual(state.rejections, []);

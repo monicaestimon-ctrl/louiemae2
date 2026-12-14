@@ -343,8 +343,9 @@ html::-webkit-scrollbar-corner,
    heights with >=5% margin so a skipped section never reports descendant boxes overlapping the
    next section's interactive targets. Below 640px Kids is one 4:3 column, so its height tracks
    the viewport (measured 1,488px at 320, 1,813px at 412, 2,518px at 600); the container caps it
-   from 640px, and from 768px both sections stay under 1,720px. Guarded by
-   scripts/lighthouse/admin-css-isolation.mjs at 320/390/412/600/767/1350px. */
+   from 640px; 768-1023px keeps a two-column recommendations grid (tallest band), and from
+   1024px both sections stay under 1,720px. Guarded by scripts/lighthouse/admin-css-isolation.mjs
+   at 320/390/412/600/700/767/900/1023/1350px. */
 .below-fold-tall {
   content-visibility: auto;
   contain-intrinsic-size: auto calc(380vw + 420px);
@@ -353,6 +354,10 @@ html::-webkit-scrollbar-corner,
   .below-fold-tall { contain-intrinsic-size: auto 3100px; }
 }
 @media (min-width: 768px) {
+  /* Recommendations stay two columns (three rows) until lg, so 768-1023px is the tallest band. */
+  .below-fold-tall { contain-intrinsic-size: auto 2150px; }
+}
+@media (min-width: 1024px) {
   .below-fold-tall { contain-intrinsic-size: auto 1900px; }
 }
 
