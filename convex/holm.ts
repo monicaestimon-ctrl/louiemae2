@@ -421,9 +421,15 @@ export const reviewApplication = mutation({
       .query('holmProfiles')
       .withIndex('by_user', (q) => q.eq('userId', app.userId))
       .unique();
+    // Only the buyer's latest application decides tax exemption, so deciding an older one can't undo a newer certificate.
+    const latest = await ctx.db
+      .query('holmTradeApplications')
+      .withIndex('by_user', (q) => q.eq('userId', app.userId))
+      .order('desc')
+      .first();
     const patch = {
       tradeStatus: a.decision,
-      taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId),
+      ...(latest?._id === app._id ? { taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId) } : {}),
       updatedAt: now,
     };
     if (profile) await ctx.db.patch(profile._id, patch);

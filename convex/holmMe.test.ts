@@ -52,4 +52,17 @@ describe('trade account tax exemption', () => {
     await t.withIdentity({ subject: `${adminId}|s`, email: ADMIN }).mutation(api.holm.reviewApplication, { id: appId, decision: 'approved' });
     expect(await taxExemptApproved()).toBe(false);
   });
+
+  it('keeps a newer certificate when staff decide an older application', async () => {
+    const { t, userId, taxExemptApproved } = await viewer({ tradeStatus: 'approved', taxExempt: true });
+    const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
+    const base = {
+      userId, email: 'buyer@studio.com', businessType: 'design' as const, businessName: 'Buyer Studio', state: 'TX',
+      einLast4: '6789', website: 'https://buyer.studio', credential: 'ASID 1', submittedAt: 0,
+    };
+    const older = await t.run((ctx) => ctx.db.insert('holmTradeApplications', { ...base, taxRequested: false, status: 'needs_info' }));
+    await t.run((ctx) => ctx.db.insert('holmTradeApplications', { ...base, taxRequested: true, status: 'approved' }));
+    await t.withIdentity({ subject: `${adminId}|s`, email: ADMIN }).mutation(api.holm.reviewApplication, { id: older, decision: 'approved' });
+    expect(await taxExemptApproved()).toBe(true);
+  });
 });
