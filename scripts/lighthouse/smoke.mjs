@@ -10,6 +10,7 @@ import { captureRouteReadiness, inspectRouteHealth, readinessTimeoutReason } fro
 import {
   assessSmoke,
   expectedPublicSsrCacheControl,
+  fetchEdgeCacheProof,
   smokeRoutes,
   smokeDevices,
 } from './smoke-policy.mjs';
@@ -106,18 +107,21 @@ try {
         result.sameUrl = page.url() === url;
         if (expectedPublicSsrCacheControl(route.id)) {
           // Repeat the anonymous GET: a public SSR route must now be served from the edge cache.
+          // A MISS (cold region, just-evicted copy) is retried briefly on the same client.
           result.stage = 'edge-cache';
-          const second = await fetch(url, {
-            redirect: 'manual',
-            headers: { accept: 'text/html' },
-            signal: AbortSignal.timeout(30000),
+          result.secondFetch = await fetchEdgeCacheProof(async () => {
+            const second = await fetch(url, {
+              redirect: 'manual',
+              headers: { accept: 'text/html' },
+              signal: AbortSignal.timeout(30000),
+            });
+            await second.arrayBuffer();
+            return {
+              status: second.status,
+              vercelCache: second.headers.get('x-vercel-cache'),
+              age: second.headers.get('age'),
+            };
           });
-          await second.arrayBuffer();
-          result.secondFetch = {
-            status: second.status,
-            vercelCache: second.headers.get('x-vercel-cache'),
-            age: second.headers.get('age'),
-          };
         }
         result.stage = 'readiness';
         await page.waitForSelector(route.readySelector, { visible: true, timeout: 20000 });

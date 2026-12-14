@@ -4,6 +4,8 @@ import {
   assessCacheControl,
   assessEdgeCacheProof,
   assessSmoke,
+  EDGE_PROOF_MISS_RETRIES,
+  fetchEdgeCacheProof,
   expectedPublicSsrCacheControl,
   PUBLIC_SSR_CACHE_POLICY,
   smokeRoutes,
@@ -316,6 +318,8 @@ test('requires a cached second response for public SSR routes only', () => {
     { status: 200, vercelCache: 'MISS', age: '0' },
     { status: 200, vercelCache: 'MISS', age: null },
     { status: 200, vercelCache: 'BYPASS', age: null },
+    { status: 200, vercelCache: 'BYPASS', age: '30' },
+    { status: 200, vercelCache: ' bypass ', age: '5' },
     { status: 200, vercelCache: 'PRERENDER', age: 'abc' },
     { status: 200, vercelCache: null, age: '-3' },
     { status: 304, vercelCache: 'HIT', age: '9' },
@@ -324,7 +328,10 @@ test('requires a cached second response for public SSR routes only', () => {
     ssr(report)[0].secondFetch = secondFetch;
     const result = assessSmoke(report);
     assert.equal(result.passed, false, JSON.stringify(secondFetch));
-    assert.ok(result.errors.includes('Edge cache not proven: collection-furniture:mobile'));
+    const proofError = result.errors.find((e) => e.startsWith('Edge cache not proven: collection-furniture:mobile ('));
+    assert.ok(proofError, JSON.stringify(result.errors));
+    // The reason travels with the failure, so a red smoke says what the edge answered.
+    assert.ok(proofError.includes(assessEdgeCacheProof(secondFetch).errors.join('; ')), proofError);
   }
   // First-response checks still apply even when the second response is a hit.
   const staleFirst = fixture();
@@ -335,4 +342,52 @@ test('requires a cached second response for public SSR routes only', () => {
   for (const row of nonSsr.results) if (!expectedPublicSsrCacheControl(row.route)) delete row.secondFetch;
   assert.equal(assessSmoke(nonSsr).passed, true);
   assert.deepEqual(assessEdgeCacheProof({ status: 200, vercelCache: ' hit ', age: '' }), { passed: true, errors: [] });
+});
+
+test('BYPASS on the second fetch is named explicitly, even with a positive Age', () => {
+  const result = assessEdgeCacheProof({ status: 200, vercelCache: 'BYPASS', age: '120' });
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.errors, ['Second fetch bypassed the edge cache (x-vercel-cache: BYPASS)']);
+  const miss = assessEdgeCacheProof({ status: 200, vercelCache: 'MISS', age: null });
+  assert.match(miss.errors[0], /got MISS, Age none/);
+});
+
+test('a second-fetch MISS is retried on the same client up to twice, nothing else is', async () => {
+  const run = async (answers) => {
+    const calls = [];
+    const waits = [];
+    const fetchOnce = async () => {
+      calls.push(1);
+      return answers[Math.min(calls.length - 1, answers.length - 1)];
+    };
+    const result = await fetchEdgeCacheProof(fetchOnce, { delayMs: 10, sleep: async (ms) => waits.push(ms) });
+    return { result, calls: calls.length, waits };
+  };
+  const hit = { status: 200, vercelCache: 'HIT', age: '2' };
+  const miss = { status: 200, vercelCache: 'MISS', age: null };
+
+  // MISS then HIT: proven on the retry.
+  let r = await run([miss, hit]);
+  assert.equal(r.calls, 2);
+  assert.deepEqual(r.waits, [10]);
+  assert.equal(r.result.attempts, 2);
+  assert.equal(assessEdgeCacheProof(r.result).passed, true);
+
+  // MISS, MISS, HIT: the second retry is the last one allowed.
+  r = await run([miss, miss, hit]);
+  assert.equal(r.calls, 3);
+  assert.equal(assessEdgeCacheProof(r.result).passed, true);
+
+  // MISS every time: gives up after 1 + EDGE_PROOF_MISS_RETRIES attempts and fails.
+  r = await run([miss]);
+  assert.equal(EDGE_PROOF_MISS_RETRIES, 2);
+  assert.equal(r.calls, 3);
+  assert.deepEqual(r.waits, [10, 10]);
+  assert.equal(assessEdgeCacheProof(r.result).passed, false);
+
+  // A first-time hit, BYPASS and a non-200 are never retried.
+  for (const answer of [hit, { status: 200, vercelCache: 'BYPASS', age: null }, { status: 503, vercelCache: 'MISS', age: null }]) {
+    r = await run([answer, hit]);
+    assert.equal(r.calls, 1, JSON.stringify(answer));
+  }
 });
