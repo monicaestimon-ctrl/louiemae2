@@ -1,18 +1,23 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useStoreCatalog, useStoreCategoryOptions } from '../useStoreCatalog';
+import { useStoreCatalog } from '../useStoreCatalog';
+import { useStoreCategoryOptions } from '../useStoreCategoryOptions';
 import type { CollectionConfig } from '../../types';
 
-const mocks = vi.hoisted(() => ({ query: vi.fn(), loadMore: vi.fn(), rows: [] as unknown[], status: 'LoadingFirstPage' }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), queries: vi.fn(), loadMore: vi.fn(), rows: [] as unknown[], retailRows: undefined as unknown[] | undefined, status: 'LoadingFirstPage', preview: undefined as unknown }));
 vi.mock('convex/react', () => ({ usePaginatedQuery: (...args: unknown[]) => {
-  mocks.query(...args); return { results: mocks.rows, status: mocks.status, loadMore: mocks.loadMore };
+  mocks.query(...args);
+  const retail = Boolean(args[1]) && typeof args[1] === 'object' && Object.keys(args[1] as object).length === 0;
+  return { results: retail ? mocks.retailRows ?? mocks.rows : mocks.rows, status: mocks.status, loadMore: mocks.loadMore };
+}, useQueries: (queries: Record<string, { args: unknown }>) => {
+  mocks.queries(queries); return 'preview' in queries ? { preview: mocks.preview } : {};
 } }));
 const config: CollectionConfig = { id: 'kids', title: 'Kids', subtitle: '', heroImage: '', subcategories: [
   { id: 'girls', title: 'Girls', image: '', isMainCategory: true },
   { id: 'dresses', title: 'Dresses', image: '', parentCategory: 'Girls' },
 ] };
 const row = (id: string) => ({ _id: id, name: id, images: ['image'], price: 12, category: 'Dresses', isNew: true, variantCount: 150, variants: [{ id: 'partial' }] });
-beforeEach(() => { vi.clearAllMocks(); mocks.rows = []; mocks.status = 'LoadingFirstPage'; });
+beforeEach(() => { vi.clearAllMocks(); mocks.rows = []; mocks.status = 'LoadingFirstPage'; mocks.preview = undefined; mocks.retailRows = undefined; });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('bounded store readers', () => {
@@ -80,4 +85,40 @@ it.each(['dresses', 'Dresses'])('deduplicates configured category aliases for %s
  mocks.rows = ['dresses', 'Dresses', 'Vintage', 'vintage']; mocks.status = 'Exhausted';
  const view = renderHook(() => useStoreCategoryOptions(config, selected, true));
  expect(view.result.current.categories).toEqual(['All', 'Dresses', 'Girls', 'Vintage', 'vintage']);
+});
+
+describe('retail previews', () => {
+  const furniture: CollectionConfig = { id: 'furniture', title: 'Furniture', subtitle: '', heroImage: '', subcategories: [
+    { id: 'seating', title: 'Seating', image: '', isMainCategory: true },
+    { id: 'chairs', title: 'Chairs', image: '', parentCategory: 'Seating' },
+  ] };
+  const card = (i: number, collection = 'furniture') => ({ _id: `retail-${i}`, name: `Chair ${i}`, images: ['chair.jpg'], price: 499, category: 'Chairs', collection, isNew: false, variantCount: 2, inStock: true });
+  const retailPaginated = () => mocks.query.mock.calls.filter(([, args]) => args !== 'skip' && !(args as { sort?: unknown }).sort && !(args as { collection?: unknown }).collection);
+
+  it('asks the server for exactly six matching homepage cards and never pages retail listings', () => {
+    mocks.preview = Array.from({ length: 6 }, (_, i) => card(i)); mocks.status = 'Exhausted';
+    const view = renderHook(() => useStoreCatalog(furniture, 'All', true, 'featured', 6));
+    expect(mocks.queries.mock.lastCall?.[0].preview.args).toEqual({ collection: 'furniture', limit: 6 });
+    expect(retailPaginated()).toHaveLength(0);
+    expect(mocks.loadMore).not.toHaveBeenCalled();
+    expect(view.result.current).toMatchObject({ complete: true, loading: false });
+    expect(view.result.current.products.map(p => p.id)).toEqual(['retail-0', 'retail-1', 'retail-2', 'retail-3', 'retail-4', 'retail-5']);
+  });
+
+  it('forwards the category filter so category previews fill server-side', () => {
+    mocks.preview = [card(1)];
+    renderHook(() => useStoreCatalog(furniture, 'Seating', true, undefined, 4));
+    expect(mocks.queries.mock.lastCall?.[0].preview.args).toMatchObject({ collection: 'furniture', limit: 4, categoryFilter: { hierarchy: true, descendantIds: ['seating', 'chairs'] } });
+  });
+
+  it('falls back to one bounded legacy page when the deployed backend lacks storefrontPreview', () => {
+    mocks.preview = new Error('Could not find public function for retailLaunch:storefrontPreview');
+    mocks.retailRows = [card(1, 'decor'), card(2), card(3)]; mocks.status = 'CanLoadMore';
+    const view = renderHook(() => useStoreCatalog(furniture, 'All', true, 'featured', 6));
+    expect(retailPaginated().at(-1)?.[1]).toEqual({});
+    expect(retailPaginated().at(-1)?.[2]).toEqual({ initialNumItems: 100 });
+    expect(mocks.loadMore).not.toHaveBeenCalledWith(100);
+    expect(view.result.current.products.map(p => p.id)).toContain('retail-2');
+    expect(view.result.current.products.map(p => p.id)).not.toContain('retail-1');
+  });
 });

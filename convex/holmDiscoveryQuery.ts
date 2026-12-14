@@ -47,7 +47,7 @@ export const page = query({
   args: { request, cursor: v.union(v.string(), v.null()), pageSize: v.number(), refreshToken: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const state = await readerState(ctx);
-    const empty = { items: [], nextCursor: null, serverNow: Date.now(), refreshAfterMs: 30_000 };
+    const empty = { items: [], nextCursor: null, serverNow: Date.now(), refreshAfterMs: 300_000 };
     if (!state.ready) return { ...empty, ready: false };
     const me = await viewer(ctx); const trade = Boolean(me && isVerified(me.profile));
     if (args.request.channel === 'trade' && !trade) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
@@ -83,7 +83,7 @@ export const page = query({
       if (filter.materials.length === 1) return ctx.db.query('holmDiscoveryIndex').withIndex('by_material_name', q => q.eq('version', HOLM_DISCOVERY_VERSION).eq('material', filter.materials[0])).paginate(options);
       return ctx.db.query('holmDiscoveryIndex').withIndex('by_name', q => q.eq('version', HOLM_DISCOVERY_VERSION)).paginate(options);
     })();
-    const now = Date.now(); const items = []; let refreshAfterMs = 30_000;
+    const now = Date.now(); const items = []; let refreshAfterMs = 300_000;
     const resolved = new Map<string, Awaited<ReturnType<typeof catalogItem>>>();
     for (const row of source.page) {
       const listing = await ctx.db.get(row.listingId);

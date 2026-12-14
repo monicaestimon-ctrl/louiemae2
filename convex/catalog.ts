@@ -9,14 +9,14 @@ import { matchesCjQueueFilter } from '../lib/cjVariantQueue';
 import type { Doc } from './_generated/dataModel';
 import { matchesCatalogCategoryFilter } from '../lib/productCategories';
 
-const categoryFilter = v.object({ requested: v.string(), hierarchy: v.boolean(),
+export const catalogCategoryFilter = v.object({ requested: v.string(), hierarchy: v.boolean(),
   validIds: v.array(v.string()), descendantIds: v.array(v.string()), legacyValues: v.array(v.string()) });
 
 const filters = {
   paginationOpts: paginationOptsValidator,
   collection: v.optional(v.string()), category: v.optional(v.string()),
   search: v.optional(v.string()), order: v.optional(v.union(v.literal('asc'), v.literal('desc'))),
-  categoryFilter: v.optional(categoryFilter),
+  categoryFilter: v.optional(catalogCategoryFilter),
 };
 // Filters run on the bounded page, never on an unbounded database scan. An empty
 // page with isDone=false is valid: consumers must retain its continuation cursor.

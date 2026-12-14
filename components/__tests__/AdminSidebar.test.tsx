@@ -21,7 +21,7 @@ vi.mock('../AdminOrders', () => ({ AdminOrders: () => <p>Orders view</p> }));
 vi.mock('../CJControlRoom', () => ({ CJControlRoom: () => <p>Control room view</p> }));
 vi.mock('../CJSettings', () => ({ CJSettings: () => <p>CJ settings view</p> }));
 vi.mock('../../contexts/BlogContext', () => ({ useSite: () => mocks.site }));
-vi.mock('../../contexts/AdminCatalogDemand', () => ({ useAdminCatalog: () => undefined }));
+vi.mock('../../contexts/AdminCatalogDemand', () => ({ useAdminCatalog: () => undefined, useEditorialDemand: () => undefined, useCustomPagesDemand: () => undefined }));
 vi.mock('../../contexts/NewsletterContext', () => ({ useNewsletterAdmin: () => { mocks.newsletter(); return { subscribers: [], campaigns: [], stats: {} }; } }));
 vi.mock('../admin/CommerceV2Admin', () => ({ default: () => <p>Scoped staff workspace</p> }));
 vi.mock('convex/react', () => ({ useQueries: () => ({ session: mocks.session }), useMutation: () => vi.fn(), useAction: () => vi.fn(), useQuery: (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref) === 'cjAdminAccess:session' ? mocks.session : undefined }));

@@ -18,6 +18,8 @@ vi.mock('../useStorefrontProductDetail', () => ({ useStorefrontProductDetail: (i
 vi.mock('../useStoreCatalog', () => ({
   useStoreCatalog: (_config: unknown, _category: string, ready: boolean) => ({ products: ready ? mocks.products : [], loading: false,
     complete: ready && mocks.complete, canLoadMore: ready && !mocks.complete, loadingMore: false, loadMore: mocks.load }),
+}));
+vi.mock('../useStoreCategoryOptions', () => ({
   useStoreCategoryOptions: () => ({ categories: ['All', 'Dresses', 'Legacy beyond first page'], canLoadMore: true, loading: false, loadMore: mocks.load }),
 }));
 beforeEach(() => { vi.clearAllMocks(); mocks.detailProduct = null; mocks.detailFailed = false; mocks.previewFailed = false; mocks.previewVersion = CATALOG_VERSION; mocks.ready = true; mocks.complete = false; mocks.products = []; });

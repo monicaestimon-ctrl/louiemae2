@@ -33,6 +33,7 @@ import { audit } from './sysCore';
 import { recordScenarios } from './catPricing';
 import { commissionReserve } from './dlvCommission';
 import { latestFeed } from './ashcroftInventory';
+import { retailCollectionFor } from './retailCollection';
 
 const ACTOR = ASHCROFT_CUTOVER_ACTOR;
 const COST_SOURCE = 'Live commerceProducts draft wholesale for the Ashcroft v2 cutover. Duties, inbound freight and supplier fees are not on that cost and are confirmed zero. No MAP is on the live listing, so MAP is not applicable.';
@@ -157,10 +158,22 @@ async function ensureMeta(ctx: MutationCtx, product: Doc<'commerceProducts'>, su
       holds: [], stage: 'economics_review', createdAt: now, updatedAt: now,
     });
   }
-  if (before !== category) await audit(ctx, {
-    actor: ACTOR, action: 'category.commit', entityTable: 'commerceProducts', entityId: product._id, before, after: category,
-    reason: 'Ashcroft v2 cutover: lighting and lamps are décor; every other Ashcroft product is furniture.',
-  });
+  if (before !== category) {
+    const retailListing = await ctx.db
+      .query('commerceListings')
+      .withIndex('by_product_channel', (q) => q.eq('productId', product._id).eq('channel', 'retail'))
+      .unique();
+    if (retailListing) {
+      const nextCollection = retailCollectionFor(product, { commissionCategory: category }, retailListing.snapshot);
+      if (nextCollection !== retailListing.collection) {
+        await ctx.db.patch(retailListing._id, { collection: nextCollection, updatedAt: now });
+      }
+    }
+    await audit(ctx, {
+      actor: ACTOR, action: 'category.commit', entityTable: 'commerceProducts', entityId: product._id, before, after: category,
+      reason: 'Ashcroft v2 cutover: lighting and lamps are décor; every other Ashcroft product is furniture.',
+    });
+  }
 }
 
 async function ensureCost(ctx: MutationCtx, cv: Doc<'catVariants'>, wholesaleUsd: string, wholesaleMinor: number, now: number) {

@@ -39,7 +39,7 @@ it('keeps real SDK query subscriptions isolated from late responses and changed 
   respond('sofa', null, ['Current sofa'], null);
   expect(hook.result.current.items.map(item => item.name)).toEqual(['Current sofa']);
   respond('sofa', null, ['Current sofa'], 'pending');
-  act(() => vi.advanceTimersByTime(29_900));
+  act(() => vi.advanceTimersByTime(299_900));
   act(() => hook.result.current.loadMore());
   expect(hook.result.current.items.map(item => item.name)).toEqual(['Current sofa']);
   act(() => vi.advanceTimersByTime(100));

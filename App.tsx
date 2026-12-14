@@ -26,7 +26,7 @@ import {
   storefrontRoute,
 } from './lib/storefrontNavigation';
 import { NewsletterPopup } from './components/NewsletterPopup';
-import { SiteProvider, useSite } from './contexts/BlogContext';
+import { SiteProvider, useCustomPagesDemand, useSite } from './contexts/BlogContext';
 import { NewsletterProvider } from './contexts/NewsletterContext';
 import { CartProvider } from './contexts/CartContext';
 import { CartIcon } from './components/cart/CartIcon';
@@ -177,6 +177,8 @@ const AppContent = () => {
   const [mobileMenuBuilt, setMobileMenuBuilt] = useState(false);
   const wideNav = useSyncExternalStore(subscribeWideNav, isWideNav);
   const [activePage, setActivePage] = useState(() => storefrontRoute(window.location));
+  // BlogPage and the owner workspace register their own feeds; only custom pages render here.
+  useCustomPagesDemand(activePage.startsWith('#pages/'));
   useLayoutEffect(() => {
     const shell = document.getElementById('lm-shell');
     if (shell) shell.hidden = activePage !== 'home';

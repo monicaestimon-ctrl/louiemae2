@@ -349,7 +349,7 @@ function BoardPreview({els,bg,page,shape,poly,products=BY_ID}){const P=pageOf(pa
 
 // Partner links: a visitor id stays on this device; a partner code is remembered for 30 days.
 // visitorId, activeRef and the saved partner code live in lib/partnerLink.ts, shared with the storefront.
-const errText=e=>e?.data||String(e?.message||'').replace(/^.*Uncaught Error: /,'').split('\n')[0]||'Something went wrong. Try again.';
+const errText=e=>{const d=e?.data;if(typeof d==='string'&&d)return d;if(d&&typeof d==='object'&&typeof d.message==='string'&&d.message)return d.message;return String(e?.message||'').replace(/^.*Uncaught (?:Convex)?Error: /,'').split('\n')[0]||'Something went wrong. Try again.'};
 
 const dataUrlBlob=async src=>(await fetch(src)).blob();
 

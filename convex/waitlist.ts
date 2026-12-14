@@ -5,6 +5,12 @@ import { requireCjAdminIdentity } from './cjAdminAccess';
 import { normalizeWaitlistEmail, WAITLIST_CONSENT_VERSION } from '../lib/waitlistValidation';
 import { internal } from './_generated/api';
 
+const shouldDispatchKlaviyoImmediately = () => Boolean(
+  process.env.KLAVIYO_PRIVATE_API_KEY &&
+  process.env.KLAVIYO_WAITLIST_LIST_ID &&
+  (process.env.KLAVIYO_WAITLIST_ENABLED === 'true' || process.env.KLAVIYO_WAITLIST_TEST_EMAIL?.trim())
+);
+
 export const register = mutation({
   args: { secret: v.string(), email: v.string(), rateKey: v.string(), consent: v.boolean() },
   handler: async (ctx, args) => {
@@ -30,6 +36,9 @@ export const register = mutation({
       if (subscriber?.status !== 'unsubscribed') {
         await ctx.db.insert('klaviyoWaitlistJobs', { signupId, historical: false,
           state: 'pending', attempts: 0, nextAttemptAt: now, updatedAt: now });
+        if (shouldDispatchKlaviyoImmediately()) {
+          await ctx.scheduler.runAfter(0, internal.klaviyoWaitlist.dispatch, {});
+        }
       }
     }
     if (!subscriber && !existing) await ctx.db.insert('subscribers', { email, dateSubscribed: new Date(now).toISOString().slice(0,10), status:'active', tags:['prelaunch-waitlist'], openRate:0 });
@@ -69,6 +78,9 @@ export const unsubscribe = mutation({
     if (job) await ctx.db.patch(job._id, { state: 'pending', nextAttemptAt: Date.now(), updatedAt: Date.now() });
     else await ctx.db.insert('klaviyoWaitlistJobs', { signupId: id, historical: true,
       state: 'pending', attempts: 0, nextAttemptAt: Date.now(), updatedAt: Date.now() });
+    if (shouldDispatchKlaviyoImmediately()) {
+      await ctx.scheduler.runAfter(0, internal.klaviyoWaitlist.dispatch, {});
+    }
   },
 });
 

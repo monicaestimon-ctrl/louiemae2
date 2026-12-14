@@ -174,6 +174,17 @@ function Health() {
         <h3 className="font-serif text-lg">Alerts</h3>
         {h.alerts.length === 0 ? <p>No alerts.</p> : h.alerts.map((a) => <p key={a.key}>⚠ {a.title} — {a.detail}</p>)}
         <p className="text-xs">Payout route: {h.payoutRoute}. Failed notifications: {h.failedNotifications}.</p>
+        {h.variantSweepCheckedAt !== undefined && (
+          <p className="text-xs">
+            Variant sweep:{' '}
+            {h.variantSweepCheckedAt ? new Date(h.variantSweepCheckedAt).toLocaleString() : 'not yet run'}
+            {h.variantSweepStale
+              ? h.variantSweepCheckedAt === null
+                ? ' (⚠ no completed sweep yet)'
+                : ' (⚠ stale — over 8h since last completed sweep)'
+              : ''}
+          </p>
+        )}
       </div>
       <div className={card}>
         <h3 className="font-serif text-lg">Last 24 hours</h3>

@@ -2,6 +2,7 @@ import { ashcroftListingIdentity, assertAshcroftChannelDelivery } from './catAsh
 import { currentAshcroftInventory } from './ordInventory';
 import { retailDelivery } from '../lib/retailLaunch';
 import { isLighting } from '../lib/catCategory';
+import { retailCollectionFor, type RetailListingCollection } from './retailCollection';
 // Publication state machine and server gates (spec S15, v2 §6, §22, §25). One server-owned path
 // from imported draft to published for v2 (Zuo) products. Publishing takes explicit product ids
 // (never "all drafts"), publishes only variants that pass every gate, commits both channels
@@ -402,11 +403,13 @@ export const publish = mutation({
           ? g.variants.filter(cv => cv.availability !== 'discontinued').map(cv => ({ id: cv.legacyVariantId!, sku: cv.supplierSku, minimum: cv.orderMinimumPacks, increment: cv.orderIncrementPacks })) : undefined;
         // Validate every retained identity against the pre-publication source before saving it.
         if (identities) for (const cv of g.variants.filter(cv => cv.availability !== 'discontinued')) await publicationIdentity(ctx, product, cv);
+        const retailCollection = channel === 'retail' ? retailCollectionFor(product, g.meta, snapshot) : undefined;
         const data = { productId, channel, planningOnly: false, pricingMode: 'approved_v2' as const, published: true, revision: product.revision, snapshot, fulfillment, updatedAt: now,
+          ...(retailCollection !== undefined ? { collection: retailCollection } : {}),
           ...(identities ? { ashcroftIdentityOptions: identities } : {}) };
         const listingId = old ? (await ctx.db.patch(old._id, data), old._id) : await ctx.db.insert('commerceListings', data);
         const state = await ctx.db.query('catListingState').withIndex('by_listing', (q) => q.eq('listingId', listingId)).first();
-        const st = { stage: 'published' as const, holds: [], publishedRevision: product.revision, publishedAt: now, ...(old?.published ? { previousSnapshot: { snapshot: old.snapshot, fulfillment: old.fulfillment, revision: old.revision, pricingMode: old.pricingMode, planningOnly: old.planningOnly } } : {}), updatedAt: now };
+        const st = { stage: 'published' as const, holds: [], publishedRevision: product.revision, publishedAt: now, ...(old?.published ? { previousSnapshot: { snapshot: old.snapshot, fulfillment: old.fulfillment, revision: old.revision, pricingMode: old.pricingMode, planningOnly: old.planningOnly, collection: old.collection } } : {}), updatedAt: now };
         if (state) await ctx.db.patch(state._id, st);
         else await ctx.db.insert('catListingState', { listingId, ...st });
       }
@@ -453,11 +456,17 @@ export const rollback = mutation({
     const listing = await ctx.db.query('commerceListings').withIndex('by_product_channel', (q) => q.eq('productId', a.productId).eq('channel', a.channel)).unique();
     if (!listing) throw new CommerceError('INVALID_INPUT', 'No listing');
     const state = await ctx.db.query('catListingState').withIndex('by_listing', (q) => q.eq('listingId', listing._id)).first();
-    const prev = state?.previousSnapshot as { snapshot: Doc<'commerceListings'>['snapshot']; fulfillment?: Doc<'commerceListings'>['fulfillment']; revision: number; pricingMode?: 'approved_v2'; planningOnly?: boolean } | undefined;
+    const prev = state?.previousSnapshot as { snapshot: Doc<'commerceListings'>['snapshot']; fulfillment?: Doc<'commerceListings'>['fulfillment']; revision: number; pricingMode?: 'approved_v2'; planningOnly?: boolean; collection?: RetailListingCollection } | undefined;
+    const product = await ctx.db.get(a.productId);
     const now = Date.now();
-    if (prev) await ctx.db.patch(listing._id, { snapshot: prev.snapshot, fulfillment: prev.fulfillment, pricingMode: prev.pricingMode, planningOnly: prev.planningOnly, revision: prev.revision, updatedAt: now });
-    else await ctx.db.patch(listing._id, { published: false, updatedAt: now });
-    if ((await ctx.db.get(a.productId))?.provider === 'ashcroft')
+    if (prev) {
+      const meta = a.channel === 'retail'
+        ? await ctx.db.query('catProductMeta').withIndex('by_product', (q) => q.eq('productId', a.productId)).first()
+        : null;
+      const collection = a.channel === 'retail' && product ? retailCollectionFor(product, meta, prev.snapshot) : prev.collection;
+      await ctx.db.patch(listing._id, { snapshot: prev.snapshot, fulfillment: prev.fulfillment, pricingMode: prev.pricingMode, planningOnly: prev.planningOnly, collection, revision: prev.revision, updatedAt: now });
+    } else await ctx.db.patch(listing._id, { published: false, updatedAt: now });
+    if (product?.provider === 'ashcroft')
       assertAshcroftChannelDelivery(await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', a.productId)).collect());
     if (state) await ctx.db.patch(state._id, { previousSnapshot: undefined, reason: `rollback: ${a.reason}`, updatedAt: now, ...(prev ? {} : { stage: 'ready' as const, unpublishedAt: now }) });
     await audit(ctx, { actor: admin.email, action: 'publication.rollback', entityTable: 'commerceListings', entityId: listing._id, reason: a.reason, after: prev ? 'restored previous revision' : 'unpublished' });
@@ -492,7 +501,8 @@ export const publishPlanning = mutation({
     }
     const { snapshot } = await snapshotFor(ctx, product, meta, 'retail', variants, true);
     const now = Date.now();
-    const data = { productId: product._id, channel: 'retail' as const, pricingMode: 'approved_v2' as const, planningOnly: true, published: true, revision: product.revision, snapshot, fulfillment: [], updatedAt: now };
+    const retailCollection = retailCollectionFor(product, meta, snapshot);
+    const data = { productId: product._id, channel: 'retail' as const, ...(retailCollection !== undefined ? { collection: retailCollection } : {}), pricingMode: 'approved_v2' as const, planningOnly: true, published: true, revision: product.revision, snapshot, fulfillment: [], updatedAt: now };
     const listingId = old ? (await ctx.db.patch(old._id, data), old._id) : await ctx.db.insert('commerceListings', data);
     // Keep qualification holds and catalog stage intact. The evidence authorizes only
     // these reviewed images in this content snapshot; it grants no private-label rights.

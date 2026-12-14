@@ -1,7 +1,7 @@
 import React, { StrictMode } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AdminCatalogDemandContext, useAdminCatalog, useAdminCatalogDemand } from './AdminCatalogDemand';
+import { DemandContext, useAdminCatalog, useDemandRegistry, useEditorialDemand } from './AdminCatalogDemand';
 
 afterEach(cleanup);
 
@@ -11,12 +11,12 @@ function Consumer({ enabled }: { enabled: boolean }) {
 }
 
 function Harness({ first = false, second = false, mounted = true }) {
-  const { requested, register } = useAdminCatalogDemand();
-  return <AdminCatalogDemandContext.Provider value={register}>
-    <output>{requested ? 'admin' : 'public'}</output>
+  const { counts, register } = useDemandRegistry();
+  return <DemandContext.Provider value={register}>
+    <output>{counts.adminCatalog ? 'admin' : 'public'}</output>
     {mounted && <Consumer enabled={first} />}
     <Consumer enabled={second} />
-  </AdminCatalogDemandContext.Provider>;
+  </DemandContext.Provider>;
 }
 
 describe('admin catalog subscription demand', () => {
@@ -44,5 +44,58 @@ describe('admin catalog subscription demand', () => {
     expect(screen.getByRole('status')).toHaveTextContent('public');
     view.rerender(<StrictMode><Harness first /></StrictMode>);
     expect(screen.getByRole('status')).toHaveTextContent('admin');
+  });
+});
+
+describe('landing-route demand seed', () => {
+  const seen: string[] = [];
+  function Seeded({ mounted }: { mounted: boolean }) {
+    const { counts, register } = useDemandRegistry(() => 'editorial');
+    seen.push(counts.editorial ? 'on' : 'off');
+    return <DemandContext.Provider value={register}>{mounted && <Editorial />}</DemandContext.Provider>;
+  }
+  function Editorial() { useEditorialDemand(); return null; }
+
+  it('requests the seeded channel on the first render and releases it with its last consumer', () => {
+    const view = render(<StrictMode><Seeded mounted /></StrictMode>);
+    expect(seen[0]).toBe('on');
+    expect(seen).not.toContain('off');
+    view.rerender(<StrictMode><Seeded mounted={false} /></StrictMode>);
+    expect(seen.at(-1)).toBe('off');
+  });
+
+  it('clears an unclaimed negative seed when the route changes before the consumer mounts', () => {
+    let activeSeed: 'editorial' | undefined = 'editorial';
+    const seed = () => activeSeed;
+    function UnmountedSeed() {
+      const { counts } = useDemandRegistry(seed);
+      return <output>{counts.editorial ? 'on' : 'off'}</output>;
+    }
+    render(<UnmountedSeed />);
+    expect(screen.getByRole('status')).toHaveTextContent('on');
+
+    // Navigating away before BlogPage mounts clears the negative seed on popstate.
+    activeSeed = undefined;
+    act(() => {
+      window.dispatchEvent(new window.PopStateEvent('popstate'));
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('off');
+  });
+
+  it('also clears an unclaimed negative seed on hashchange', () => {
+    let activeSeed: 'customPages' | undefined = 'customPages';
+    const seed = () => activeSeed;
+    function UnmountedHashSeed() {
+      const { counts } = useDemandRegistry(seed);
+      return <output>{counts.customPages ? 'on' : 'off'}</output>;
+    }
+    render(<UnmountedHashSeed />);
+    expect(screen.getByRole('status')).toHaveTextContent('on');
+
+    activeSeed = undefined;
+    act(() => {
+      window.dispatchEvent(new window.HashChangeEvent('hashchange'));
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('off');
   });
 });

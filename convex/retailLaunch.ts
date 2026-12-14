@@ -9,31 +9,48 @@ import { MAX_ORDER_QUANTITY, publicQuantityRules } from '../lib/orderQuantity';
 import { v } from 'convex/values';
 import { viewer } from './holmAccess';
 import { reserveCredit } from './holmCredit';
-import { internalMutation, internalQuery, query, type QueryCtx } from './_generated/server';
+import { internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { internalMutation as catalogInternalMutation } from './functions';
 import type { Doc } from './_generated/dataModel';
+import { catalogCategoryFilter } from './catalog';
+import { matchesCatalogCategoryFilter } from '../lib/productCategories';
 import { paginationOptsValidator } from 'convex/server';
 import { checkQuantity } from '../lib/commerce';
 import { launchPrice, retailDelivery, retailDescription } from '../lib/retailLaunch';
-import { isLighting } from '../lib/catCategory';
 import {
-  retailDetail,
-  storefrontListing,
-  currentZuoStorefrontListing,
-  zuoRetailEnabled,
-  type AshcroftReviewEvidence,
-} from './retailStorefront';
+  isRetailCollection,
+  retailCollectionFor,
+  type RetailCollection,
+  type RetailListingCollection,
+} from './retailCollection';
+import { retailDetail, storefrontListing, currentZuoStorefrontListing, zuoListingEnabled } from './retailStorefront';
 import { resolveAttribution } from './holmPartners';
 
-async function currentRetailListing(
+type StorefrontEvidence = NonNullable<Parameters<typeof storefrontListing>[2]>;
+type PreloadedListingContext = {
+  product?: Doc<'commerceProducts'> | null;
+  meta?: Doc<'catProductMeta'> | null;
+};
+
+/** One published retail listing as a storefront card, or null while its supplier is not sellable. */
+async function storefrontCard(
   ctx: QueryCtx,
   listing: Doc<'commerceListings'>,
-  evidence?: AshcroftReviewEvidence
+  evidence: StorefrontEvidence,
+  preloaded?: PreloadedListingContext
 ) {
-  const product = await ctx.db.get(listing.productId);
-  if (product?.provider === 'ashcroft') return storefrontListing(ctx, listing, evidence);
-  if (product?.provider === 'zuo' && zuoRetailEnabled()) {
-    const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
-    return currentZuoStorefrontListing(ctx, listing, meta?.commissionCategory === 'decor' ? 'decor' : 'furniture', evidence?.now);
+  const product = preloaded?.product !== undefined ? preloaded.product : await ctx.db.get(listing.productId);
+  if (product?.provider === 'ashcroft') {
+    return storefrontListing(ctx, listing, evidence, { product, meta: preloaded?.meta });
+  }
+  // v2 Zuo listings appear only when the flag matching this listing's mode is switched on.
+  if (product?.provider === 'zuo' && zuoListingEnabled(listing)) {
+    const meta =
+      preloaded?.meta !== undefined
+        ? preloaded.meta
+        : await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
+    const collection = retailCollectionFor(product, meta, listing.snapshot);
+    return currentZuoStorefrontListing(ctx, listing, isRetailCollection(collection) ? collection : 'furniture', evidence.now);
   }
   return null;
 }
@@ -42,8 +59,8 @@ export const storefrontPage = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
     const batch = await ctx.db.query('commerceListings').withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true)).paginate(args.paginationOpts);
-    const evidence: AshcroftReviewEvidence = { feed: await latestFeed(ctx), now: Date.now() };
-    const page = await Promise.all(batch.page.map(listing => currentRetailListing(ctx, listing, evidence)));
+    const evidence = { feed: await latestFeed(ctx), now: Date.now() };
+    const page = await Promise.all(batch.page.map(listing => storefrontCard(ctx, listing, evidence)));
     return { ...batch, page: page.filter(p => p !== null) };
   },
 });
@@ -58,7 +75,7 @@ export const relatedPieces = query({
     const candidates = await ctx.db.query('commerceListings')
       .withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true))
       .take(RELATED_SCAN_LIMIT);
-    const evidence: AshcroftReviewEvidence = { feed: await latestFeed(ctx), now: Date.now() };
+    const evidence = { feed: await latestFeed(ctx), now: Date.now() };
     type RelatedCard = {
       _id: Doc<'commerceListings'>['productId'];
       name: string;
@@ -73,26 +90,17 @@ export const relatedPieces = query({
       const sameCategoryCandidate = listing.snapshot.category === category;
       if (!sameCategoryCandidate && sameCategory.length + sameCollection.length >= RELATED_RESULT_LIMIT)
         continue;
+      // Backfilled rows carry their collection; skip mismatches before any reads.
+      if (listing.collection !== undefined && listing.collection !== collection) continue;
       const product = await ctx.db.get(listing.productId);
       if (!product) continue;
-      let row = null;
-      if (product.provider === 'ashcroft') {
-        const s = listing.snapshot;
-        let listingCollection: 'furniture' | 'decor' = isLighting(`${s.category} ${s.name}`)
-          ? 'decor'
-          : 'furniture';
-        if (listingCollection !== 'decor' && listing.pricingMode === 'approved_v2') {
-          const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', listing.productId)).unique();
-          if (meta?.commissionCategory === 'decor') listingCollection = 'decor';
-        }
-        if (listingCollection !== collection) continue;
-        row = await storefrontListing(ctx, listing, evidence);
-      } else if (product.provider === 'zuo' && zuoRetailEnabled()) {
-        const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
-        const listingCollection = meta?.commissionCategory === 'decor' ? 'decor' : 'furniture';
-        if (listingCollection !== collection) continue;
-        row = await currentZuoStorefrontListing(ctx, listing, listingCollection, evidence.now);
+      if (product.provider !== 'ashcroft' && !(product.provider === 'zuo' && zuoListingEnabled(listing))) continue;
+      let meta: Doc<'catProductMeta'> | null | undefined;
+      if (listing.collection === undefined) {
+        meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
+        if (retailCollectionFor(product, meta, listing.snapshot) !== collection) continue;
       }
+      const row = await storefrontCard(ctx, listing, evidence, { product, meta });
       if (!row || row.collection !== collection) continue;
       const card: RelatedCard = { _id: row._id, name: row.name, images: row.images, imageMedia: row.imageMedia, price: row.price };
       if (row.category === category) sameCategory.push(card);
@@ -101,6 +109,169 @@ export const relatedPieces = query({
     }
     return [...sameCategory, ...sameCollection].slice(0, RELATED_RESULT_LIMIT);
   },
+});
+
+/** Published listing rows one preview may inspect cheaply before hydrating matching candidates. */
+export const PREVIEW_SCAN_BUDGET = 1000;
+/** Maximum legacy (unbackfilled) retail listings inspected during the deploy-skew fallback pass. */
+export const PREVIEW_LEGACY_SCAN_BUDGET = 150;
+/** Maximum candidate listings a single preview will hydrate (offer/stock resolution). */
+export const PREVIEW_HYDRATION_BUDGET = 48;
+/** Maximum legacy retail listings patched per automatic collection backfill page. */
+export const RETAIL_COLLECTION_BACKFILL_PAGE_SIZE = 50;
+const PREVIEW_CHUNK = 12;
+
+type PreviewCandidate = {
+  listing: Doc<'commerceListings'>;
+  product: Doc<'commerceProducts'>;
+  meta?: Doc<'catProductMeta'> | null;
+};
+
+/** Cheap pre-hydration candidate filter: checks category, provider/flag, and collection without offer/stock resolution. */
+async function previewCandidate(
+  ctx: QueryCtx,
+  listing: Doc<'commerceListings'>,
+  collection: RetailCollection,
+  categoryFilter: Parameters<typeof matchesCatalogCategoryFilter>[1] | undefined
+): Promise<PreviewCandidate | null> {
+  if (categoryFilter && !matchesCatalogCategoryFilter({ category: listing.snapshot.category }, categoryFilter)) {
+    return null;
+  }
+  if (listing.collection !== undefined && listing.collection !== collection) return null;
+  const product = await ctx.db.get(listing.productId);
+  if (!product) return null;
+  if (product.provider === 'zuo') {
+    if (!zuoListingEnabled(listing)) return null;
+  } else if (product.provider !== 'ashcroft') {
+    return null;
+  }
+  let meta: Doc<'catProductMeta'> | null | undefined;
+  if (listing.collection === undefined) {
+    meta = await ctx.db.query('catProductMeta').withIndex('by_product', (q) => q.eq('productId', listing.productId)).first();
+    if (retailCollectionFor(product, meta, listing.snapshot) !== collection) return null;
+  }
+  return { listing, product, meta };
+}
+
+/**
+ * Homepage and category previews: select matching candidates cheaply via the additive
+ * collection index (plus a small deploy-skew pass over legacy rows without `collection`) and
+ * snapshot category before hydrating offers, stopping as soon as `limit` cards match.
+ */
+export const storefrontPreview = query({
+  args: { collection: v.string(), limit: v.number(), categoryFilter: v.optional(catalogCategoryFilter) },
+  handler: async (ctx, args) => {
+    if (!isRetailCollection(args.collection)) return [];
+    const collection = args.collection;
+    const limit = Math.min(Math.max(Math.floor(args.limit) || 1, 1), 24);
+    const evidence = { feed: await latestFeed(ctx), now: Date.now() };
+    const cards: NonNullable<Awaited<ReturnType<typeof storefrontCard>>>[] = [];
+    const chunkSize = Math.min(PREVIEW_CHUNK, Math.max(limit * 2, 6));
+    let chunk: PreviewCandidate[] = [];
+    let scanned = 0;
+    let legacyScanned = 0;
+    let hydrated = 0;
+
+    const flush = async () => {
+      if (!chunk.length) return;
+      const batch = chunk;
+      chunk = [];
+      hydrated += batch.length;
+      const resolved = await Promise.all(
+        batch.map(({ listing, product, meta }) => storefrontCard(ctx, listing, evidence, { product, meta }))
+      );
+      for (const card of resolved) {
+        if (card && card.collection === collection && (!args.categoryFilter || matchesCatalogCategoryFilter(card, args.categoryFilter)) && cards.length < limit) {
+          cards.push(card);
+        }
+      }
+    };
+
+    for (const targetCollection of [collection, undefined] as const) {
+      if (cards.length >= limit || scanned >= PREVIEW_SCAN_BUDGET || hydrated >= PREVIEW_HYDRATION_BUDGET) break;
+      for await (const listing of ctx.db
+        .query('commerceListings')
+        .withIndex('by_channel_published_collection', (q) =>
+          q.eq('channel', 'retail').eq('published', true).eq('collection', targetCollection)
+        )) {
+        if (targetCollection === undefined && ++legacyScanned > PREVIEW_LEGACY_SCAN_BUDGET) break;
+        if (++scanned > PREVIEW_SCAN_BUDGET) break;
+        const candidate = await previewCandidate(ctx, listing, collection, args.categoryFilter);
+        if (!candidate) continue;
+        chunk.push(candidate);
+        if (chunk.length >= chunkSize || hydrated + chunk.length >= PREVIEW_HYDRATION_BUDGET) {
+          await flush();
+          if (cards.length >= limit || hydrated >= PREVIEW_HYDRATION_BUDGET) break;
+        }
+      }
+      await flush();
+    }
+    return cards;
+  },
+});
+
+export type RetailCollectionBackfillCursor = {
+  afterCreationTime: number;
+  skipIds: string[];
+};
+
+/**
+ * Backfills `collection` on one bounded page of legacy published retail listings whose
+ * `collection` is still `undefined`, using the shared `retailCollectionFor` helper.
+ * Every scanned listing is patched (`'furniture' | 'decor' | 'none'`), so patched rows
+ * immediately leave the `collection === undefined` index range and progress persists
+ * naturally across continuations and cron runs without needing a stored cursor.
+ * Uses index range `.take(limit + 1)` instead of `.paginate()` so it composes safely
+ * inside existing scheduled mutations without adding cron invocations.
+ */
+export async function backfillRetailListingCollectionsPage(
+  ctx: Pick<MutationCtx, 'db'>,
+  opts: { cursor?: RetailCollectionBackfillCursor | null; limit?: number } = {}
+) {
+  const limit = Math.min(Math.max(Math.floor(opts.limit ?? RETAIL_COLLECTION_BACKFILL_PAGE_SIZE), 1), 100);
+  const fetched = await ctx.db
+    .query('commerceListings')
+    .withIndex('by_channel_published_collection', (q) =>
+      q.eq('channel', 'retail').eq('published', true).eq('collection', undefined)
+    )
+    .take(limit + 1);
+  const page = fetched.slice(0, limit);
+  const isDone = fetched.length <= limit;
+  let patched = 0;
+
+  for (const listing of page) {
+    const product = await ctx.db.get(listing.productId);
+    const meta =
+      product && (product.provider === 'ashcroft' || product.provider === 'zuo')
+        ? await ctx.db.query('catProductMeta').withIndex('by_product', (q) => q.eq('productId', product._id)).first()
+        : null;
+    const collection: RetailListingCollection = product
+      ? retailCollectionFor(product, meta, listing.snapshot)
+      : 'none';
+    await ctx.db.patch(listing._id, { collection });
+    patched++;
+  }
+
+  return {
+    scanned: page.length,
+    patched,
+    isDone,
+    nextCursor: null as RetailCollectionBackfillCursor | null,
+  };
+}
+
+const backfillCursorValidator = v.object({
+  afterCreationTime: v.number(),
+  skipIds: v.array(v.string()),
+});
+
+/** Paged internal backfill for legacy retail listing collections. */
+export const backfillRetailCollections = catalogInternalMutation({
+  args: {
+    cursor: v.optional(v.union(backfillCursorValidator, v.null())),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => backfillRetailListingCollectionsPage(ctx, args),
 });
 
 export const catalog = query({

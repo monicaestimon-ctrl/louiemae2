@@ -5,7 +5,7 @@
 import { v } from 'convex/values';
 import { internalMutation, mutation, query } from './_generated/server';
 import type { MutationCtx } from './_generated/server';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { requireUser } from './holmAccess';
@@ -97,7 +97,32 @@ export const onEvent = internalMutation({
   handler: (ctx, a) => recompute(ctx, a.beneficiaryId, 'event', a.watermark),
 });
 
-/** Hourly watchdog: resume an expired work lease before starting today's due run. */
+async function armWatchdog(ctx: MutationCtx, runId: Id<'prgTierRuns'>, generation: number, leaseUntil: number) {
+  await ctx.scheduler.runAt(leaseUntil + 60_000, internal.prgTiers.dailyWatchdog, { runId, generation });
+}
+
+async function resumeDailyRun(ctx: MutationCtx, run: Doc<'prgTierRuns'>, now: number) {
+  const generation = run.generation + 1;
+  const leaseUntil = now + LEASE_MS;
+  await ctx.db.patch(run._id, { generation, leaseUntil, updatedAt: now });
+  await ctx.scheduler.runAfter(0, internal.prgTiers.dailyPage, { runId: run._id, generation, expectedCursor: run.cursor });
+  await armWatchdog(ctx, run._id, generation, leaseUntil);
+  return { resumed: run.localDate };
+}
+
+/** Follow the run across Chicago midnight and stop when it finishes or another worker takes over. */
+export const dailyWatchdog = internalMutation({
+  args: { runId: v.id('prgTierRuns'), generation: v.number() },
+  handler: async (ctx, a) => {
+    const run = await ctx.db.get(a.runId);
+    if (!run || run.status !== 'running' || run.generation !== a.generation) return;
+    const now = Date.now();
+    if (run.leaseUntil <= now) return resumeDailyRun(ctx, run, now);
+    await armWatchdog(ctx, run._id, run.generation, run.leaseUntil);
+  },
+});
+
+/** Resume an expired work lease before starting today's due run. */
 export const dailyTick = internalMutation({
   args: { now: v.optional(v.number()) },
   handler: async (ctx, a) => {
@@ -106,20 +131,18 @@ export const dailyTick = internalMutation({
     if (!policy) return { skipped: 'policy not approved' };
     const schedule = await maybeConfig<CommissionSchedule>(ctx, 'commissionSchedule', 'commission-schedule');
     if (!schedule) return { skipped: 'schedule not approved' };
-    const expired = await ctx.db.query('prgTierRuns').withIndex('by_status_lease', q => q.eq('status', 'running').lte('leaseUntil', Date.now())).first();
-    if (expired) {
-      const generation = expired.generation + 1;
-      await ctx.db.patch(expired._id, { generation, leaseUntil: Date.now() + LEASE_MS, updatedAt: Date.now() });
-      await ctx.scheduler.runAfter(0, internal.prgTiers.dailyPage, { runId: expired._id, generation, expectedCursor: expired.cursor });
-      return { resumed: expired.localDate };
-    }
+    const wallClock = Date.now();
+    const expired = await ctx.db.query('prgTierRuns').withIndex('by_status_lease', q => q.eq('status', 'running').lte('leaseUntil', wallClock)).first();
+    if (expired) return resumeDailyRun(ctx, expired, wallClock);
     const localDate = tierDateDue(now, policy.value.tz, policy.value.dailyLocal);
     if (!localDate) return { skipped: 'before scheduled time' };
     const prior = await ctx.db.query('prgTierRuns').withIndex('by_date', q => q.eq('localDate', localDate)).unique();
     if (prior) return { skipped: prior.status === 'running' ? 'in progress' : 'finished', status: prior.status };
+    const leaseUntil = wallClock + LEASE_MS;
     const id = await ctx.db.insert('prgTierRuns', { localDate, tz: policy.value.tz, computedAt: now, policyId: policy.id, scheduleId: schedule.id,
-      status: 'running', cursor: null, generation: 1, leaseUntil: Date.now() + LEASE_MS, processed: 0, reviewCount: 0, startedAt: Date.now(), updatedAt: Date.now() });
+      status: 'running', cursor: null, generation: 1, leaseUntil, processed: 0, reviewCount: 0, startedAt: wallClock, updatedAt: wallClock });
     await ctx.scheduler.runAfter(0, internal.prgTiers.dailyPage, { runId: id, generation: 1, expectedCursor: null });
+    await armWatchdog(ctx, id, 1, leaseUntil);
     return { started: localDate };
   },
 });

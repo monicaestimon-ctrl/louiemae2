@@ -506,6 +506,48 @@ export const dispatchDueJobs = maintainedMutation({
     args: {},
     handler: async (ctx) => {
         const now = Date.now();
+
+        // Check for expired leases and due work before recording a cjWorkerRuns row so
+        // idle cron ticks perform zero database writes.
+        const expiredSubmitting = await ctx.db
+            .query("cjSourcingJobs")
+            .withIndex("by_state_lease_expiry", (q) => q.eq("state", "submitting").gt("leaseExpiresAt", 0).lte("leaseExpiresAt", now))
+            .take(10);
+        const expiredReadJobs: Doc<"cjSourcingJobs">[] = [];
+        for (const state of ["submitted", "processing", "awaiting_catalog", "retry_wait"] as const) {
+            const rows = await ctx.db
+                .query("cjSourcingJobs")
+                .withIndex("by_state_lease_expiry", (q) => q.eq("state", state).gt("leaseExpiresAt", 0).lte("leaseExpiresAt", now))
+                .take(10);
+            for (const job of rows) {
+                if (job.leaseToken) expiredReadJobs.push(job);
+            }
+        }
+        if (expiredSubmitting.length === 0 && expiredReadJobs.length === 0) {
+            let hasDueJob = false;
+            for (const state of ["submitted", "processing", "awaiting_catalog", "retry_wait", "queued"] as const) {
+                const dueJob = await ctx.db
+                    .query("cjSourcingJobs")
+                    .withIndex("by_state_next_attempt", (q) => q.eq("state", state).gt("nextAttemptAt", 0).lte("nextAttemptAt", now))
+                    .first();
+                if (dueJob) {
+                    hasDueJob = true;
+                    break;
+                }
+            }
+            if (!hasDueJob) {
+                return {
+                    runId: null,
+                    claimed: 0,
+                    recovered: 0,
+                    dailySourceTarget: CJ_DAILY_SOURCE_TARGET,
+                    acceptedToday: 0,
+                    activeSubmissions: 0,
+                    dailySourceCapacity: CJ_DAILY_SOURCE_TARGET,
+                };
+            }
+        }
+
         const runId = `dispatch:${now}`;
         const runRecordId = await ctx.db.insert("cjWorkerRuns", {
             runId,
@@ -531,10 +573,6 @@ export const dispatchDueJobs = maintainedMutation({
             ? Math.min(apiControl!.sourceQuotaBlockedUntil!, getCjQuotaResetAt(now))
             : undefined;
 
-        const expiredSubmitting = await ctx.db
-            .query("cjSourcingJobs")
-            .withIndex("by_state_lease_expiry", (q) => q.eq("state", "submitting").lte("leaseExpiresAt", now))
-            .take(10);
         for (const job of expiredSubmitting) {
             const attempt = job.activeAttemptId ? await ctx.db.get(job.activeAttemptId) : null;
             const ambiguous = attempt?.state === "sending";
@@ -552,24 +590,17 @@ export const dispatchDueJobs = maintainedMutation({
             });
         }
         let recoveredReadLeases = 0;
-        for (const state of ["submitted", "processing", "awaiting_catalog", "retry_wait"] as const) {
-            const rows = await ctx.db
-                .query("cjSourcingJobs")
-                .withIndex("by_state_lease_expiry", (q) => q.eq("state", state).lte("leaseExpiresAt", now))
-                .take(10);
-            for (const job of rows) {
-                if (!job.leaseToken) continue;
-                await ctx.db.patch(job._id, {
-                    nextAttemptAt: now,
-                    leaseToken: undefined,
-                    leaseExpiresAt: undefined,
-                    lastErrorCode: "WORKER_LEASE_EXPIRED",
-                    lastErrorMessage: "A read-only CJ worker lease expired and was safely rescheduled.",
-                    updatedAt: now,
-                    version: job.version + 1,
-                });
-                recoveredReadLeases++;
-            }
+        for (const job of expiredReadJobs) {
+            await ctx.db.patch(job._id, {
+                nextAttemptAt: now,
+                leaseToken: undefined,
+                leaseExpiresAt: undefined,
+                lastErrorCode: "WORKER_LEASE_EXPIRED",
+                lastErrorMessage: "A read-only CJ worker lease expired and was safely rescheduled.",
+                updatedAt: now,
+                version: job.version + 1,
+            });
+            recoveredReadLeases++;
         }
 
         const acceptedToday = await ctx.db
@@ -593,14 +624,14 @@ export const dispatchDueJobs = maintainedMutation({
             if (readDue.length >= MAX_READ_JOBS_PER_DISPATCH) break;
             const rows = await ctx.db
                 .query("cjSourcingJobs")
-                .withIndex("by_state_next_attempt", (q) => q.eq("state", state).lte("nextAttemptAt", now))
+                .withIndex("by_state_next_attempt", (q) => q.eq("state", state).gt("nextAttemptAt", 0).lte("nextAttemptAt", now))
                 .take(MAX_READ_JOBS_PER_DISPATCH - readDue.length);
             readDue.push(...rows);
         }
 
         const retryDue = await ctx.db
             .query("cjSourcingJobs")
-            .withIndex("by_state_next_attempt", (q) => q.eq("state", "retry_wait").lte("nextAttemptAt", now))
+            .withIndex("by_state_next_attempt", (q) => q.eq("state", "retry_wait").gt("nextAttemptAt", 0).lte("nextAttemptAt", now))
             .take(DISPATCH_BATCH_SIZE);
         for (const job of retryDue) {
             if (readDue.length >= MAX_READ_JOBS_PER_DISPATCH) break;
@@ -618,7 +649,7 @@ export const dispatchDueJobs = maintainedMutation({
         if (sourceDue.length < sourceCandidateLimit) {
             const queued = await ctx.db
                 .query("cjSourcingJobs")
-                .withIndex("by_state_next_attempt", (q) => q.eq("state", "queued").lte("nextAttemptAt", now))
+                .withIndex("by_state_next_attempt", (q) => q.eq("state", "queued").gt("nextAttemptAt", 0).lte("nextAttemptAt", now))
                 .take(sourceCandidateLimit - sourceDue.length);
             sourceDue.push(...queued);
         }
