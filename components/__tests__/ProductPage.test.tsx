@@ -262,6 +262,41 @@ it('clears Link copied after 3s and announces gallery moves in an sr-only live r
   }
 });
 
+it('preserves a newly chosen multi-size style and keeps focus on the option control when ?variant= clears', () => {
+  state.product = {
+    ...product,
+    variants: [
+      { id: 'blue-s', name: 'Blue / S', image: '/blue.jpg', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 0 },
+      { id: 'red-s', name: 'Red / S', image: '/red.jpg', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 0 },
+      { id: 'red-m', name: 'Red / M', image: '/red.jpg', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 10 },
+    ],
+  };
+  const view = render(<ProductPage id="stable-id" variantId="blue-s" />);
+  const redStyle = screen.getByRole('button', { name: 'Style: Red / S' });
+  redStyle.focus();
+  fireEvent.click(redStyle);
+  view.rerender(<ProductPage id="stable-id" />);
+  expect(redStyle).toHaveAttribute('aria-pressed', 'true');
+  expect(document.activeElement).toBe(redStyle);
+  expect(screen.getByRole('button', { name: 'Red / S' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Red / M' })).toBeInTheDocument();
+});
+
+it('lets Zuo delivery planning decide eligibility for planning-only listings while keeping Add to Cart gated', async () => {
+  state.product = {
+    ...product,
+    inStock: false,
+    fulfillmentProvider: 'zuo',
+    variants: [
+      { id: 'plan-1', name: 'Natural', inStock: false, quantityRules: { minimum: 2, increment: 2 }, priceAdjustment: 0 },
+    ],
+  };
+  render(<ProductPage id="stable-id" />);
+  expect(screen.getByRole('button', { name: 'Out of Stock' })).toBeDisabled();
+  expect(await screen.findByText('Estimate option: plan-1 packs:none')).toBeInTheDocument();
+  expect(screen.queryByRole('group', { name: 'Quantity' })).not.toBeInTheDocument();
+});
+
 it('latches Related Pieces once near and provides a dismissible lightbox error fallback', async () => {
   const callbacks: globalThis.IntersectionObserverCallback[] = [];
   const origIO = globalThis.IntersectionObserver;

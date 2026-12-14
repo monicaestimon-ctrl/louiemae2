@@ -120,10 +120,15 @@ try {
     );
     await page.waitForFunction(() => document.activeElement === document.querySelector('main h1'));
     assert.equal(await page.$eval('[aria-pressed="false"]', (n) => n.tagName), 'BUTTON');
-    await page.evaluate(() =>
-      [...document.querySelectorAll('main button')].find((n) => n.textContent === 'Walnut').click()
-    );
+    await page.evaluate(() => {
+      const button = [...document.querySelectorAll('main button')].find(
+        (n) => n.textContent === 'Walnut'
+      );
+      button.focus();
+      button.click();
+    });
     await page.waitForFunction(() => location.search === '?variant=zuo-walnut');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Walnut');
     await page.reload();
     await page.waitForFunction(
       () => document.querySelector('main [aria-pressed="true"]')?.textContent === 'Walnut'

@@ -304,6 +304,9 @@ const AppContent = () => {
   let dynamicPageData = null;
 
   const selectedProductRoute = productRoute(activePage);
+  const routeBoundaryKey = selectedProductRoute
+    ? `/products/${selectedProductRoute.id}`
+    : activePage;
   if (selectedProductRoute)
     currentView = <ProductPage key={selectedProductRoute.id} {...selectedProductRoute} />;
   else if (activePage === 'admin') currentView = <AdminPage />;
@@ -497,7 +500,7 @@ const AppContent = () => {
 
       {/* Main Content Area */}
       <div id="main-content" tabIndex={-1}>
-        <ErrorBoundary key={activePage} retryLocally>
+        <ErrorBoundary key={routeBoundaryKey} retryLocally>
           <Suspense fallback={<PageFallback hidden={initialDocumentPresent || initialCollectionPresent || initialPagePresent || initialJournalPresent} />}>
             {activePage.startsWith('#support') ? (
               <SupportPage section={activePage.match(/#support\/(.+)/)?.[1]} />
