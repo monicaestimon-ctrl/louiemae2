@@ -1,4 +1,5 @@
 
+import './admin/admin-tailwind.css';
 import React, { useState, useRef } from 'react';
 import DeliveryBoundary from './delivery/DeliveryBoundary';
 import CommerceV2Admin from './admin/CommerceV2Admin';

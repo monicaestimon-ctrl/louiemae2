@@ -93,4 +93,14 @@ describe('initial public product document', () => {
       ]);
     }
   });
+  it('strips the unused italic font preload on upright product documents while keeping the upright preload', () => {
+    const withFonts = template.replace(
+      '</head>',
+      '<link rel="preload" href="/fonts/cormorant-garamond-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />' +
+        '<link rel="preload" href="/fonts/cormorant-garamond-latin-400-italic.woff2" as="font" type="font/woff2" crossorigin /></head>'
+    );
+    const html = productDocument(withFonts, product)!;
+    expect(html).toContain('/fonts/cormorant-garamond-latin-400-normal.woff2');
+    expect(html).not.toContain('/fonts/cormorant-garamond-latin-400-italic.woff2');
+  });
 });

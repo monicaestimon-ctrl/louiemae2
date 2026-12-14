@@ -82,7 +82,7 @@ export const StoryPage: React.FC = () => {
             <div className="space-y-24 md:space-y-36">
 
                {/* Chapter 1 — The Heart Behind the Name */}
-               <FadeIn delay={100} className="relative z-10">
+               <FadeIn delay={100} className="below-fold relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter I</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.oneTitle}</h2>
@@ -113,7 +113,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Chapter 2 — From Garage Sparks to Boutique Dreams */}
-               <FadeIn delay={200} className="relative z-10">
+               <FadeIn delay={200} className="below-fold relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter II</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.twoTitle}</h2>
@@ -127,7 +127,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Chapter 3 — A New Chapter: Love & Legacy */}
-               <FadeIn delay={300} className="relative z-10">
+               <FadeIn delay={300} className="below-fold relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter III</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.threeTitle}</h2>
@@ -141,7 +141,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Chapter 4 — A Pause That Prepared Me */}
-               <FadeIn delay={400} className="relative z-10">
+               <FadeIn delay={400} className="below-fold relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter IV</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.fourTitle}</h2>
@@ -169,7 +169,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Sign off */}
-               <FadeIn delay={500} className="mt-16 pt-12 flex flex-col items-center text-center gap-6 relative z-10">
+               <FadeIn delay={500} className="below-fold mt-16 pt-12 flex flex-col items-center text-center gap-6 relative z-10">
                   <p className="text-[10px] uppercase tracking-[0.3em] text-bronze">With deep gratitude</p>
                   <div className="flex flex-col items-center">
                      <h3 className="font-serif text-3xl md:text-4xl font-medium text-earth mb-2 tracking-tight">Monica Alexandra Estimon</h3>
