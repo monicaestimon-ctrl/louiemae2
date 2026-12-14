@@ -1,3 +1,37 @@
+/**
+ * Single source of truth for admin-only modules whose Tailwind utilities are bundled lazily
+ * with AdminPage (components/admin/admin-tailwind.css via tailwind.admin.config.js).
+ * Excluded from index.html's storefront CSS and scoped under .lm-admin-root in the lazy sheet.
+ */
+export const ADMIN_TAILWIND_CONTENT = [
+  './components/AdminPage.tsx',
+  './components/AdminOrders.tsx',
+  './components/AdminProductPicker.tsx',
+  './components/CJControlRoom.tsx',
+  './components/CJListingReview.tsx',
+  './components/CJPricingReview.tsx',
+  './components/CJProductSplit.tsx',
+  './components/CJRiskCheck.tsx',
+  './components/CJSettings.tsx',
+  './components/CJVariantManager.tsx',
+  './components/CJVariantQueue.tsx',
+  './components/CommerceProjects.tsx',
+  './components/CommerceStudio.tsx',
+  './components/NewsletterStudio.tsx',
+  './components/ProductHealthPanel.tsx',
+  './components/ProductImageGallery.tsx',
+  './components/ProductImport.tsx',
+  './components/ProductStudio.tsx',
+  './components/ProductNameAvailability.tsx',
+  './components/ProductSubcategorySelector.tsx',
+  './components/RichTextEditor.tsx',
+  './components/SourcingPageControls.tsx',
+  './components/TrendsiManualAdmin.tsx',
+  './components/VariantImagePicker.tsx',
+  './components/import/**/*.{ts,tsx}',
+  './components/admin/**/*.{ts,tsx}',
+];
+
 /** @type {import('tailwindcss').Config} */
 // Build-time Tailwind for the storefront (index.html → index.tsx). Replaces the
 // runtime Play CDN, which blocked first paint and compiled styles on the phone.
@@ -9,33 +43,7 @@ export default {
     './constants.ts',
     './components/**/*.{ts,tsx}',
     './contexts/**/*.{ts,tsx}',
-    // Admin-only modules load their Tailwind utilities with the lazy AdminPage chunk
-    // via components/admin/admin-tailwind.css (tailwind.admin.config.js).
-    '!./components/AdminPage.tsx',
-    '!./components/AdminOrders.tsx',
-    '!./components/AdminProductPicker.tsx',
-    '!./components/CJControlRoom.tsx',
-    '!./components/CJListingReview.tsx',
-    '!./components/CJPricingReview.tsx',
-    '!./components/CJProductSplit.tsx',
-    '!./components/CJRiskCheck.tsx',
-    '!./components/CJSettings.tsx',
-    '!./components/CJVariantManager.tsx',
-    '!./components/CJVariantQueue.tsx',
-    '!./components/CommerceProjects.tsx',
-    '!./components/CommerceStudio.tsx',
-    '!./components/NewsletterStudio.tsx',
-    '!./components/ProductHealthPanel.tsx',
-    '!./components/ProductImageGallery.tsx',
-    '!./components/ProductImport.tsx',
-    '!./components/ProductStudio.tsx',
-    '!./components/ProductNameAvailability.tsx',
-    '!./components/ProductSubcategorySelector.tsx',
-    '!./components/RichTextEditor.tsx',
-    '!./components/SourcingPageControls.tsx',
-    '!./components/TrendsiManualAdmin.tsx',
-    '!./components/VariantImagePicker.tsx',
-    '!./components/import/**/*.{ts,tsx}',
+    ...ADMIN_TAILWIND_CONTENT.map((pattern) => `!${pattern}`),
   ],
   theme: {
     extend: {

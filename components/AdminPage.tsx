@@ -268,13 +268,20 @@ export const AdminPage: React.FC = () => {
    const { isAuthenticated, isAuthLoading, logout } = useSite();
    const account = useSiteAccount(isAuthenticated, isAuthLoading);
    const access = account.session;
-   if (account.status === 'loading') return <main className="p-6 pt-28"><p role="status">Checking staff access…</p></main>;
-   if (account.status === 'unavailable') return <main className="p-6 pt-28"><h1>Account access temporarily unavailable</h1><p role="status">We cannot verify staff permissions. Please try again.</p><button onClick={() => window.location.reload()}>Try again</button><a href="/#support">Contact support</a></main>;
-   if (!isAuthenticated || access?.owner) return <OwnerAdminPage />;
-   return <main className="mx-auto max-w-6xl p-6 pt-28 space-y-6">
-      <button type="button" onClick={() => logout()}>Sign out</button>
-      {access?.delivery ? <DeliveryBoundary><CommerceV2Admin /></DeliveryBoundary> : <p role="alert">This account does not have staff access.</p>}
-   </main>;
+   let content: React.ReactNode;
+   if (account.status === 'loading') {
+      content = <main className="p-6 pt-28"><p role="status">Checking staff access…</p></main>;
+   } else if (account.status === 'unavailable') {
+      content = <main className="p-6 pt-28"><h1>Account access temporarily unavailable</h1><p role="status">We cannot verify staff permissions. Please try again.</p><button onClick={() => window.location.reload()}>Try again</button><a href="/#support">Contact support</a></main>;
+   } else if (!isAuthenticated || access?.owner) {
+      content = <OwnerAdminPage />;
+   } else {
+      content = <main className="mx-auto max-w-6xl p-6 pt-28 space-y-6">
+         <button type="button" onClick={() => logout()}>Sign out</button>
+         {access?.delivery ? <DeliveryBoundary><CommerceV2Admin /></DeliveryBoundary> : <p role="alert">This account does not have staff access.</p>}
+      </main>;
+   }
+   return <div className="lm-admin-root">{content}</div>;
 };
 /** Owner workspace with visible save failures and independently loaded administrative tools. */
 const OwnerAdminPage: React.FC = () => {

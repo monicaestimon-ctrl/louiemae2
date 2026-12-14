@@ -1,12 +1,12 @@
 @config "../../tailwind.admin.config.js";
 @tailwind utilities;
 
-/* TipTap Rich Text Editor Styles (Admin-only) */
-.tiptap {
+/* TipTap Rich Text Editor Styles (Admin-only, scoped to .lm-admin-root) */
+.lm-admin-root .tiptap {
   outline: none;
 }
 
-.tiptap p.is-editor-empty:first-child::before {
+.lm-admin-root .tiptap p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
   color: rgba(74, 59, 50, 0.25);
@@ -15,6 +15,6 @@
   height: 0;
 }
 
-.tiptap:focus {
+.lm-admin-root .tiptap:focus {
   outline: none;
 }
