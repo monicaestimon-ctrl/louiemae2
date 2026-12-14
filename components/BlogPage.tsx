@@ -2,7 +2,7 @@
 import { JournalIndexLead, JournalArchive, JournalEmptyContent } from './JournalLead';
 import React, { useState } from 'react';
 import { FadeIn } from './FadeIn';
-import { useSite } from '../contexts/BlogContext';
+import { useEditorialDemand, useSite } from '../contexts/BlogContext';
 import { useNewsletter } from '../contexts/NewsletterContext';
 import { Check } from 'lucide-react';
 import { journalUrl } from '../lib/journalUrl';
@@ -11,6 +11,7 @@ import { navigateStorefront } from '../lib/storefrontNavigation';
 import { useJournalMetadata } from './useJournalMetadata';
 
 export const BlogPage: React.FC = () => {
+   useEditorialDemand(true);
    // Use the hook to get dynamic posts
    const { posts, editorialStatus } = useSite();
    const { addSubscriber } = useNewsletter();

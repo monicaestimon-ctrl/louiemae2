@@ -6,6 +6,7 @@ import { mutation as productMutation } from './functions';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { draft, channel, provider } from './commerceTables';
 import { blankCommerceDraft, listingSnapshot, validateDraft } from '../lib/commerce';
+import { retailCollectionFor } from './retailCollection';
 import { evaluateProductCjReadiness } from '../lib/cjFulfillmentReadiness';
 import { listingReady } from './commerceReadiness';
 import { assertCjPricingReady } from '../lib/cjPricingReview';
@@ -221,6 +222,10 @@ export const publish = productMutation({
       channel: c,
       snapshot: listingSnapshot(p.draft, provider, c),
     }));
+    const meta =
+      provider === 'ashcroft' && args.channels.includes('retail')
+        ? await ctx.db.query('catProductMeta').withIndex('by_product', (q) => q.eq('productId', p._id)).first()
+        : null;
     for (const item of ready) {
       const old = await ctx.db
         .query('commerceListings')
@@ -228,9 +233,11 @@ export const publish = productMutation({
           q.eq('productId', p._id).eq('channel', item.channel)
         )
         .unique();
+      const retailCollection = item.channel === 'retail' ? retailCollectionFor(p, meta, item.snapshot) : undefined;
       const data = {
         productId: p._id,
         ...item,
+        ...(retailCollection !== undefined ? { collection: retailCollection } : {}),
         fulfillment: p.draft.variants,
         published: true,
         revision: p.revision,

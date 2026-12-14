@@ -2,12 +2,14 @@
 // read-only; commit writes the category going forward. Earned commission rows are never touched,
 // so historical category, rate and amount stay exactly as earned (CAT04).
 import { v } from 'convex/values';
-import { internalQuery, mutation, query } from './_generated/server';
+import { internalQuery, query } from './_generated/server';
+import { mutation } from './functions';
 import type { QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { audit } from './sysCore';
 import { isLighting, proposeCategory, type CommissionCategory } from '../lib/catCategory';
+import { retailCollectionFor } from './retailCollection';
 import { productTypeFor } from '../lib/holmPartners';
 import { commissionCategory, type HoldReason } from './v2Validators';
 import { slugify } from '../lib/slug';
@@ -88,6 +90,16 @@ export const commit = mutation({
           createdAt: now,
           updatedAt: now,
         });
+      const retailListing = await ctx.db
+        .query('commerceListings')
+        .withIndex('by_product_channel', (q) => q.eq('productId', productId).eq('channel', 'retail'))
+        .unique();
+      if (retailListing) {
+        const nextCollection = retailCollectionFor(p, { commissionCategory: a.category }, retailListing.snapshot);
+        if (nextCollection !== retailListing.collection) {
+          await ctx.db.patch(retailListing._id, { collection: nextCollection, updatedAt: now });
+        }
+      }
       await audit(ctx, { actor: admin.email, action: 'category.commit', entityTable: 'commerceProducts', entityId: productId, before, after: a.category, reason: a.reason });
     }
   },

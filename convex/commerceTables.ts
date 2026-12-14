@@ -191,10 +191,14 @@ export const commerceTables = {
     updatedAt: v.number(),
   })
     .index('by_source', ['sourceKey'])
-    .index('by_cj', ['cjProductId']),
+    .index('by_cj', ['cjProductId'])
+    .index('by_provider', ['provider']),
   commerceListings: defineTable({
     planningOnly: v.optional(v.boolean()),
     pricingMode: v.optional(v.literal('approved_v2')),
+    // Additive retail collection key for indexed storefront previews; legacy rows without it remain supported.
+    // 'none' marks non-storefront retail listings (e.g. cj, owner_managed) so they leave the legacy undefined range.
+    collection: v.optional(v.union(v.literal('furniture'), v.literal('decor'), v.literal('none'))),
     // Retained exact legacy identities survive selective publication; never a payable offer.
     ashcroftIdentityOptions: v.optional(v.array(v.object({ id: v.string(), sku: v.string(), minimum: v.number(), increment: v.number() }))),
     productId: v.id('commerceProducts'),
@@ -206,7 +210,8 @@ export const commerceTables = {
     updatedAt: v.number(),
   })
     .index('by_product_channel', ['productId', 'channel'])
-    .index('by_channel_published', ['channel', 'published']),
+    .index('by_channel_published', ['channel', 'published'])
+    .index('by_channel_published_collection', ['channel', 'published', 'collection']),
   commerceAudit: defineTable({
     entityId: v.string(),
     actor: v.string(),

@@ -11,7 +11,8 @@ import { CollectionSignup } from './CollectionSignup';
 import { ShoppableCard } from './ShoppableCard';
 import { responsiveImage } from '../lib/responsiveImage';
 import { getCategoryParentId, getCategoryLabel } from '../lib/productCategories';
-import { useStoreCatalog, useStoreCategoryOptions, type StoreCardProduct } from './useStoreCatalog';
+import { useStoreCatalog, type StoreCardProduct } from './useStoreCatalog';
+import { useStoreCategoryOptions } from './useStoreCategoryOptions';
 import { useKidsRootPreview } from './useKidsRootPreview';
 
 import { useRecoverableQuery } from '../contexts/useRecoverableQuery';

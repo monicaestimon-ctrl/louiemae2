@@ -163,6 +163,13 @@ export const v2Tables = {
     .index('by_kind_status', ['kind', 'status', 'createdAt'])
     .index('by_entity', ['entityTable', 'entityId']),
 
+  /** Latest computed live alert snapshot for paged background sweeps, separate from review history. */
+  sysAlertStates: defineTable({
+    key: v.string(),
+    alerts: v.array(v.object({ key: v.string(), title: v.string(), detail: v.string() })),
+    checkedAt: v.number(),
+  }).index('by_key', ['key']),
+
   // ---------------- catalog (S04) ----------------
   catSuppliers: defineTable({
     code: v.string(),

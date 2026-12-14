@@ -230,4 +230,45 @@ describe('Ashcroft v2 commission cutover', () => {
     expect(row.reason).toContain('stock');
     expect((await t.run((ctx) => ctx.db.query('catVariants').unique()))!.referralEligible).not.toBe(true);
   });
+
+  it('recomputes retail listing collection when ensureMeta changes commissionCategory', async () => {
+    const t = convexTest(schema, modules);
+    const now = Date.now();
+    const productId = await t.run(async (ctx) => {
+      await seedApproved(ctx, now);
+      await feed(ctx, ['SOF00303102'], now);
+      const pid = await listing(ctx, { sku: 'SOF00303102', name: 'Fixture sofa', category: 'Sofas', cost: 100, retail: 200000, now });
+      const retailListing = (await ctx.db
+        .query('commerceListings')
+        .withIndex('by_product_channel', (q) => q.eq('productId', pid).eq('channel', 'retail'))
+        .unique())!;
+      await ctx.db.patch(retailListing._id, { collection: 'decor' });
+      await ctx.db.insert('catProductMeta', {
+        productId: pid,
+        commissionCategory: 'decor',
+        navCategory: 'Sofas',
+        louieMaeName: 'Fixture sofa',
+        slug: 'fixture-sofa',
+        slugHistory: [],
+        supplierName: 'Ashcroft',
+        holds: [],
+        stage: 'published',
+        createdAt: now,
+        updatedAt: now,
+      });
+      return pid;
+    });
+
+    await pages(t, true);
+
+    const updated = await t.run(async (ctx) => ({
+      meta: await ctx.db.query('catProductMeta').withIndex('by_product', (q) => q.eq('productId', productId)).unique(),
+      retailListing: await ctx.db
+        .query('commerceListings')
+        .withIndex('by_product_channel', (q) => q.eq('productId', productId).eq('channel', 'retail'))
+        .unique(),
+    }));
+    expect(updated.meta?.commissionCategory).toBe('furniture');
+    expect(updated.retailListing?.collection).toBe('furniture');
+  });
 });

@@ -2,7 +2,7 @@ import React from 'react';
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getFunctionName } from 'convex/server';
-import { SiteProvider, useSite } from '../BlogContext';
+import { SiteProvider, useCustomPagesDemand, useEditorialDemand, useSite } from '../BlogContext';
 import { ContentStatusPage } from '../../components/ContentStatusPage';
 
 const mocks = vi.hoisted(() => ({ settings: undefined as unknown, pages: undefined as unknown, session: { owner: true } as unknown, adminRead: [{ _id: 'existing' }] as unknown, mutate: vi.fn() }));
@@ -15,6 +15,8 @@ vi.mock('convex/react', () => ({
 }));
 vi.mock('@convex-dev/auth/react', () => ({ useAuthActions: () => ({ signIn: vi.fn(), signOut: vi.fn() }) }));
 function Probe() {
+  useEditorialDemand(true);
+  useCustomPagesDemand(true);
   const site = useSite();
   return <><nav>{site.siteContent.collections.map(collection => <a key={collection.id} href={`#collection/${collection.id}`}>{collection.title}</a>)}</nav>
     <span data-testid="settings">{site.siteContentStatus}</span>

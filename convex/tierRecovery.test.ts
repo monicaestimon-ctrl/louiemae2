@@ -104,6 +104,22 @@ it('resumes an expired lease from its committed cursor and ignores the previous 
   expect(await s.t.run(ctx => ctx.db.query('prgTierSnapshots').collect())).toHaveLength(3);
 });
 
+it('re-arms a live run across midnight and recovers its original date without another cron', async () => {
+  const s = await setup(2);
+  vi.setSystemTime(Date.UTC(2026, 10, 24, 5, 50)); // 23:50 Chicago
+  await s.t.mutation(internal.prgTiers.dailyTick, {});
+  const run = (await s.runs())[0];
+  await s.t.run(async ctx => {
+    const page = (await ctx.db.system.query('_scheduled_functions').collect()).find(job => job.name === 'prgTiers:dailyPage');
+    expect(page).toBeDefined();
+    await ctx.scheduler.cancel(page!._id);
+    // Processing renewed the lease before the continuation was lost.
+    await ctx.db.patch(run._id, { leaseUntil: Date.UTC(2026, 10, 24, 6, 5) });
+  });
+  await s.drain();
+  expect(await s.runs()).toMatchObject([{ localDate: '2026-11-23', status: 'complete', processed: 2, generation: 2 }]);
+});
+
 it('keeps a newer event result and its immutable rates when an older daily worker resumes', async () => {
   const s = await setup(); const b = s.beneficiaries[0];
   await s.t.mutation(internal.prgTiers.dailyTick, {});

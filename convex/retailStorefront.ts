@@ -1,5 +1,5 @@
 import { verifiedImageMatches } from './catMedia';
-import { isLighting } from '../lib/catCategory';
+import { isRetailCollection, retailCollectionFor, type RetailCollection } from './retailCollection';
 import { approvedAshcroftOffer } from './catAshcroftOffer';
 import { legacySupplierCostMinor } from '../lib/legacySupplierCost';
 import { publicQuantityRules, type OrderQuantityRules } from '../lib/orderQuantity';
@@ -13,11 +13,19 @@ export type AshcroftReviewEvidence = { feed: AshcroftFeed | null; now: number };
 import { isCommerceError } from '../lib/errors';
 
 // Adapt the retail listing into LouieMae's existing product modal and cards.
-export async function storefrontListing(ctx: QueryCtx, listing: Doc<'commerceListings'>, evidence?: AshcroftReviewEvidence) {
+export async function storefrontListing(
+  ctx: QueryCtx,
+  listing: Doc<'commerceListings'>,
+  evidence?: AshcroftReviewEvidence,
+  preloaded?: { product?: Doc<'commerceProducts'> | null; meta?: Doc<'catProductMeta'> | null }
+) {
   const current = evidence ?? { feed: await latestFeed(ctx), now: Date.now() };
-  const product = await ctx.db.get(listing.productId);
+  const product = preloaded?.product !== undefined ? preloaded.product : await ctx.db.get(listing.productId);
   const s = listing.snapshot;
-  const meta = listing.pricingMode === 'approved_v2' ? await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', listing.productId)).unique() : null;
+  const meta =
+    preloaded?.meta !== undefined
+      ? preloaded.meta
+      : await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', listing.productId)).first();
   const rate = retailDelivery(s.category, s.name);
   const variants = await Promise.all(s.variants.map(async v => {
     const quantityRules = publicQuantityRules(v.minimum, v.increment);
@@ -33,9 +41,10 @@ export async function storefrontListing(ctx: QueryCtx, listing: Doc<'commerceLis
         legacySupplierCostMinor(listing.fulfillment?.find(f => f.id === v.id)?.cost, product.draft.currency, product.draft.usdRate) !== null && ashcroftAvailableFromFeed(current.feed, listing.fulfillment?.find(f => f.id === v.id)?.sku, s.description, v.minimum, current.now),
     };
   }));
+  const derivedCollection = retailCollectionFor(product ?? { provider: 'ashcroft' }, meta, s);
   const price = Math.min(...variants.map(v => v.price));
   return { _id: listing.productId, name: s.name, description: [retailDescription(s.description), s.facts].filter(Boolean).join('\n\n'),
-    category: s.category, collection: meta?.commissionCategory === 'decor' || isLighting(`${s.category} ${s.name}`) ? 'decor' : 'furniture',
+    category: s.category, collection: isRetailCollection(derivedCollection) ? derivedCollection : 'furniture',
     images: s.images, imageMedia: s.imageMedia, price, deliveryFee: (rate?.delivery ?? 0) / 100,
     checkoutMode: listing.pricingMode === 'approved_v2' ? 'v2' as const : 'legacy' as const,
     fulfillmentProvider: 'ashcroft' as const, inStock: variants.some(v => v.inStock),
@@ -62,8 +71,14 @@ function zuoStorefrontListing(listing: Doc<'commerceListings'>, collection: 'fur
 
 export const zuoRetailEnabled = () => process.env.RETAIL_ZUO_CHECKOUT_ENABLED === 'true' || process.env.DELIVERY_PLANNING_ENABLED === 'true';
 
+/** True only when the feature flag matching this specific Zuo listing mode is enabled. */
+export const zuoListingEnabled = (listing: Pick<Doc<'commerceListings'>, 'planningOnly'>) =>
+  listing.planningOnly
+    ? process.env.DELIVERY_PLANNING_ENABLED === 'true'
+    : process.env.RETAIL_ZUO_CHECKOUT_ENABLED === 'true';
+
 /** Published snapshots are historical content, not proof of current availability. */
-export async function currentZuoStorefrontListing(ctx: QueryCtx, listing: Doc<'commerceListings'>, collection: 'furniture' | 'decor', now = Date.now()) {
+export async function currentZuoStorefrontListing(ctx: QueryCtx, listing: Doc<'commerceListings'>, collection: RetailCollection, now = Date.now()) {
   if (!listing.published || listing.channel !== 'retail') return null;
   if (!listing.planningOnly && process.env.RETAIL_ZUO_CHECKOUT_ENABLED !== 'true') return null;
   const media = listing.planningOnly ? await ctx.db.query('catMediaAssets').withIndex('by_product', q => q.eq('productId', listing.productId)).collect() : [];
@@ -111,8 +126,10 @@ export async function retailDetail(ctx: QueryCtx, id: Id<'commerceProducts'>, ev
   const listing = await ctx.db.query('commerceListings').withIndex('by_product_channel', q => q.eq('productId', id).eq('channel', 'retail')).unique();
   if (!listing?.published) return null;
   if (product.provider === 'zuo') {
+    if (!zuoListingEnabled(listing)) return null;
     const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', id)).first();
-    return currentZuoStorefrontListing(ctx, listing, meta?.commissionCategory === 'decor' ? 'decor' : 'furniture');
+    const derivedCollection = retailCollectionFor(product, meta, listing.snapshot);
+    return currentZuoStorefrontListing(ctx, listing, isRetailCollection(derivedCollection) ? derivedCollection : 'furniture');
   }
-  return storefrontListing(ctx, listing, evidence);
+  return storefrontListing(ctx, listing, evidence, { product });
 }

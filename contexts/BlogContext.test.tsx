@@ -3,10 +3,13 @@ import React from 'react';
 import { cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getFunctionName } from 'convex/server';
-import { SiteProvider, useSite } from './BlogContext';
+import { SiteProvider, useCustomPagesDemand, useEditorialDemand, useSite } from './BlogContext';
 import { useAdminCatalog, useStorefrontCatalog } from './AdminCatalogDemand';
+import { BlogPage } from '../components/BlogPage';
 
-const mocks = vi.hoisted(() => ({ authenticated: true, owner: true, query: vi.fn(), mutation: vi.fn() }));
+const mocks = vi.hoisted(() => ({ authenticated: true, owner: true, query: vi.fn(), mutation: vi.fn(), initial: undefined as unknown }));
+vi.mock('../lib/publicInitialData', () => ({ readPublicInitialData: () => mocks.initial }));
+vi.mock('./NewsletterContext', () => ({ useNewsletter: () => ({ addSubscriber: vi.fn() }) }));
 vi.mock('convex/react', () => ({
   useConvexAuth: () => ({ isAuthenticated: mocks.authenticated, isLoading: false }),
   useQuery: (reference: Parameters<typeof getFunctionName>[0], args: unknown) => mocks.query(getFunctionName(reference), args),
@@ -37,7 +40,7 @@ beforeEach(() => {
     return [];
   });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); mocks.initial = undefined; window.history.replaceState(null, '', '/'); });
 
 describe('SiteProvider catalog isolation', () => {
   it('skips both catalogs on unrelated screens and restores/releases public demand on navigation', () => {
@@ -101,4 +104,96 @@ it('serializes supplier labels at create, batch-create and edit mutation boundar
   expect(mocks.mutation.mock.calls[0][0].sourceProperties).toEqual(expected);
   expect(mocks.mutation.mock.calls[1][0].products[0].sourceProperties).toEqual(expected);
   expect(mocks.mutation.mock.calls[2][0].sourceProperties).toEqual(expected);
+});
+
+describe('SiteProvider editorial and custom-page demand gating', () => {
+  function DemandView({ editorial, customPages }: { editorial: boolean; customPages: boolean }) {
+    useEditorialDemand(editorial);
+    useCustomPagesDemand(customPages);
+    const { posts, siteContent, editorialStatus, customPagesStatus } = useSite();
+    return (
+      <output data-editorial={editorialStatus} data-pages={customPagesStatus}>
+        {posts.length}:{siteContent.customPages.length}
+      </output>
+    );
+  }
+
+  it('skips blogPosts.publicSummaries and customPages.list until demand hooks are registered', () => {
+    mocks.authenticated = false;
+    mocks.owner = false;
+    mocks.query.mockImplementation((name: string, args: unknown) => {
+      if (args === 'skip') return undefined;
+      if (name === 'siteContent:get') return {};
+      if (name === 'blogPosts:publicSummaries') return [{ _id: 'p1', title: 'Story 1', status: 'published' }];
+      if (name === 'customPages:list') return [{ _id: 'cp1', slug: 'lookbook', title: 'Lookbook', sections: [] }];
+      return [];
+    });
+
+    const view = render(
+      <SiteProvider>
+        <DemandView editorial={false} customPages={false} />
+      </SiteProvider>
+    );
+    const calledNames = () => mocks.query.mock.calls.filter(([, args]) => args !== 'skip').map(([name]) => name);
+    expect(calledNames()).not.toContain('blogPosts:publicSummaries');
+    expect(calledNames()).not.toContain('customPages:list');
+
+    mocks.query.mockClear();
+    view.rerender(
+      <SiteProvider>
+        <DemandView editorial customPages={false} />
+      </SiteProvider>
+    );
+    expect(calledNames()).toContain('blogPosts:publicSummaries');
+    expect(calledNames()).not.toContain('customPages:list');
+
+    mocks.query.mockClear();
+    view.rerender(
+      <SiteProvider>
+        <DemandView editorial={false} customPages />
+      </SiteProvider>
+    );
+    // Clear the transition render before the previous effect cleanup settled, then rerender in steady state.
+    mocks.query.mockClear();
+    view.rerender(
+      <SiteProvider>
+        <DemandView editorial={false} customPages />
+      </SiteProvider>
+    );
+    expect(calledNames()).not.toContain('blogPosts:publicSummaries');
+    expect(calledNames()).toContain('customPages:list');
+  });
+});
+
+describe('journal landing render', () => {
+  const ssrPost = { _id: 'ssr-post', _creationTime: 1, title: 'Server rendered story', excerpt: 'From the document', image: '/images/brand/fam2.png', category: 'Home', date: 'Dec 1, 2026', status: 'published', content: '' };
+  function Probe({ seen }: { seen: string[] }) {
+    const { editorialStatus, posts } = useSite();
+    seen.push(`${editorialStatus}:${posts.length}`);
+    return null;
+  }
+  beforeEach(() => {
+    mocks.authenticated = false;
+    mocks.owner = false;
+    // Live subscription still pending: only the server document's data can fill the page.
+    mocks.query.mockImplementation((name: string, args: unknown) => args === 'skip' || name === 'blogPosts:publicSummaries' ? undefined : name === 'siteContent:get' ? {} : []);
+  });
+
+  it('renders /blog posts from initial SSR data on the very first render', () => {
+    window.history.replaceState(null, '', '/blog');
+    mocks.initial = { posts: [ssrPost] };
+    const seen: string[] = [];
+    render(<SiteProvider><Probe seen={seen} /><BlogPage /></SiteProvider>);
+    expect(seen[0]).toBe('ready:1');
+    expect(seen.some(state => state.startsWith('empty'))).toBe(false);
+    expect(screen.getAllByText('Server rendered story').length).toBeGreaterThan(0);
+    expect(screen.queryByText('New stories are coming soon.')).toBeNull();
+  });
+
+  it('shows loading, never "coming soon", when the journal opens after client navigation', () => {
+    const seen: string[] = [];
+    render(<SiteProvider><Probe seen={seen} /><BlogPage /></SiteProvider>);
+    expect(seen.some(state => state.startsWith('empty'))).toBe(false);
+    expect(screen.getByText('Loading stories…')).toBeInTheDocument();
+  });
 });

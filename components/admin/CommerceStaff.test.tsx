@@ -16,6 +16,14 @@ const mock = vi.hoisted(() => ({
   release: vi.fn(),
   fixtureStatus: 'proposed',
   newerVersion: false,
+  health: {
+    alerts: [] as { key: string; title: string; detail: string }[],
+    payoutRoute: 'manual',
+    failedNotifications: 0,
+    metrics: {} as Record<string, number>,
+    variantSweepCheckedAt: null as number | null | undefined,
+    variantSweepStale: true,
+  },
 }));
 vi.mock('convex/react', () => ({
   useMutation: (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref) === 'sysConfig:approveDeliveryRelease' ? mock.release : vi.fn(),
@@ -46,6 +54,7 @@ vi.mock('convex/react', () => ({
         taxProviderConfigured: false,
         notificationProviderConfigured: false,
       };
+    if (name === 'sysAlerts:health') return mock.health;
     return [];
   },
 }));
@@ -55,6 +64,14 @@ beforeEach(() => {
   mock.release.mockReset();
   mock.fixtureStatus = 'proposed';
   mock.newerVersion = false;
+  mock.health = {
+    alerts: [],
+    payoutRoute: 'manual',
+    failedNotifications: 0,
+    metrics: {},
+    variantSweepCheckedAt: null,
+    variantSweepStale: true,
+  };
   Object.assign(mock.permissions, {
     owner: false,
     support: true,
@@ -149,4 +166,20 @@ it('removes superseded selections and disables individual approval of the old pr
   expect(release).toBeDisabled();
   fireEvent.click(release);
   expect(mock.release).not.toHaveBeenCalled();
+});
+
+it('shows distinct Health copy when variant sweep has never run vs when the last completed sweep is stale', () => {
+  Object.assign(mock.permissions, { owner: true });
+  const view = render(<CommerceV2Admin />);
+  fireEvent.click(screen.getByRole('button', { name: 'Health & alerts' }));
+  expect(screen.getByText(/Variant sweep: not yet run \(⚠ no completed sweep yet\)/)).toBeInTheDocument();
+
+  mock.health = {
+    ...mock.health,
+    variantSweepCheckedAt: Date.UTC(2026, 0, 1, 12, 0, 0),
+    variantSweepStale: true,
+  };
+  view.rerender(<CommerceV2Admin />);
+  expect(screen.getByText(/\(⚠ stale — over 8h since last completed sweep\)/)).toBeInTheDocument();
+  expect(screen.queryByText(/no completed sweep yet/)).not.toBeInTheDocument();
 });

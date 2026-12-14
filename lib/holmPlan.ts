@@ -6,6 +6,64 @@ export type PlanRead = {
   scale: { a: Pt; b: Pt; meters: number } | null;
 };
 
+export const PLAN_READ_ERROR_CODES = [
+  'AI_UNAUTHENTICATED',
+  'AI_NOT_VERIFIED',
+  'AI_INVALID_IMAGE',
+  'AI_UNCONFIGURED',
+  'AI_DAILY_LIMIT',
+  'AI_BUSY',
+  'AI_UNREADABLE_PLAN',
+  'AI_FAILED',
+] as const;
+export type PlanReadErrorCode = (typeof PLAN_READ_ERROR_CODES)[number];
+export type PlanReadErrorData = { code: PlanReadErrorCode; message: string };
+
+/** Extracts typed ConvexError data from a plan-reading failure across client and test transports. */
+export function parsePlanReadError(error: unknown): PlanReadErrorData | null {
+  let data = (error as { data?: unknown })?.data;
+  if (data === undefined && typeof (error as { message?: unknown })?.message === 'string') {
+    const raw = (error as { message: string }).message;
+    const jsonStart = raw.indexOf('{');
+    const jsonEnd = raw.lastIndexOf('}');
+    data = jsonStart >= 0 && jsonEnd > jsonStart ? raw.slice(jsonStart, jsonEnd + 1) : raw;
+  }
+  for (let i = 0; i < 3 && typeof data === 'string'; i++) {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  const parsed = data as Partial<PlanReadErrorData> | undefined;
+  if (
+    parsed &&
+    typeof parsed.code === 'string' &&
+    (PLAN_READ_ERROR_CODES as readonly string[]).includes(parsed.code) &&
+    typeof parsed.message === 'string' &&
+    parsed.message.trim()
+  ) {
+    return { code: parsed.code as PlanReadErrorCode, message: parsed.message };
+  }
+  return null;
+}
+
+/** Client-side classification for FloorPlanEditor readWalls failures. */
+export function classifyPlanReadFailure(error: unknown, fallbackMessage: string) {
+  const parsed = parsePlanReadError(error);
+  const message = parsed?.message ?? fallbackMessage;
+  return {
+    code: parsed?.code ?? null,
+    message,
+    dailyLimited: parsed?.code === 'AI_DAILY_LIMIT',
+    toast:
+      parsed?.code === 'AI_DAILY_LIMIT' ||
+      parsed?.code === 'AI_BUSY' ||
+      parsed?.code === 'AI_NOT_VERIFIED' ||
+      parsed?.code === 'AI_FAILED',
+  };
+}
+
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 // A shape with any point that is not two finite numbers is dropped whole, never repaired to the corner.
