@@ -382,5 +382,5 @@ function fitToDims(T,obj,dims){const box=new T.Box3().setFromObject(obj);const s
   obj.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true}});return obj}
 export { MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims };
 
-/** Put a saved collage first, dropping its previous copy: the legacy object it was opened from, or the entry with its id. Never matches by title. */
-export const replaceCollage=(cs:any[],c:any,old?:any)=>[c,...cs.filter(x=>x!==old&&x.id!==c.id)];
+/** Put a saved collage first, dropping its previous copy by id. Never matches by title. */
+export const replaceCollage=(cs:any[],c:any)=>[c,...cs.filter(x=>x.id!==c.id)];

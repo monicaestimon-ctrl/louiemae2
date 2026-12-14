@@ -24,7 +24,7 @@ import { studioGeometry, studioStyle as styleOf, frameAspect as frameAR } from '
 import { holmLegacyId } from '../lib/holmProductIdentity';
 import { editorSelections, reconcileEditorSelections, editorOrderQuantity } from './editorSelections';
 import { editorShortcutsBlocked } from './editorShortcuts';
-import { withCollageIds } from './collageIds';
+import { serialize, withCollageIds } from './collageIds';
 import { useProjectCatalog, projectResolutionMessage } from './useProjectCatalog';
 import { useSavedBoardShelf } from './useSavedBoardShelf';
 import { PlannerReview } from './PlannerReview';
@@ -216,17 +216,16 @@ const bgUsable = blob => BG_TYPES.test(blob.type) && blob.size <= BG_MAX_BYTES;
 /** Edit the local collage draft; modal tools own keyboard events while the canvas stays inert. */
 function Studio({ctx}){
   const seed=ctx.studioSeed;
-  // A collage from before ids: its saves replace it, under the id every device and the account give it.
-  const legacy=useRef(seed?.collage?.id?null:seed?.collage);
+  // Collages from before ids get the content-derived id every device and the account give them,
+  // so saves replace them by id. The list is normalised once below; ids here match it.
+  const withIds=()=>withCollageIds(ctx.collages);
   const [doc,setDoc]=useState(()=>{
     const base={id:uid(),title:seed?.title||'New collage',mode:seed?.mode||'collage',page:'portrait',shape:'rect',edge:'shadow',bg:seed?.bg?{img:seed.bg}:{color:'#EFE6D8',grid:true}};
-    if(seed?.collage){const c=seed.collage,i=ctx.collages.indexOf(c);return {page:'portrait',mode:'collage',shape:'rect',edge:'shadow',bg:{color:'#EFE6D8',grid:true},...c,id:c.id||(i<0?withCollageIds([c]):withCollageIds(ctx.collages))[Math.max(i,0)].id}}
+    if(seed?.collage){const c=seed.collage;let id=c.id;if(typeof id!=='string'){let i=ctx.collages.indexOf(c);if(i<0){const t=serialize(c);i=ctx.collages.findIndex(x=>typeof x?.id!=='string'&&serialize(x)===t)}id=(i<0?withCollageIds([c]):withIds())[Math.max(i,0)].id}return {page:'portrait',mode:'collage',shape:'rect',edge:'shadow',bg:{color:'#EFE6D8',grid:true},...c,id}}
     if(seed?.prompt)return {...base,els:compose(seed.prompt,seed?.mode)};
     if(seed?.inspo)return {...base,els:[mkInspo(seed.inspo),...(seed.ids||[]).map((id,i)=>mkImg(id,i+1))]};
     if(seed?.ids)return {...base,els:seed.ids.map((id,i)=>mkImg(id,i,seed.mode))};
-    const savedId=load('collage',null);let last=ctx.collages.find(c=>c.id&&c.id===savedId);
-    // Resume a pre-id collage by its derived id, and remember it so saves replace it.
-    if(!last&&savedId){const n=withCollageIds(ctx.collages),i=n.findIndex(c=>c.id===savedId);if(i>=0&&!ctx.collages[i].id){legacy.current=ctx.collages[i];last=n[i]}}
+    const savedId=load('collage',null);const last=savedId?withIds().find(c=>c.id===savedId):null;
     const d=last?{page:'portrait',mode:'collage',shape:'rect',edge:'shadow',...last,...(seed?.view?{mode:seed.view}:{})}:{...base,...(seed?.view?{mode:seed.view}:{}),els:SAMPLE()};
     return d;
   });
@@ -267,9 +266,10 @@ function Studio({ctx}){
   const live=(id,o)=>{const current=docRef.current.els.find(e=>e.id===id);if(current?.locked&&['x','y','w','size','rot','crop','shape'].some(k=>k in o))return;dirty.current=true;setDoc(d=>({...d,els:d.els.map(e=>e.id===id?{...e,...o}:e)}))};
   const rangeKeys=e=>{if(!e.repeat&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key))record(docRef.current)};
   // Autosave every change to the account (or this device when signed out).
-  useEffect(()=>{store('collage',doc.id);if(!dirty.current)return;setSaved('Saving…');const t=setTimeout(()=>{ctx.saveCollage(docRef.current,true,legacy.current);dirty.current=false;setSaved('Saved')},600);return()=>clearTimeout(t)},[doc]);
+  useEffect(()=>{store('collage',doc.id);if(!dirty.current)return;setSaved('Saving…');const t=setTimeout(()=>{ctx.saveCollage(docRef.current,true);dirty.current=false;setSaved('Saved')},600);return()=>clearTimeout(t)},[doc]);
   // Leaving the Studio (for the 3D view, say) saves anything still waiting.
-  useEffect(()=>()=>{if(dirty.current)ctx.saveCollage(docRef.current,true,legacy.current)},[]);
+  useEffect(()=>()=>{if(dirty.current)ctx.saveCollage(docRef.current,true)},[]);
+  useEffect(()=>{if(ctx.collages.some(c=>typeof c?.id!=='string'))ctx.setCollages(withCollageIds)},[]);
   // A photo of the space goes to account file storage, like Inspo uploads, so the collage keeps it on every device.
   const bgUploadUrl = useMutation(api.holmSync.inspoUploadUrl);
   const bgUrlOf = useMutation(api.holmSync.inspoUrl);

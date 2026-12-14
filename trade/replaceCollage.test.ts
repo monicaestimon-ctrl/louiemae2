@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { replaceCollage } from './editorShared';
+import { withCollageIds } from './collageIds';
 
 describe('replaceCollage', () => {
   it('keeps other id-less collages that share a title', () => {
@@ -8,13 +9,14 @@ describe('replaceCollage', () => {
     const saved = { id: 'n1', title: 'New collage', els: [3] };
     expect(replaceCollage([a, b], saved)).toEqual([saved, a, b]);
   });
-  it('replaces the legacy object it was opened from, and the previous copy by id', () => {
-    const legacy = { title: 'Den', els: [] };
-    const other = { title: 'Den', els: [9] };
-    const first = { id: 'h1', title: 'Den', els: [1] };
-    const second = { id: 'h1', title: 'Den', els: [2] };
-    const once = replaceCollage([legacy, other], first, legacy);
-    expect(once).toEqual([first, other]);
-    expect(replaceCollage(once, second, legacy)).toEqual([second, other]);
+  it('replaces a normalised legacy collage by its derived id, leaving same-title siblings', () => {
+    const list = withCollageIds([{ title: 'Den', els: [] }, { title: 'Den', els: [9] }]);
+    const edited = { ...list[0], els: [1] };
+    expect(replaceCollage(list, edited)).toEqual([edited, list[1]]);
+    expect(replaceCollage(replaceCollage(list, edited), { ...edited, els: [2] })).toHaveLength(2);
+  });
+  it('a new collage never removes an existing one', () => {
+    const list = withCollageIds([{ title: 'New collage', els: [] }]);
+    expect(replaceCollage(list, { id: 'fresh', title: 'New collage', els: [] })).toHaveLength(2);
   });
 });
