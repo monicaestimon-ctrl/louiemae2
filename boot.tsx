@@ -1,24 +1,38 @@
-import { showStartupFailure } from './lib/moduleRecovery';
+import { loadModule, showStartupFailure } from './lib/moduleRecovery';
 import { yieldToMain } from './lib/yieldToMain';
 
+function loadEager<T>(load: () => Promise<T>): Promise<T> {
+  const promise = loadModule(load);
+  // Prevent unhandledrejection if an earlier startup stage fails before this promise is awaited.
+  promise.catch(() => {});
+  return promise;
+}
+
 async function start() {
-  // Evaluate runtime chunks in yielded macrotasks so V8 cannot coalesce React,
-  // Convex, and App module evaluation into a single long task on mobile CPUs.
+  // Kick off all startup chunk fetches eagerly in parallel so there is no network waterfall,
+  // while staging awaits across yielded macrotasks so V8 cannot coalesce React, Convex, and
+  // App evaluation into a single long task on mobile CPUs. Every chunk is bounded by loadModule.
+  const reactPromise = loadEager(() => import('react'));
+  const reactDomPromise = loadEager(() => import('react-dom/client'));
+  const convexPromise = loadEager(() => import('./lib/convexBoot'));
+  const appPromise = loadEager(() => import('./App'));
+  const errorBoundaryPromise = loadEager(() => import('./components/ErrorBoundary'));
+
   const [{ StrictMode, createElement, startTransition }, { createRoot }] = await Promise.all([
-    import('react'),
-    import('react-dom/client'),
+    reactPromise,
+    reactDomPromise,
   ]);
   await yieldToMain();
 
-  const { createConvexClient, ConvexAuthProvider } = await import('./lib/convexBoot');
+  const { createConvexClient, ConvexAuthProvider } = await convexPromise;
   await yieldToMain();
 
   const convex = createConvexClient();
   await yieldToMain();
 
   const [{ default: App }, { ErrorBoundary }] = await Promise.all([
-    import('./App'),
-    import('./components/ErrorBoundary'),
+    appPromise,
+    errorBoundaryPromise,
   ]);
   await yieldToMain();
 
