@@ -103,6 +103,8 @@ jobs:
           npm run test:editor-keyboard:browser
           npm run test:planner-dialogs:browser
           node scripts/lighthouse/holm-editor-loading.mjs
+          node scripts/lighthouse/holm-nonhome-css.mjs
+          node scripts/lighthouse/admin-css-isolation.mjs
           node scripts/lighthouse/holm-catalog-intent.mjs
           node scripts/lighthouse/board-controls.mjs
           node scripts/lighthouse/collection-assets.mjs
