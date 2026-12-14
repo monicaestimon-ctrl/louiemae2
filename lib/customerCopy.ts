@@ -44,3 +44,5 @@ export const DELIVERY_CHARGES =
   'Delivery service and charges depend on your items and destination. Review the delivery charge at checkout or on your final quote before payment. Some orders require a delivery quote.';
 export const DELIVERY_TIMING =
   'Timing depends on availability, order processing, destination, and carrier scheduling. Contact us before ordering if you need a specific arrival date or special delivery arrangements.';
+export const PRODUCT_AVAILABLE_TO_ORDER = 'Available to order';
+export const PRODUCT_UNAVAILABLE_TO_ORDER = 'Currently unavailable to order';

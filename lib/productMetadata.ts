@@ -3,7 +3,7 @@ import { isCollectionId } from './collectionId.js';
 export const STOREFRONT_ORIGIN = 'https://www.louiemae.com';
 /** Gallery width on the product page; the server preload uses the same candidates. */
 export const PRODUCT_IMAGE_SIZES =
-  '(min-width: 1280px) 700px, (min-width: 768px) 56vw, calc(100vw - 40px)';
+  '(min-width: 1280px) 720px, (min-width: 768px) 56vw, calc(100vw - 40px)';
 export const canonicalProductUrl = (id: string) => `${STOREFRONT_ORIGIN}/products/${encodeURIComponent(id)}`;
 
 export function publicProductImage(value: string) {
@@ -55,8 +55,8 @@ export function productBreadcrumbs(
   const collection =
     product.collection && isCollectionId(product.collection) ? product.collection : '';
   if (collection) {
-    const name =
-      COLLECTION_LABELS[collection] || collection[0].toUpperCase() + collection.slice(1);
+    const label = collection.replace(/[-_]+/g, ' ').trim();
+    const name = COLLECTION_LABELS[collection] || label[0].toUpperCase() + label.slice(1);
     crumbs.push({ name, path: `/collection/${collection}` });
     if (product.category)
       crumbs.push({

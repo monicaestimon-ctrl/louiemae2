@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { productDocument, type PublicProductDocument } from './serverProductDocument';
-import { productBreadcrumbs } from './productMetadata';
+import { PRODUCT_IMAGE_SIZES, productBreadcrumbs } from './productMetadata';
+import { PRODUCT_AVAILABLE_TO_ORDER, PRODUCT_UNAVAILABLE_TO_ORDER } from './customerCopy';
 const template = readFileSync('index.html', 'utf8');
 const product: PublicProductDocument = {
   _id: 'fixture',
@@ -58,22 +59,31 @@ describe('initial public product document', () => {
     expect(schema.offers.price).toBe(140);
     expect(doc.querySelector('button')).toBeNull();
   });
-  it('keeps unavailable variants unavailable and rejects unknown options', () => {
-    expect(productDocument(template, product, 'walnut')).toContain('https://schema.org/OutOfStock');
+  it('keeps unavailable variants unavailable with shared customer copy and rejects unknown options', () => {
+    const unavailable = productDocument(template, product, 'walnut')!;
+    expect(unavailable).toContain('https://schema.org/OutOfStock');
+    expect(unavailable).toContain(PRODUCT_UNAVAILABLE_TO_ORDER);
+    expect(productDocument(template, product, 'oak')).toContain(PRODUCT_AVAILABLE_TO_ORDER);
+    expect(PRODUCT_IMAGE_SIZES).toContain('(min-width: 1280px) 720px');
     expect(productDocument(template, product, 'missing')).toBeNull();
   });
   it('fails on missing build template and invalid prices', () => {
     expect(() => productDocument('', product)).toThrow('template');
     expect(() => productDocument(template, { ...product, price: NaN })).toThrow('price');
   });
-  it('reuses isCollectionId for breadcrumb collection trails including underscores and 41-80 char ids', () => {
+  it('reuses isCollectionId for breadcrumb collection trails and formats separators into spaces', () => {
     const customId = 'holiday_living_room_curated_furniture_edit_2026_extended';
     expect(customId.length).toBeGreaterThan(40);
     expect(customId.length).toBeLessThanOrEqual(80);
     expect(productBreadcrumbs('fixture', { name: 'Rowan Chair', category: 'Chairs', collection: customId })).toEqual([
       { name: 'Home', path: '/' },
-      { name: customId[0].toUpperCase() + customId.slice(1), path: `/collection/${customId}` },
+      { name: 'Holiday living room curated furniture edit 2026 extended', path: `/collection/${customId}` },
       { name: 'Chairs', path: `/collection/${customId}?cat=Chairs` },
+      { name: 'Rowan Chair', path: '/products/fixture' },
+    ]);
+    expect(productBreadcrumbs('fixture', { name: 'Rowan Chair', collection: 'spring--living_room' })).toEqual([
+      { name: 'Home', path: '/' },
+      { name: 'Spring living room', path: '/collection/spring--living_room' },
       { name: 'Rowan Chair', path: '/products/fixture' },
     ]);
     for (const invalid of ['../escape', 'UpperCase', '_leading', 'a'.repeat(81)]) {

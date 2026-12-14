@@ -51,7 +51,7 @@ export function ProductGallery({
   const image = (
     <SafeImage
       src={list[index]}
-      alt={onZoom ? '' : label}
+      alt={onZoom && count ? '' : label}
       media={media}
       sizes={sizes}
       loading={eager ? 'eager' : 'lazy'}
