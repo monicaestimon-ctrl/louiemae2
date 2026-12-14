@@ -539,15 +539,15 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                       </p>
                     )}
                   {product.fulfillmentProvider === 'zuo' &&
-                    (purchasable ? (
+                    (selected ? (
                       <ErrorBoundary
                         fallback={<p>Delivery estimates are temporarily unavailable.</p>}
                       >
                         <Suspense fallback={<p role="status">Loading delivery estimate</p>}>
                           <ProductDeliveryEstimate
                             productId={id}
-                            variantId={selected?.id}
-                            selectedPacks={quantity}
+                            variantId={selected.id}
+                            selectedPacks={purchasable && rules ? quantity : undefined}
                           />
                         </Suspense>
                       </ErrorBoundary>
