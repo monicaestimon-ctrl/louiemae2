@@ -90,11 +90,16 @@ export const relatedPieces = query({
       const sameCategoryCandidate = listing.snapshot.category === category;
       if (!sameCategoryCandidate && sameCategory.length + sameCollection.length >= RELATED_RESULT_LIMIT)
         continue;
+      // Backfilled rows carry their collection; skip mismatches before any reads.
+      if (listing.collection !== undefined && listing.collection !== collection) continue;
       const product = await ctx.db.get(listing.productId);
       if (!product) continue;
       if (product.provider !== 'ashcroft' && !(product.provider === 'zuo' && zuoListingEnabled(listing))) continue;
-      const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
-      if (retailCollectionFor(product, meta, listing.snapshot) !== collection) continue;
+      let meta: Doc<'catProductMeta'> | null | undefined;
+      if (listing.collection === undefined) {
+        meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
+        if (retailCollectionFor(product, meta, listing.snapshot) !== collection) continue;
+      }
       const row = await storefrontCard(ctx, listing, evidence, { product, meta });
       if (!row || row.collection !== collection) continue;
       const card: RelatedCard = { _id: row._id, name: row.name, images: row.images, imageMedia: row.imageMedia, price: row.price };
