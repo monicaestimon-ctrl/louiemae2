@@ -6,9 +6,10 @@ import { clearDiscoveryReferences, setDiscoveryReferences } from './catalogStore
 import { usePendingTimeout } from '../contexts/usePendingTimeout';
 import { discoverySearchQuery } from '../lib/holmDiscoverySearch';
 
-export function ServerDiscoveryResults({ request, viewerKey, searching, renderProducts, resetFilters }: {
+export function ServerDiscoveryResults({ request, viewerKey, searching, renderProducts, resetFilters, onSourcing }: {
   request: DiscoveryRequest; viewerKey: string; searching: boolean;
   renderProducts: (items: HolmProduct[], searching: boolean) => ReactNode; resetFilters: () => void;
+  onSourcing?: () => void;
 }) {
   let validationMessage = '';
   try { discoverySearchQuery(request.query); } catch (error) { validationMessage = error instanceof Error ? error.message : 'Please shorten your search.'; }
@@ -32,6 +33,7 @@ export function ServerDiscoveryResults({ request, viewerKey, searching, renderPr
   const more = result.nextCursor !== null;
   return <section aria-label="Catalog results" aria-busy={pending}>
     <p className="mono mute" role="status">{pending ? 'Checking current products…' : `${items.length} piece${items.length === 1 ? '' : 's'} shown${more ? ' · More results available' : ''}`}</p>
+    {onSourcing && !pending && !more && items.length < 6 && <div className="sr-cta"><span><b>Not seeing the right piece?</b><br /><span className="mute" style={{ fontSize: 14 }}>Ask us to help source a piece for your project.</span></span><button className="btn btn-ink btn-sm" onClick={onSourcing}>Request sourcing</button></div>}
     {items.length > 0 && renderProducts(items, searching)}
     {!pending && !items.length && !more && <div className="empty"><h3>Nothing matches all of that</h3><p>Try removing a filter or changing your search.</p><button className="btn btn-line" onClick={resetFilters}>Clear filters</button></div>}
     {!pending && !items.length && more && <p>More products remain to be checked for these filters.</p>}
