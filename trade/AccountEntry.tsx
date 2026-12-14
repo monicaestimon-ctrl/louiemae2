@@ -64,7 +64,7 @@ export function AccountEntry({ me, route }: {
       }, toast: (message: string) => setNotice(message) }} />
       : <TradeAccount me={me} onNavigate={navigate} onSignOut={() => { void logOut(); }} signingOut={busy} />}
     {route === 'hub' && <p className="wrap" role="status">{notice}</p>}
-    {route === 'account' && <div aria-live="polite">{saving && <p className="wrap" role="status">Saving your changes…</p>}</div>}
+    {route === 'account' && <div aria-live="polite">{saving && <p className="wrap">Saving your changes…</p>}</div>}
     {error && <p className="wrap" role="alert">{error}</p>}
   </>;
 }

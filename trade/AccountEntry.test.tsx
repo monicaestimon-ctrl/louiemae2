@@ -45,7 +45,7 @@ it('says it is saving while pending changes are saved, and shares one sign-out b
  let saved!:()=>void;const off=registerAccountSync({drain:()=>new Promise<void>(done=>{saved=done}),stop:vi.fn()});
  mocks.signOut.mockResolvedValue(undefined);
  render(<AccountEntry me={member} route="account"/>);fireEvent.click(await screen.findByRole('button',{name:'Log out'}));
- expect(await screen.findByText('Saving your changes…')).toHaveAttribute('role','status');
+ expect((await screen.findByText('Saving your changes…')).closest('[aria-live="polite"]')).not.toBeNull();
  const after=vi.fn();const again=signOutOfHolm(mocks.signOut,after);
  await act(async()=>{saved();await again});
  await waitFor(()=>expect(location.hash).toBe('#welcome'));off();

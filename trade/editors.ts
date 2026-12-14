@@ -224,7 +224,9 @@ function Studio({ctx}){
     if(seed?.prompt)return {...base,els:compose(seed.prompt,seed?.mode)};
     if(seed?.inspo)return {...base,els:[mkInspo(seed.inspo),...(seed.ids||[]).map((id,i)=>mkImg(id,i+1))]};
     if(seed?.ids)return {...base,els:seed.ids.map((id,i)=>mkImg(id,i,seed.mode))};
-    const last=ctx.collages.find(c=>c.id&&c.id===load('collage',null));
+    const savedId=load('collage',null);let last=ctx.collages.find(c=>c.id&&c.id===savedId);
+    // Resume a pre-id collage by its derived id, and remember it so saves replace it.
+    if(!last&&savedId){const n=withCollageIds(ctx.collages),i=n.findIndex(c=>c.id===savedId);if(i>=0&&!ctx.collages[i].id){legacy.current=ctx.collages[i];last=n[i]}}
     const d=last?{page:'portrait',mode:'collage',shape:'rect',edge:'shadow',...last,...(seed?.view?{mode:seed.view}:{})}:{...base,...(seed?.view?{mode:seed.view}:{}),els:SAMPLE()};
     return d;
   });
