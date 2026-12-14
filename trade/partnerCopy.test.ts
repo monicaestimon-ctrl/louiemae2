@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HOLM_PARTNERS, HOLM_RATES, partnerCopy, partnerTerms, rateRows } from '../lib/holmPartners';
 
-const app = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'app.ts'), 'utf8');
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const app = readFileSync(path.join(dir, 'app.ts'), 'utf8');
+const partnerHub = readFileSync(path.join(dir, 'PartnerHub.tsx'), 'utf8');
+const tradeSources = `${app}\n${partnerHub}`;
 
 describe('Partner program copy', () => {
   it('quotes the real tier range to visitors', () => {
@@ -26,10 +29,10 @@ describe('Partner program copy', () => {
   });
 
   it('keeps fixed commission numbers out of the trade site', () => {
-    expect(app).not.toMatch(/COMMISSION\s*=/);
-    expect(app).not.toMatch(/\d+%<\/b>commission/);
-    expect(app).not.toMatch(/credit for every referral/i);
-    expect(app).not.toMatch(/10% to start, up to 18%/);
+    expect(tradeSources).not.toMatch(/COMMISSION\s*=/);
+    expect(tradeSources).not.toMatch(/\d+%<\/b>commission/);
+    expect(tradeSources).not.toMatch(/credit for every referral/i);
+    expect(tradeSources).not.toMatch(/10% to start, up to 18%/);
   });
 });
 
@@ -62,6 +65,6 @@ describe('partner terms', () => {
   });
   it('are published on /trade and linked from the join checkbox', () => {
     expect(app).toContain("'partner-terms':PartnerTerms");
-    expect(app).toContain('href="#partner-terms"');
+    expect(partnerHub).toContain('href="#partner-terms"');
   });
 });

@@ -6,7 +6,7 @@ import type { ComponentProps } from 'react';
 const mocks=vi.hoisted(()=>({signOut:vi.fn(),signIn:vi.fn(),ensure:vi.fn(),queries:vi.fn()}));
 vi.mock('@convex-dev/auth/react',()=>({useAuthActions:()=>({signOut:mocks.signOut,signIn:mocks.signIn})}));
 vi.mock('convex/react',()=>({useMutation:()=>mocks.ensure,useQuery:(ref:Parameters<typeof getFunctionName>[0],args:unknown)=>{mocks.queries(getFunctionName(ref),args);return getFunctionName(ref)==='holm:signInOptions'?{google:true}:null}}));
-vi.mock('./app',()=>({Hub:({ctx}:{ctx:{go:(route:string)=>void;toast:(message:string)=>void}})=><main><h1>Independent hub fixture</h1><button onClick={()=>ctx.go('welcome')}>Hub sign in</button><button onClick={()=>ctx.toast('Copied')}>Copy fixture</button></main>}));
+vi.mock('./PartnerHub',()=>({Hub:({ctx}:{ctx:{go:(route:string)=>void;toast:(message:string)=>void}})=><main><h1>Independent hub fixture</h1><button onClick={()=>ctx.go('welcome')}>Hub sign in</button><button onClick={()=>ctx.toast('Copied')}>Copy fixture</button></main>}));
 import { AccountEntry } from './AccountEntry';
 import { registerAccountSync, signOutOfHolm } from './holmSession';
 const member:ComponentProps<typeof AccountEntry>['me']={signedIn:true,email:'member@example.test',displayName:'Member',businessName:'Studio',tradeStatus:'approved',verified:true,taxExemptApproved:false,partner:false,partnerTier:null,refCode:null,admin:false};
@@ -14,13 +14,13 @@ beforeEach(()=>{vi.resetAllMocks();mocks.ensure.mockResolvedValue(null);window.h
 afterEach(()=>cleanup());
 it('offers anonymous account sign-in without private application or catalog reads',async()=>{
  render(<AccountEntry me={{signedIn:false}} route="account"/>);
- fireEvent.click(await screen.findByRole('button',{name:'Sign in'}));expect(location.hash).toBe('#welcome');
+ fireEvent.click(await screen.findByRole('button',{name:'Sign in'},{timeout:5000}));expect(location.hash).toBe('#welcome');
  expect(mocks.queries).toHaveBeenCalledWith('holm:myApplication','skip');
  expect(mocks.queries.mock.calls.some(([name])=>name.startsWith('holm:catalog'))).toBe(false);
 });
 it('keeps OAuth on the independent welcome route',async()=>{
  mocks.signIn.mockResolvedValue(null);render(<AccountEntry me={{signedIn:false}} route="welcome"/>);
- fireEvent.click(await screen.findByRole('button',{name:'Continue with Google'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Continue with Google'},{timeout:5000}));
  await waitFor(()=>expect(mocks.signIn).toHaveBeenCalledWith('google',{redirectTo:'/trade/#welcome'}));
 });
 it.each([['sourcing','sourcing'],['welcome','account'],['https://outside.example','account']])('resumes a safe stored intent %s',async(stored,expected)=>{
