@@ -1,0 +1,232 @@
+/* Layout: a gallery floor. A masonry wall of pins under a quiet header; tools open as full rooms; the project tray rises from the floor. */
+/* Self-hosted Latin fonts (public/fonts, SIL OFL): Newsreader (opsz 6–72, wght 300–600) and
+   DM Sans (opsz 9–40, wght 400–500), the same axes the Google Fonts link requested. */
+@font-face{font-family:"Newsreader";font-style:normal;font-weight:300 600;font-display:swap;src:url("/fonts/newsreader-latin-normal.woff2") format("woff2");unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:"Newsreader";font-style:italic;font-weight:300 600;font-display:swap;src:url("/fonts/newsreader-latin-italic.woff2") format("woff2");unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+/* A static cut (wght 500, opsz 40) for the first-paint headline in index.html only: 20 KB,
+   so the hero paints in Newsreader at once and matches the app's headline glyph for glyph. */
+@font-face{font-family:"Newsreader Hero";font-style:normal;font-weight:500;font-display:block;src:url("/fonts/newsreader-hero-500.woff2") format("woff2")}
+/* The wordmark's letters only (italic, wght 400, opsz 22): 2 KB instead of the 130 KB italic. */
+@font-face{font-family:"Newsreader Logo";font-style:italic;font-weight:400;font-display:block;src:url("/fonts/newsreader-logo.woff2") format("woff2")}
+@font-face{font-family:"DM Sans";font-style:normal;font-weight:400 500;font-display:swap;src:url("/fonts/dm-sans-latin-normal.woff2") format("woff2");unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+/* Metric-matched fallbacks (Times/Liberation Serif, Arial/Liberation Sans) so text keeps its
+   size when the web fonts swap in. */
+@font-face{font-family:"Newsreader Fallback";src:local("Times New Roman"),local("Liberation Serif");size-adjust:107%;ascent-override:68.69%;descent-override:24.77%;line-gap-override:0%}
+@font-face{font-family:"DM Sans Fallback";src:local("Arial"),local("Liberation Sans");size-adjust:104.23%;ascent-override:95.17%;descent-override:29.74%;line-gap-override:0%}
+:root{
+  --paper:#FBF8F2; --plaster:#F2EADD; --sand:#E5D8C4; --card:#FFFDF9;
+  --ink:#2B211A; --bark:#4A3B2D; --mute:#6F6356; --line:rgba(43,33,26,.13); --line2:rgba(43,33,26,.24);
+  --cognac:#A65F2C; --cognac-soft:rgba(166,95,44,.12); --olive:#6C6948; --brass:#AE884C;
+  --onink:#FBF8F2; --ok:#4E6A43; --bad:#9B3B2D; --shadow:0 18px 50px -24px rgba(43,33,26,.45);
+  --display:"Newsreader","Newsreader Fallback",Georgia,"Times New Roman",serif;
+  --sans:"DM Sans","DM Sans Fallback",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"DM Sans","DM Sans Fallback",system-ui,sans-serif;
+  --r:14px; --ease:cubic-bezier(.2,.7,.1,1);
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#16110D; --plaster:#201913; --sand:#2D241C; --card:#1D1712;
+  --ink:#F2E9DC; --bark:#E2D4C1; --mute:#A79886; --line:rgba(242,233,220,.12); --line2:rgba(242,233,220,.24);
+  --cognac:#D18B53; --cognac-soft:rgba(209,139,83,.16); --olive:#ABA67F; --brass:#D0A96A;
+  --onink:#16110D; --ok:#93B385; --bad:#E08A79; --shadow:0 18px 50px -20px rgba(0,0,0,.7); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#16110D; --plaster:#201913; --sand:#2D241C; --card:#1D1712;
+  --ink:#F2E9DC; --bark:#E2D4C1; --mute:#A79886; --line:rgba(242,233,220,.12); --line2:rgba(242,233,220,.24);
+  --cognac:#D18B53; --cognac-soft:rgba(209,139,83,.16); --olive:#ABA67F; --brass:#D0A96A;
+  --onink:#16110D; --ok:#93B385; --bad:#E08A79; --shadow:0 18px 50px -20px rgba(0,0,0,.7); color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0}
+body{background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--cognac);outline-offset:2px;border-radius:6px}
+h1,h2,h3{font-family:var(--display);font-weight:400;letter-spacing:-.018em;font-size-adjust:.42;font-optical-sizing:auto;text-wrap:balance;margin:0;line-height:1.02}
+h1 em,h2 em,h3 em{font-style:italic}
+p{margin:0}
+.mono{font-family:var(--sans);font-size:12.5px;letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums}
+.mute{color:var(--mute)}
+.num{font-variant-numeric:tabular-nums}
+.wrap{padding-inline:clamp(16px,3.2vw,44px)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+
+/* ---------- buttons & chips ---------- */
+.btn{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 18px;border-radius:999px;font-weight:500;font-size:14px;transition:transform .2s var(--ease),background .2s,box-shadow .2s;white-space:nowrap}
+.btn:active{transform:scale(.97)}
+.btn-ink{background:var(--ink);color:var(--onink)}
+.btn-ink:hover{box-shadow:0 8px 24px -10px var(--ink)}
+.btn-cog{background:var(--cognac);color:#FFF9F1}
+.btn-cog:hover{filter:brightness(1.06)}
+.btn-line{border:1px solid var(--line2)}
+.btn-line:hover{background:var(--plaster)}
+.btn-sm{height:34px;padding:0 14px;font-size:13px}
+.btn-lg{height:52px;padding:0 24px;font-size:15px}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.ib{width:38px;height:38px;border-radius:999px;display:inline-grid;place-items:center;transition:background .2s}
+.ib:hover{background:var(--plaster)}
+.ib svg{width:19px;height:19px}
+.chip{height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);display:inline-flex;align-items:center;gap:7px;font-size:13px;white-space:nowrap;transition:border-color .2s}
+.chip:hover{border-color:var(--ink)}
+.chip.on{background:var(--ink);color:var(--onink);border-color:var(--ink)}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.seg{display:inline-flex;padding:3px;border-radius:999px;background:var(--plaster);gap:2px}
+.seg button{height:30px;padding:0 12px;border-radius:999px;font-size:12.5px;color:var(--mute);font-weight:500}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+
+.row{display:flex;align-items:center;gap:10px}
+.scroll-x{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.scroll-x::-webkit-scrollbar{display:none}
+input.field,select.field,textarea.field{width:100%;height:46px;border-radius:12px;border:1px solid var(--line2);background:var(--card);padding:0 14px;outline:none;transition:border-color .2s}
+textarea.field{height:auto;padding:12px 14px;resize:vertical}
+.field:focus{border-color:var(--cognac)}
+label.lbl{display:block;font-size:13px;font-weight:500;margin-bottom:6px}
+.help{font-size:12.5px;color:var(--mute);margin-top:6px}
+
+
+.help{font-size:13.5px}
+.chip{letter-spacing:0;text-transform:none}
+
+/* ---------- header ---------- */
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:40;background:color-mix(in oklab,var(--paper) 86%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.top-in{height:66px;display:flex;align-items:center;gap:14px}
+.logo{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.logo b{font-family:var(--display);font-style:italic;font-weight:500;font-size:27px;letter-spacing:-.01em}
+.logo span{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--mute);text-transform:uppercase}
+.search{flex:1;max-width:620px;margin-inline:auto;display:flex;align-items:center;gap:6px;height:44px;border-radius:999px;background:var(--plaster);padding:0 6px 0 16px;border:1px solid transparent;transition:border-color .2s,background .2s}
+.search:focus-within{border-color:var(--line2);background:var(--card)}
+.search input{flex:1;border:0;background:none;outline:none;min-width:0;height:100%}
+.search svg{width:18px;height:18px;flex:none}
+.search .ib{width:34px;height:34px}
+.dial{position:relative}
+.dial-btn{height:38px;border-radius:999px;padding:0 12px 0 10px;display:flex;align-items:center;gap:8px;border:1px solid var(--line2);font-size:13px}
+.dial-btn i{width:18px;height:18px;border-radius:50%;background:var(--cognac);display:block;box-shadow:inset 0 0 0 3px var(--card)}
+.pop{position:absolute;top:calc(100% + 8px);right:0;z-index:60;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:8px;min-width:260px;animation:pop .22s var(--ease)}
+@keyframes pop{from{opacity:0;transform:translateY(-6px) scale(.98)}}
+.pop-item{display:flex;align-items:center;gap:12px;width:100%;padding:10px;border-radius:12px;text-align:left}
+.pop-item:hover,.pop-item.on{background:var(--plaster)}
+.pop-item small{display:block;color:var(--mute);font-size:12px}
+.tray-btn{position:relative}
+.badge{position:absolute;top:1px;right:0;min-width:18px;height:18px;border-radius:9px;background:var(--cognac);color:#fff;font-size:10.5px;font-weight:600;display:grid;place-items:center;padding:0 5px}
+.avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#B9844F,#5A4330);color:#FFF6EA;display:grid;place-items:center;font-family:var(--display);font-style:italic;font-size:17px;flex:none}
+.hide-sm{}
+@media (max-width:900px){.hide-sm{display:none!important}.logo span{display:none}}
+@media (max-width:560px){.search{display:none}.top-in{justify-content:space-between}}
+
+/* bottom nav (phone) */
+.tabbar{display:none}
+@media (max-width:900px){
+  .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:45;background:color-mix(in oklab,var(--paper) 92%,transparent);backdrop-filter:blur(14px);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
+  .tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10.5px;color:var(--mute);padding:4px 0;position:relative}
+  .tabbar button.on{color:var(--ink)}
+  .tabbar svg{width:21px;height:21px}
+  main{padding-bottom:76px}
+}
+
+
+@keyframes fade{from{opacity:0}}
+
+/* Header: fewer controls */
+.top .search .ib[title="Search by voice"]{display:none}
+.top-avatar{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;flex:none}
+.top-avatar .avatar{background:linear-gradient(135deg,#94643A,#4F3A29);transition:box-shadow .2s}
+.top-avatar:hover .avatar{box-shadow:0 0 0 3px var(--cognac-soft)}
+.top-avatar:focus-visible{outline:2px solid var(--cognac);outline-offset:1px;border-radius:50%}
+.logo span{display:none}
+.logo b{font-family:"Newsreader Logo",var(--display);font-weight:400;font-size:22px;letter-spacing:-.01em}
+.dial-btn .mute{display:none}
+
+/* The retail site is another website, so it reads as a link out rather than a price toggle. */
+.site-out{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);text-decoration:none;white-space:nowrap;padding:6px 4px}
+.site-out:hover{color:var(--ink)}
+.site-out svg{transform:rotate(-45deg)}
+
+.top{transition:background .5s,border-color .5s,color .5s}
+.top.over{background:transparent;border-bottom-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;color:var(--hero-fg,#2B211A)}
+.top.over .logo span{color:color-mix(in srgb,var(--hero-fg,#2B211A) 62%,transparent)}
+.top.over .search{background:color-mix(in srgb,var(--hero-fg,#2B211A) 9%,transparent);border-color:color-mix(in srgb,var(--hero-fg,#2B211A) 16%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.top.over .search input{color:var(--hero-fg,#2B211A)}
+.top.over .search input::placeholder{color:color-mix(in srgb,var(--hero-fg,#2B211A) 62%,transparent)}
+.top.over .dial-btn{border-color:color-mix(in srgb,var(--hero-fg,#2B211A) 26%,transparent)}
+.top.over .dial-btn .mute{color:inherit;opacity:.65}
+.top.over .seg{background:color-mix(in srgb,var(--hero-fg,#2B211A) 10%,transparent)}
+.top.over .seg button{color:color-mix(in srgb,var(--hero-fg,#2B211A) 72%,transparent)}
+.top.over .seg button.on{background:var(--hero-fg,#2B211A);color:var(--hero-inv,#FBF8F2);box-shadow:none}
+
+.top.over .ib:hover{background:color-mix(in srgb,var(--hero-fg,#2B211A) 12%,transparent)}
+
+.top.over .site-out{color:color-mix(in srgb,var(--hero-fg,#2B211A) 72%,transparent)}
+
+.rh{position:relative;margin-top:-67px}
+
+/* ---------- Hero film ---------- */
+.hf{position:relative;background:#120D0A}
+.hf-stage{position:sticky;top:0;height:var(--app-h,100svh);min-height:560px;overflow:hidden;--hero-fg:#211912;--hero-inv:#FBF8F2;color:var(--hero-fg);isolation:isolate}
+.hf-stage.night{--hero-fg:#F6EEE3;--hero-inv:#1A130E}
+header.top.over{text-shadow:0 1px 12px rgba(10,6,4,.35)}
+.top.over .dial-btn,.top.over .seg{background-color:color-mix(in srgb,var(--hero-inv,#FBF8F2) 14%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.hf-stage.night .hf-copy,.hf-stage.night .hf-nav{text-shadow:0 1px 18px rgba(10,6,4,.45)}
+.hf-copy,.hf-copy *,.hf-btn,.hf-spaces button,.hf-films,.hf-films button,.hf-prog i,.hf-cue,.hf-cue i{transition:color .6s var(--ease),background-color .6s var(--ease),border-color .6s var(--ease),opacity .2s}
+.hf-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#120D0A}
+/* Film or stills fade in over the poster only once they can draw a frame: never a black hero. */
+.hf-fade{background:none;opacity:0;transition:opacity .45s var(--ease)}
+.hf-fade.on{opacity:1}
+.hf-scrim{position:absolute;inset:0;pointer-events:none;z-index:2;transition:opacity .8s;
+  background:linear-gradient(100deg,rgba(251,248,242,.62) 0%,rgba(251,248,242,.32) 30%,rgba(251,248,242,0) 52%),linear-gradient(0deg,rgba(251,248,242,.5),rgba(251,248,242,0) 22%)}
+.hf-stage.night .hf-scrim{background:linear-gradient(180deg,rgba(14,9,6,.55) 0%,rgba(14,9,6,0) 16%),linear-gradient(100deg,rgba(14,9,6,.62) 0%,rgba(14,9,6,.3) 32%,rgba(14,9,6,0) 54%),linear-gradient(0deg,rgba(14,9,6,.55),rgba(14,9,6,0) 24%)}
+.hf-copy{position:absolute;z-index:20;left:clamp(20px,5vw,80px);top:clamp(120px,22vh,220px);max-width:min(540px,44%);color:var(--hero-fg)}
+.hf-copy h1{font-size:clamp(44px,5.6vw,84px);line-height:1;animation:hfIn .7s var(--ease) both}
+.hf-copy p{margin-top:16px;font-size:clamp(15px,1.2vw,18px);line-height:1.5;max-width:40ch;opacity:.86;animation:hfIn .7s .08s var(--ease) both}
+/* Chapter one as first painted from index.html: no entrance, so it never blinks. */
+.hf-copy.still h1,.hf-copy.still p{animation:none}
+@keyframes hfIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.hf-cta{display:flex;gap:10px;margin-top:26px;flex-wrap:wrap;animation:hfIn .6s .16s var(--ease) both}
+.hf-btn{height:46px;padding:0 22px;border-radius:999px;font-weight:500;font-size:14.5px;color:var(--hero-fg);border:1px solid color-mix(in srgb,var(--hero-fg) 35%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.hf-btn.solid{background:var(--hero-fg);color:var(--hero-inv,#FBF8F2);border-color:transparent}
+.hf-prog{position:absolute;z-index:20;right:clamp(16px,2.6vw,40px);top:50%;transform:translateY(-50%);display:grid;gap:6px}
+.hf-prog button{width:22px;height:30px;display:grid;place-items:center}
+.hf-prog i{width:2px;height:22px;border-radius:2px;background:color-mix(in srgb,var(--hero-fg) 28%,transparent);transition:background .3s,height .3s}
+.hf-prog .done i{background:color-mix(in srgb,var(--hero-fg) 60%,transparent)}
+.hf-prog .on i{background:var(--hero-fg);height:30px}
+.hf-prog button:focus-visible{outline:2px solid var(--cognac);outline-offset:2px;border-radius:4px}
+.hf-nav{position:absolute;z-index:20;left:clamp(20px,5vw,80px);right:clamp(20px,5vw,80px);bottom:calc(clamp(22px,4.5vh,44px) + var(--app-gap,0px));display:grid;gap:14px;color:var(--hero-fg)}
+.hf-spaces{display:flex;gap:clamp(14px,2.2vw,30px);flex-wrap:wrap}
+.hf-spaces button{font-size:14.5px;color:var(--hero-fg);opacity:.62;padding:6px 0;border-bottom:1.5px solid transparent;transition:opacity .2s,border-color .2s}
+.hf-spaces button:hover{opacity:1}
+.hf-spaces button.on{opacity:1;border-color:var(--hero-fg)}
+.hf-films{display:inline-flex;gap:4px;padding:4px;border-radius:999px;background:color-mix(in srgb,var(--hero-inv,#FBF8F2) 70%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);justify-self:start}
+.hf-films button{height:34px;padding:0 16px;border-radius:999px;font-family:var(--display);font-size:16px;color:var(--hero-fg)}
+.hf-films button.on{background:var(--hero-fg);color:var(--hero-inv,#FBF8F2)}
+.hf-cue{position:absolute;z-index:20;left:50%;bottom:calc(clamp(90px,14vh,130px) + var(--app-gap,0px));width:1.5px;height:44px;background:color-mix(in srgb,var(--hero-fg) 25%,transparent);overflow:hidden;transition:opacity .5s}
+.hf-cue i{position:absolute;left:0;top:-40%;width:100%;height:40%;background:var(--hero-fg);animation:cue 1.8s var(--ease) infinite}
+.hf-cue.gone{opacity:0}
+@keyframes cue{to{top:100%}}
+.rh-card h3{font-size:30px;margin-top:0}
+@media (max-width:760px){
+  .hf-copy{max-width:none;right:20px;top:84px}
+  .hf-copy h1{font-size:40px}
+  .hf-scrim{background:linear-gradient(180deg,rgba(251,248,242,.7) 0%,rgba(251,248,242,0) 42%),linear-gradient(0deg,rgba(251,248,242,.6),rgba(251,248,242,0) 26%)}
+  .hf-stage.night .hf-scrim{background:linear-gradient(180deg,rgba(14,9,6,.7) 0%,rgba(14,9,6,0) 42%),linear-gradient(0deg,rgba(14,9,6,.6),rgba(14,9,6,0) 26%)}
+  .hf-spaces{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px}
+  .hf-spaces button{white-space:nowrap}
+  .hf-prog{right:8px}
+  .hf-cue{display:none}
+}
+/* Phones: one screen, the room film playing straight through (PhoneFilm in app.ts) instead
+   of a scroll-length stage. Only below a 3:4 screen shape, the same test the app uses. */
+@media (max-aspect-ratio:3/4){.hf.pf{height:var(--app-h,100svh)!important}}
+.pf-play{position:absolute;z-index:21;right:20px;bottom:calc(150px + env(safe-area-inset-bottom,0px) + var(--app-gap,0px));width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:var(--hero-fg);border:1px solid color-mix(in srgb,var(--hero-fg) 35%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);animation:fade .4s}
+.pf-play svg{fill:currentColor;margin-left:2px}
+/* Clear the fixed tab bar (≈58px plus the home indicator) so the space picker stays tappable. */
+@media (max-width:900px){.hf-nav{bottom:calc(74px + env(safe-area-inset-bottom,0px) + var(--app-gap,0px))}}
+
+
+/* boot and failure states */
+.holm-boot{min-height:100svh;display:grid;place-content:center;gap:12px;text-align:center;padding:24px;background:var(--paper);color:var(--ink);font-family:var(--sans)}
+.holm-boot h1{font-family:var(--display);font-weight:400;font-size:clamp(34px,4vw,52px)}
+.holm-boot p{color:var(--ink);max-width:42rem;margin:0 auto}
+.holm-boot button{justify-self:center;min-height:44px;padding:0 20px;border-radius:999px;background:var(--ink);color:var(--onink);border:0;cursor:pointer}
+.holm-spin{animation:holm-spin 1s linear infinite}
+@keyframes holm-spin{to{transform:rotate(360deg)}}

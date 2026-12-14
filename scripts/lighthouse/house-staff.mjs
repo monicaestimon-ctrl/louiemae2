@@ -1,3 +1,4 @@
+import { readHolmStyles } from './holm-css.mjs';
 /* global window, document */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
@@ -42,7 +43,7 @@ const output = await build({
   ],
 });
 const css =
-  (await readFile('trade/style.css', 'utf8')) + (await readFile('trade/admin/staff.css', 'utf8'));
+  (await readHolmStyles()) + (await readFile('trade/admin/staff.css', 'utf8'));
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', req.url === '/app.js' ? 'text/javascript' : 'text/html');
   res.end(

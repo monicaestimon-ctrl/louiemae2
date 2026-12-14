@@ -1,9 +1,10 @@
+import { readHolmStyles } from './holm-css.mjs';
 /* global window, document, Event */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import axe from 'axe-core';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 
 // Exercises the actual UI and cursor hook with an inert query transport. It
 // cannot certify native search semantics; production parity remains a gate.
@@ -37,7 +38,7 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.setViewport({ width, height: 900 });
     await page.setContent('<!doctype html><html lang="en"><head><title>Catalog verification</title><meta http-equiv="Content-Security-Policy" content="connect-src \'none\';img-src data:"></head><body><div id="root"></div></body></html>');
-    await page.addStyleTag({ content: await readFile('trade/style.css', 'utf8') });
+    await page.addStyleTag({ content: await readHolmStyles() });
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js')).text });
     await page.waitForSelector('[aria-label="Products"]');
     const names = () => page.$$eval('[aria-label="Products"] li', nodes => nodes.map(node => node.textContent));

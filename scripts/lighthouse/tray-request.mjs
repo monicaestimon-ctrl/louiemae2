@@ -1,3 +1,4 @@
+import { readHolmStyles } from './holm-css.mjs';
 /* global document, window, location, localStorage, URL */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
@@ -89,7 +90,7 @@ try {
   await page.addStyleTag({ content: await readFile('dist/assets/' + css, 'utf8') });
   for (const f of bundle.outputFiles.filter((f) => f.path.endsWith('.css')))
     await page.addStyleTag({ content: f.text });
-  await page.addStyleTag({ content: await readFile('trade/style.css', 'utf8') });
+  await page.addStyleTag({ content: await readHolmStyles() });
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
   await page.waitForSelector('.pin-open');
   await page.addScriptTag({ content: axe.source });
@@ -257,7 +258,7 @@ try {
     }, source);
     await page.addStyleTag({ content: await readFile('dist/assets/' + css, 'utf8') });
     for (const f of bundle.outputFiles.filter((f) => f.path.endsWith('.css'))) await page.addStyleTag({ content: f.text });
-    await page.addStyleTag({ content: await readFile('trade/style.css', 'utf8') });
+    await page.addStyleTag({ content: await readHolmStyles() });
     await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('hol:tray') || '{}').projects?.some(p => p.id === 'saved'));
     await page.click('#trayBtn');
@@ -313,7 +314,7 @@ try {
   await page.evaluate(() => { localStorage.clear(); location.hash='discover'; window.fixtureHydrated=true; });
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForSelector('#trayBtn');
   await page.click('#trayBtn');
@@ -388,7 +389,7 @@ try {
   await page.evaluate(()=>{localStorage.clear();window.fixtureHydrated=true;window.fixtureBoardHydrated=true;});
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
   await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent==='Shop').click());
@@ -428,7 +429,7 @@ try {
   await page.evaluate(()=>{localStorage.clear();window.fixtureHydrated=true;window.fixtureBoardHydrated=true;window.fixtureTwoVariants=true;});
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
   await page.waitForFunction(()=>document.querySelectorAll('main .pin-open').length===2);
@@ -540,7 +541,7 @@ try {
 
   await page.goto('http://fixture.invalid');
   await page.evaluate(()=>{localStorage.clear();localStorage.setItem('hol:boards','[]');location.hash='board';});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Board unavailable');
   results.push({deletedBoardRecovery:true,businessCommands:0});

@@ -1,3 +1,4 @@
+import { readHolmStyles } from './holm-css.mjs';
 /* global document, window, location */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
@@ -62,7 +63,7 @@ try {
     await page.setContent('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>HOLM catalog intent fixture</title><meta http-equiv="Content-Security-Policy" content="connect-src \'none\';img-src data:"></head><body><div id="root"></div></body></html>');
     await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
     for(const file of bundle.outputFiles.filter(f=>f.path.endsWith('.css')))await page.addStyleTag({content:file.text});
-    await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+    await page.addStyleTag({content:await readHolmStyles()});
     await page.addScriptTag({content:bundle.outputFiles.find(f=>f.path.endsWith('.js')).text});
     await page.waitForSelector('main.home');
     assert.equal(await page.evaluate(()=>window.fixtureLoads||0),0);
