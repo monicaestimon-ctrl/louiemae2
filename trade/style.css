@@ -294,7 +294,8 @@ footer .row .field{flex:1;min-width:0}
 .boardpick .bp:hover{background:var(--plaster)}
 .boardpick .bp .th{width:44px;height:44px;border-radius:10px;background:var(--sand) center/cover;flex:none}
 .boardpick .bp .go{margin-left:auto;opacity:0}
-.boardpick .bp:hover .go{opacity:1}
+.boardpick .bp:hover .go,.boardpick .bp:focus-visible .go,.boardpick .bp.on .go{opacity:1}
+@media (hover:none){.boardpick .bp .go{opacity:1}}
 
 /* ---------- tray (cart) ---------- */
 .tray-scrim{position:fixed;inset:0;z-index:75;background:rgba(22,15,10,.42);animation:fade .25s}
@@ -339,6 +340,7 @@ footer .row .field{flex:1;min-width:0}
 /* toast */
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:220;background:var(--ink);color:var(--onink);border-radius:999px;padding:10px 10px 10px 20px;display:flex;align-items:center;gap:14px;font-size:14px;box-shadow:var(--shadow);animation:toast .4s var(--ease);max-width:calc(100% - 32px)}
 .toast button{height:32px;padding:0 14px;border-radius:999px;background:color-mix(in oklab,var(--onink) 16%,transparent);font-weight:500}
+.sync-alert{top:max(12px,env(safe-area-inset-top));bottom:auto!important;width:min(600px,calc(100% - 32px));border-radius:18px;align-items:center;line-height:1.4}.sync-alert button{min-height:44px;flex:none}
 @keyframes toast{from{opacity:0;transform:translate(-50%,16px)}}
 @media (max-width:900px){.toast{bottom:90px}}
 
@@ -422,6 +424,8 @@ footer .row .field{flex:1;min-width:0}
 
 /* share modal */
 .share{width:min(560px,100%);padding:28px;display:grid;gap:18px}
+.manage-h{font-size:clamp(28px,4vw,38px)}.manage-rows{border:0;padding:0;margin:0;display:grid;gap:10px;min-width:0}.manage-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start}.manage-err{font-size:13px;color:var(--bad);margin-top:6px}.manage-acts{flex-wrap:wrap;gap:10px}.manage-gap{flex:1}.manage .btn,.manage .field,.manage .toggle,.manage-trigger,.boardpick .undo-save{min-height:44px}.manage-danger{background:var(--bad);color:var(--onink)}.manage-danger-line{color:var(--bad);border-color:currentColor}
+@media (max-width:520px){.manage-acts .btn{flex:1 1 0}.manage-acts .manage-gap{display:none}.manage-acts .manage-danger-line{order:1;flex-basis:100%}}
 .linkbox{display:flex;gap:6px;align-items:center;border:1px solid var(--line2);border-radius:12px;padding:5px 5px 5px 14px}
 .linkbox code{flex:1;font-family:var(--mono);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .modecards{display:grid;grid-template-columns:1fr 1fr;gap:10px}

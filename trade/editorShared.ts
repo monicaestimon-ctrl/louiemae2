@@ -88,7 +88,9 @@ const COMMUNITY = [];
 
 const load=(k,d)=>{try{const v=localStorage.getItem('hol:'+k);return v?JSON.parse(v):d}catch(e){return d}};
 
-const store=(k,v)=>{try{localStorage.setItem('hol:'+k,JSON.stringify(v))}catch(e){}};
+// Returns false when the value could not be kept (storage full, say). Call it inside braces in an
+// effect: an effect's return value is taken as its cleanup.
+const store=(k,v)=>{try{localStorage.setItem('hol:'+k,JSON.stringify(v));return true}catch(e){return false}};
 
 const hex2rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 
@@ -164,6 +166,7 @@ function SaveMenu({ctx,product,onDone,returnFocus,align='right'}){
   return html`<${SaveBoardMenu} boards=${ctx.boards} catalog=${BY_ID} product=${product}
     onSave=${(selected,boardId)=>ctx.saveTo(selected.id,boardId,false,selected)}
     onCreate=${(title,selected)=>ctx.createBoard(title,selected.id,false,selected)}
+    onUnsave=${ctx.unsaveFrom&&((selected,boardId)=>ctx.unsaveFrom({pid:selected.id,lid:selected.lid,vid:selected.vid},boardId,true))}
     onClose=${onDone} returnFocus=${returnFocus} align=${align}/>`;
 }
 
@@ -378,3 +381,6 @@ function fitToDims(T,obj,dims){const box=new T.Box3().setFromObject(obj);const s
   const b2=new T.Box3().setFromObject(obj);const c=b2.getCenter(new T.Vector3());obj.position.x-=c.x;obj.position.z-=c.z;obj.position.y-=b2.min.y;
   obj.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true}});return obj}
 export { MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims };
+
+/** Put a saved collage first, dropping its previous copy by id. Never matches by title. */
+export const replaceCollage=(cs:any[],c:any)=>[c,...cs.filter(x=>x.id!==c.id)];

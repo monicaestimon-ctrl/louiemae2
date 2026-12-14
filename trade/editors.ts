@@ -24,6 +24,7 @@ import { studioGeometry, studioStyle as styleOf, frameAspect as frameAR } from '
 import { holmLegacyId } from '../lib/holmProductIdentity';
 import { editorSelections, reconcileEditorSelections, editorOrderQuantity } from './editorSelections';
 import { editorShortcutsBlocked } from './editorShortcuts';
+import { serialize, withCollageIds } from './collageIds';
 import { useProjectCatalog, projectResolutionMessage } from './useProjectCatalog';
 import { useSavedBoardShelf } from './useSavedBoardShelf';
 import { PlannerReview } from './PlannerReview';
@@ -185,16 +186,46 @@ function snapBox(b,others){
 
 const ZMIN=.25,ZMAX=4;
 
+const BG_TYPES = /^image\/(jpeg|png|webp)$/;
+const BG_MAX_INPUT = 25 * 1024 * 1024;
+const BG_MAX_BYTES = 8 * 1024 * 1024;
+const BG_EDGE = 2400;
+/** Background photo uploads under way, by data URL, so one photo is sent once. */
+const bgUploads = new Map();
+/** A photo scaled to 2400 px as a JPEG data URL: sharp on any screen, light enough to store and upload. */
+const fitPhoto = src => new Promise((done, fail) => {
+  const img = new Image();
+  img.onerror = fail;
+  img.onload = () => {
+    try {
+      const k = Math.min(1, BG_EDGE / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * k));
+      c.height = Math.max(1, Math.round(img.height * k));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      done(c.toDataURL('image/jpeg', .85));
+    } catch (e) {
+      // No canvas context, or the canvas is too large to export: report it like an unreadable file.
+      fail(e);
+    }
+  };
+  img.src = src;
+});
+const bgUsable = blob => BG_TYPES.test(blob.type) && blob.size <= BG_MAX_BYTES;
+
 /** Edit the local collage draft; modal tools own keyboard events while the canvas stays inert. */
 function Studio({ctx}){
   const seed=ctx.studioSeed;
+  // Collages from before ids get the content-derived id every device and the account give them,
+  // so saves replace them by id. The list is normalised once below; ids here match it.
+  const withIds=()=>withCollageIds(ctx.collages);
   const [doc,setDoc]=useState(()=>{
     const base={id:uid(),title:seed?.title||'New collage',mode:seed?.mode||'collage',page:'portrait',shape:'rect',edge:'shadow',bg:seed?.bg?{img:seed.bg}:{color:'#EFE6D8',grid:true}};
-    if(seed?.collage)return {page:'portrait',mode:'collage',shape:'rect',edge:'shadow',bg:{color:'#EFE6D8',grid:true},...seed.collage,id:seed.collage.id||uid()};
+    if(seed?.collage){const c=seed.collage;let id=c.id;if(typeof id!=='string'){let i=ctx.collages.indexOf(c);if(i<0){const t=serialize(c);i=ctx.collages.findIndex(x=>typeof x?.id!=='string'&&serialize(x)===t)}id=(i<0?withCollageIds([c]):withIds())[Math.max(i,0)].id}return {page:'portrait',mode:'collage',shape:'rect',edge:'shadow',bg:{color:'#EFE6D8',grid:true},...c,id}}
     if(seed?.prompt)return {...base,els:compose(seed.prompt,seed?.mode)};
     if(seed?.inspo)return {...base,els:[mkInspo(seed.inspo),...(seed.ids||[]).map((id,i)=>mkImg(id,i+1))]};
     if(seed?.ids)return {...base,els:seed.ids.map((id,i)=>mkImg(id,i,seed.mode))};
-    const last=ctx.collages.find(c=>c.id&&c.id===load('collage',null));
+    const savedId=load('collage',null);const last=savedId?withIds().find(c=>c.id===savedId):null;
     const d=last?{page:'portrait',mode:'collage',shape:'rect',edge:'shadow',...last,...(seed?.view?{mode:seed.view}:{})}:{...base,...(seed?.view?{mode:seed.view}:{}),els:SAMPLE()};
     return d;
   });
@@ -238,6 +269,77 @@ function Studio({ctx}){
   useEffect(()=>{store('collage',doc.id);if(!dirty.current)return;setSaved('Saving…');const t=setTimeout(()=>{ctx.saveCollage(docRef.current,true);dirty.current=false;setSaved('Saved')},600);return()=>clearTimeout(t)},[doc]);
   // Leaving the Studio (for the 3D view, say) saves anything still waiting.
   useEffect(()=>()=>{if(dirty.current)ctx.saveCollage(docRef.current,true)},[]);
+  useEffect(()=>{if(ctx.collages.some(c=>typeof c?.id!=='string'))ctx.setCollages(withCollageIds)},[]);
+  // A photo of the space goes to account file storage, like Inspo uploads, so the collage keeps it on every device.
+  const bgUploadUrl = useMutation(api.holmSync.inspoUploadUrl);
+  const bgUrlOf = useMutation(api.holmSync.inspoUrl);
+  const [bgSync, setBgSync] = useState('');
+  const [bgTry, setBgTry] = useState(0);
+  const bgPick = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false };
+  }, []);
+  useEffect(() => {
+    const src = bg.img;
+    if (!ctx.me.signedIn || !src?.startsWith('data:')) return setBgSync('');
+    let current = true;
+    const id = docRef.current.id;
+    setBgSync('saving');
+    // A second run for the same photo (Retry, a remount) joins the upload already under way.
+    let job = bgUploads.get(src);
+    if (!job) {
+      const abort = new AbortController();
+      const url = (async () => {
+        let blob = await dataUrlBlob(src);
+        // A photo saved before uploads were checked (a GIF, HEIC or very large file) is re-encoded first.
+        if (!bgUsable(blob)) blob = await dataUrlBlob(await fitPhoto(src));
+        if (!bgUsable(blob)) throw new Error('Unsupported photo');
+        const response = await fetch(await bgUploadUrl(), { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob, signal: abort.signal });
+        if (!response.ok) throw new Error('Photo upload failed');
+        const { storageId } = await response.json();
+        if (abort.signal.aborted) throw new Error('Replaced');
+        // The server answers null when it refuses the file.
+        const url = await bgUrlOf({ fileId: storageId });
+        if (!url) throw new Error('Photo refused');
+        return url;
+      })();
+      const entry = { url, abort };
+      job = entry;
+      bgUploads.set(src, entry);
+      const done = () => { if (bgUploads.get(src) === entry) bgUploads.delete(src) };
+      url.then(done, done);
+    }
+    job.url.then(url => {
+      if (!mounted.current || docRef.current.id !== id) {
+        // The Studio moved to another collage or closed: update the stored collage that had it.
+        ctx.syncCollagePhoto?.(id, src, url);
+        return;
+      }
+      const swap = d => d.bg?.img === src ? { ...d, bg: { ...d.bg, img: url } } : d;
+      const history = hist.current;
+      history.past = history.past.map(swap);
+      history.future = history.future.map(swap);
+      if (docRef.current.bg?.img === src) {
+        dirty.current = true;
+        setDoc(swap);
+      }
+      if (current) setBgSync('');
+    }, () => {
+      if (current && mounted.current) setBgSync('failed');
+    });
+    return () => {
+      current = false;
+      // The photo was replaced or removed in this collage: stop sending it. Undo brings the data URL
+      // back, and with it a fresh upload.
+      const now = docRef.current;
+      if (now.id === id && now.bg?.img !== src) {
+        job.abort.abort();
+        if (bgUploads.get(src) === job) bgUploads.delete(src);
+      }
+    };
+  }, [bg.img, bgTry, ctx.me.signedIn, doc.id]);
   // The board fits the stage at 100%; zoom scales from there.
   const P=pageOf(page);
   useEffect(()=>{const st=stageRef.current;if(!st)return;const fit=()=>{const r=st.getBoundingClientRect();const pad=innerWidth<761?24:64,padB=innerWidth<761?84:96;setFitW(Math.max(160,Math.min(r.width-pad,(r.height-padB)*P[2]/P[3])))};const ro=new ResizeObserver(fit);ro.observe(st);fit();return()=>ro.disconnect()},[page]);
@@ -413,7 +515,12 @@ function Studio({ctx}){
       <div className="swatches">${BGS.map(([n,c])=>html`<button key=${c} title=${n} aria-label=${n+' background'} className=${bg.color===c&&!bg.img?'on':''} style=${{background:c}} onClick=${()=>setBg({color:c,grid:bg.grid})}></button>`)}</div>
       <button className="toggle" disabled=${!!bg.img} onClick=${()=>setBg({...bg,grid:!bg.grid})}><span>Dot grid</span><span className=${'sw'+(bg.grid&&!bg.img?' on':'')}></span></button>
       <button className="btn btn-line btn-sm" style=${{justifySelf:'start'}} onClick=${()=>bgRef.current.click()}>${I('upload',{width:15})} Use a photo of my space</button>
-      <input ref=${bgRef} type="file" accept="image/*" hidden onChange=${e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const d=docRef.current;commitDoc({...d,bg:{img:r.result,widthM:d.bg.widthM},mode:'room',els:d.els.map(x=>x.kind==='img'&&styleOf(x)!=='room'?restyle(x,'room'):x)})};r.readAsDataURL(f);e.target.value=''}}/>
+      ${bgSync&&html`<p className="sx-note" role=${bgSync==='failed'?'alert':'status'}>${bgSync==='saving'?'Saving the photo to your account…':html`The photo could not be saved to your account, so it shows on this device only. <button className="btn btn-line btn-sm" style=${{minHeight:44}} onClick=${()=>setBgTry(n=>n+1)}>Retry</button>`}</p>`}
+      <input ref=${bgRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange=${e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const pick=++bgPick.current;
+        if(!BG_TYPES.test(f.type)||f.size>BG_MAX_INPUT)return ctx.toast('Choose a JPEG, PNG or WebP photo under 25 MB.');
+        const fail=()=>{if(pick===bgPick.current)ctx.toast('That photo could not be opened. Try another.')};
+        const r=new FileReader();r.onerror=fail;r.onload=()=>fitPhoto(r.result).then(img=>{if(pick!==bgPick.current)return;
+          const d=docRef.current;commitDoc({...d,bg:{img,widthM:d.bg.widthM},mode:'room',els:d.els.map(x=>x.kind==='img'&&styleOf(x)!=='room'?restyle(x,'room'):x)})},fail);r.readAsDataURL(f)}}/>
       ${bg.img&&html`<${React.Fragment}><label className="sx-col" style=${{gap:4}}><span className="sx-lbl">How wide is the wall in this photo?</span>
           <span className="row" style=${{gap:8}}><input className="field num" style=${{height:38,width:110}} type="number" min="0.5" max="40" step="0.1" placeholder="e.g. 4.2" value=${bg.widthM||''} onChange=${e=>setBg({...bg,widthM:+e.target.value||undefined})} aria-label="Photo width in metres"/><span className="sx-note">metres</span></span>
           <span className="sx-note">${bg.widthM?'Pieces in the room view are drawn at their real width.':'Give the width and pieces in the room view are drawn at true scale.'}</span></label>
@@ -877,9 +984,9 @@ function ReadyRoom({ctx,onDraftChange,products}){
   const [sel,setSel]=useState(null);const [tab,setTab]=useState('pieces');const [snap,setSnap]=useState(true);const [q,setQ]=useState('');const [cat,setCat]=useState('all');
   const [shot,setShot]=useState(null);const [showPrompt,setShowPrompt]=useState(false);
   const [drawer,setDrawer]=useState(null);const [pop,setPop]=useState(null);const [traySheet,setTraySheet]=useState(false);const [tplAsk,setTplAsk]=useState(null);const [lookOpen,setLookOpen]=useState(false);
-  const [planOpen,setPlanOpen]=useState(false);const [units,setUnits]=useState(()=>load('units','m'));useEffect(()=>store('units',units),[units]);const [rendering,setRendering]=useState(null);
+  const [planOpen,setPlanOpen]=useState(false);const [units,setUnits]=useState(()=>load('units','m'));useEffect(()=>{store('units',units)},[units]);const [rendering,setRendering]=useState(null);
   const [shareImg,setShareImg]=useState(null);const [roomKey]=useState(()=>{let k=load('roomKey',null);if(!k){k='room-'+uid();store('roomKey',k)}return k});const createRender=useAction(api.holmRender.create);const [aiJob,setAiJob]=useState(null);const [aiBusy,setAiBusy]=useState(false);
-  const [title,setTitle]=useState(()=>load('roomTitle','Untitled room'));useEffect(()=>store('roomTitle',title),[title]);
+  const [title,setTitle]=useState(()=>load('roomTitle','Untitled room'));useEffect(()=>{store('roomTitle',title)},[title]);
   const [three,threeFailed]=useThree();const [eng,setEng]=useState(0);
   const hist=useRef({past:[],future:[]});const vpRef=useRef(),cvRef=useRef(),labRef=useRef(),E=useRef({}),docRef=useRef(doc);docRef.current=doc;
   const commit=next=>{next={...next,placementConflicts:next.items.filter(i=>plHit(next,i,i.x,i.z)).map(i=>i.uid)};hist.current.past.push(docRef.current);if(hist.current.past.length>60)hist.current.past.shift();hist.current.future=[];setDoc(next)};

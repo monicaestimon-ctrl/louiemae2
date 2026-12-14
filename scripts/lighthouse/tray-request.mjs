@@ -528,9 +528,15 @@ try {
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length===2);
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('hol:boards'))[0].pins.map(pin=>pin.vid)),['oak','walnut']);
   await page.evaluate(()=>[...document.querySelectorAll('dialog button')].find(button=>button.textContent.trim()==='Save').click());
-  await page.waitForSelector('.boardpick .bp');await page.click('.boardpick .bp');
-  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length),2);
-  results.push({savingSecondOptionPreservesFirst:true,repeatedSaveIsIdempotent:true,businessCommands:0});
+  await page.waitForSelector('.boardpick .bp[aria-pressed="true"]');
+  assert.match(await page.$eval('.boardpick .bp[aria-pressed="true"]', button => button.textContent), /Saved.*Remove/);
+  await page.click('.boardpick .bp[aria-pressed="true"]');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length === 1);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.map(pin => pin.vid)), ['walnut']);
+  await page.locator('.boardpick ::-p-xpath(.//button[normalize-space(.)="Undo"])').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.length === 2);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('hol:boards'))[0].pins.map(pin => pin.vid)), ['oak', 'walnut']);
+  results.push({savingSecondOptionPreservesFirst:true,savedOptionTogglesWithUndo:true,businessCommands:0});
 
   await page.goto('http://fixture.invalid');
   await page.evaluate(()=>{localStorage.clear();localStorage.setItem('hol:boards','[]');location.hash='board';});
