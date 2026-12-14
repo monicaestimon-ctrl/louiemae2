@@ -175,6 +175,16 @@ test('enforces conservative edge caching on public SSR 200s and no-store on priv
     }).passed,
     false
   );
+  assert.equal(
+    assessCacheControl({
+      path: '/admin',
+      status: 200,
+      cacheControl: 'private, no-store',
+      cdnCacheControl: 'public, s-maxage=60',
+      isPrivate: true,
+    }).passed,
+    false
+  );
 });
 
 test('accepts Vercel-downstream Cache-Control with valid x-vercel-cache and rejects BYPASS/private/no-store/Set-Cookie', () => {

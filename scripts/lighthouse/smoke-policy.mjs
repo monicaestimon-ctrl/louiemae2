@@ -75,7 +75,8 @@ export function assessCacheControl({
     if (!directives.includes('private') || !directives.includes('no-store')) {
       errors.push('Private response must carry private, no-store');
     }
-    if (directives.includes('public') || directives.some((d) => d.startsWith('s-maxage='))) {
+    const publicDirective = (list) => list.includes('public') || list.some((d) => d.startsWith('s-maxage='));
+    if (publicDirective(directives) || publicDirective(cdnDirectives)) {
       errors.push('Private response must never be publicly edge-cached');
     }
     if (vc && ['HIT', 'STALE', 'PRERENDER', 'REVALIDATED'].includes(vc)) {

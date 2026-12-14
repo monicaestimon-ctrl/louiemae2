@@ -41,8 +41,8 @@ it('rejects wrong path, expired, future, malformed and oversized input', () => {
   const { text } = encoded();
   expect(parsePublicInitialData(text, '/shop', 1000)).toBeUndefined();
   expect(
-    parsePublicInitialData(text, '/story', 1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.editorial)
-  )?.toBeDefined();
+    parsePublicInitialData(text, '/story', 1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.editorial)?.site
+  ).toBeDefined();
   expect(
     parsePublicInitialData(text, '/story', 1000 + PUBLIC_CACHE_MAX_SERVED_AGE_MS.editorial + 1)
   ).toBeUndefined();

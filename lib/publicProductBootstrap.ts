@@ -7,7 +7,9 @@ import { PUBLIC_CACHE_MAX_SERVED_AGE_MS } from './serverCachePolicy.js';
  * Display-only handoff window derived from the catalog edge cache window (s-maxage + SWR).
  * Live Convex products:getStorefrontDetail supersedes bootstrap on arrival, cart review
  * (api.retailLaunch.cartReview) gates checkout, and both checkout endpoints recompute
- * authoritative price, stock, and eligibility on the server.
+ * authoritative price, stock, and eligibility on the server. If Convex never answers,
+ * useRecoverableQuery/usePendingTimeout mark the query unavailable after 10s and the
+ * bootstrap is dropped, so unconfirmed price/stock is never shown for the full window.
  */
 export const PRODUCT_BOOTSTRAP_TTL = PUBLIC_CACHE_MAX_SERVED_AGE_MS.catalog;
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
