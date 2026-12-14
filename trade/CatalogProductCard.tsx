@@ -40,6 +40,13 @@ export function CatalogProductCard({
     board.pins.some((pin) => sameProjectSelection(pin, identity))
   );
   const lastBoard = boards[0];
+  const price = mode === 'trade' ? (p.trade ?? p.price) : p.price;
+  // Mark the shown amount as the trade price where it beats retail or the listing is trade-only (no retail).
+  const tradePriced =
+    mode === 'trade' &&
+    p.trade != null &&
+    Number.isFinite(p.trade) &&
+    (!Number.isFinite(p.price) || p.trade < p.price);
   // A withdrawn source must not reopen a stale picker when it becomes available again.
   if (!available && menu) setMenu(null);
   if (!available)
@@ -104,9 +111,6 @@ export function CatalogProductCard({
             </button>
           </div>
           <div className="r2" onClick={(event) => event.stopPropagation()}>
-            <span className="pin-board" style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}>
-              {formatHolmPrice(mode === 'trade' ? (p.trade ?? p.price) : p.price)}
-            </span>
             <span className="row" style={{ gap: 6 }}>
               <a
                 className="pin-act"
@@ -150,6 +154,10 @@ export function CatalogProductCard({
             {p.line}
           </span>
         </b>
+        <span className="p">
+          {Number.isFinite(price) ? formatHolmPrice(price) : 'Price on request'}
+          {tradePriced && <em className="pin-trade">Trade price</em>}
+        </span>
       </div>
     </div>
   );

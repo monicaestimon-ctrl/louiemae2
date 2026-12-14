@@ -6,7 +6,7 @@ const query = vi.hoisted(() => vi.fn());
 vi.mock('convex/react', () => ({ useQuery: query }));
 import { TradeAccount } from './TradeAccount';
 afterEach(() => { cleanup(); query.mockReset(); });
-const member: ComponentProps<typeof TradeAccount>['me'] = { signedIn: true, email: 'member@example.test', displayName: 'Member', businessName: 'Studio', tradeStatus: 'approved', verified: true, partner: false, partnerTier: null, refCode: null, admin: false };
+const member: ComponentProps<typeof TradeAccount>['me'] = { signedIn: true, email: 'member@example.test', displayName: 'Member', businessName: 'Studio', tradeStatus: 'approved', verified: true, taxExemptApproved: false, partner: false, partnerTier: null, refCode: null, admin: false };
 it('skips private application reads for anonymous visitors and offers sign-in', () => {
   const navigate = vi.fn();
   render(<TradeAccount me={{ signedIn: false }} onNavigate={navigate} onSignOut={vi.fn()} />);

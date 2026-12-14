@@ -48,6 +48,8 @@ export const me = query({
       businessName: me.profile?.businessName || null,
       tradeStatus: admin ? ('approved' as const) : me.profile?.tradeStatus || ('none' as const),
       verified: admin || isVerified(me.profile),
+      // Reflects the latest staff decision: set on approval of an application with a resale certificate, cleared otherwise.
+      taxExemptApproved: isVerified(me.profile) && me.profile?.taxExempt === true,
       partner: isPartner(me.profile),
       partnerTier: isPartner(me.profile) ? me.profile?.partnerTier ?? ('base' as const) : null,
       // the partner's own code, so share buttons can add it to the links they copy
@@ -419,9 +421,15 @@ export const reviewApplication = mutation({
       .query('holmProfiles')
       .withIndex('by_user', (q) => q.eq('userId', app.userId))
       .unique();
+    // Only the buyer's latest application decides tax exemption, so deciding an older one can't undo a newer certificate.
+    const latest = await ctx.db
+      .query('holmTradeApplications')
+      .withIndex('by_user', (q) => q.eq('userId', app.userId))
+      .order('desc')
+      .first();
     const patch = {
       tradeStatus: a.decision,
-      ...(a.decision === 'approved' && app.taxRequested && app.certificateId ? { taxExempt: true } : {}),
+      ...(latest?._id === app._id ? { taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId) } : {}),
       updatedAt: now,
     };
     if (profile) await ctx.db.patch(profile._id, patch);
