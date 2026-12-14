@@ -41,7 +41,13 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onPro
     );
     const isSearching = normalizedSearchTerm.length >= 2
         && (debouncedSearchTerm !== normalizedSearchTerm || search.status === 'loading');
-    const results = (search.data ?? []).filter(product => !inStockOnly || product.inStock);
+    const loaded = search.data ?? [];
+    const isOrderableFallback = (
+        product: (typeof loaded)[number] & { fulfillmentProvider?: string }
+    ) =>
+        product.inStock === true &&
+        (product.fulfillmentProvider === 'ashcroft' || product.fulfillmentProvider === 'zuo');
+    const results = inStockOnly ? loaded.filter(isOrderableFallback) : loaded;
     const searchUnavailable = debouncedSearchTerm === normalizedSearchTerm && search.status === 'unavailable';
 
     const handleClose = () => {
@@ -121,7 +127,12 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onPro
                         onChange={(event) => setInStockOnly(event.target.checked)}
                         className="h-4 w-4 accent-[#D6B99C]"
                     />
-                    In Stock Only
+                    <span>
+                        In Stock Only{' '}
+                        <span className="text-xs text-muted-cream">
+                            (filters loaded results to orderable items)
+                        </span>
+                    </span>
                 </label>
             </div>
 
@@ -164,12 +175,18 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onPro
                         </div>
                     ) : results.length === 0 ? (
                         <div className="text-center py-16">
-                            <p role="status" className="text-muted-cream text-sm font-light tracking-wide">{inStockOnly ? 'No in-stock matches in the search results' : `No products found for "${searchTerm}"`}</p>
+                            <p role="status" className="text-muted-cream text-sm font-light tracking-wide">
+                                {inStockOnly && loaded.length > 0
+                                    ? 'No orderable in-stock matches in the top 20 results'
+                                    : `No products found for "${searchTerm}"`}
+                            </p>
                         </div>
                     ) : (
                         <>
                             <p role="status" className="text-[0.65rem] uppercase tracking-[0.2em] text-muted-cream mb-6">
-                                {results.length} result{results.length !== 1 ? 's' : ''} found
+                                {inStockOnly
+                                    ? `${results.length} orderable result${results.length !== 1 ? 's' : ''} shown (of ${loaded.length} loaded)`
+                                    : `${results.length} result${results.length !== 1 ? 's' : ''} found`}
                             </p>
                             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
                                 {results.map(product => (

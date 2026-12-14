@@ -44,10 +44,11 @@ it('gives each changed search its own timeout and allows a manual retry', () => 
   expect(screen.getByText('Searching...')).toBeTruthy();
 });
 
-it('filters available results, formats cents and restores quick browse when cleared', () => {
+it('filters loaded results to orderable in-stock items consistently with unified search, formats cents and restores quick browse when cleared', () => {
   state.result = [
-    { _id: 'available', name: 'Linen Chair', price: 149.5, inStock: true },
-    { _id: 'unavailable', name: 'Oak Chair', price: 200, inStock: false },
+    { _id: 'available', name: 'Linen Chair', price: 149.5, inStock: true, fulfillmentProvider: 'ashcroft' },
+    { _id: 'preview', name: 'Preview Chair', price: 180, inStock: true },
+    { _id: 'unavailable', name: 'Oak Chair', price: 200, inStock: false, fulfillmentProvider: 'ashcroft' },
   ];
   render(<SearchModal isOpen onClose={vi.fn()} onProductClick={vi.fn()} />);
   expect(screen.getByRole('link', { name: 'New Arrivals' })).toHaveAttribute('href', '/#new-arrivals');
@@ -55,9 +56,13 @@ it('filters available results, formats cents and restores quick browse when clea
   fireEvent.change(input, { target: { value: 'chair' } });
   act(() => vi.advanceTimersByTime(250));
   expect(screen.getByRole('link', { name: /Linen Chair.*149\.50/ })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /Preview Chair/ })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Oak Chair/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('checkbox', { name: 'In Stock Only' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /In Stock Only/ }));
+  expect(screen.getByRole('link', { name: /Linen Chair/ })).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /Preview Chair/ })).toBeNull();
   expect(screen.queryByRole('link', { name: /Oak Chair/ })).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('1 orderable result shown (of 3 loaded)');
   fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
   expect(input).toHaveFocus();
   expect(input).toHaveValue('');

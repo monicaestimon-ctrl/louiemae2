@@ -50,9 +50,11 @@ function SearchPage({ term, inStockOnly = false, onSelect, retry }: Props & { re
     <>
       <p role="status" className="text-muted-cream mb-6">
         {results.length
-          ? `${results.length} results shown`
+          ? inStockOnly
+            ? `${results.length} orderable result${results.length !== 1 ? 's' : ''} shown (of ${loaded.length} loaded)`
+            : `${results.length} results shown`
           : status === 'Exhausted'
-            ? `No ${inStockOnly ? 'in-stock products' : 'products'} found for “${term}”`
+            ? `No ${inStockOnly ? 'orderable in-stock products' : 'products'} found for “${term}”`
             : 'No available matches on this page. Load more to continue searching.'}
       </p>
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-6">
