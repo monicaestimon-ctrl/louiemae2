@@ -29,8 +29,10 @@ for (const key of tools) {
   assert.ok(manifest[key]?.isDynamicEntry, `${key} must remain a dynamic entry`);
   assert.ok(!initial.has(key), `${key} leaked into HOLM startup`);
 }
-const chunks = await Promise.all([...initial].map(async key => ({ key, file: manifest[key].file, bytes: (await stat(`dist/${manifest[key].file}`)).size, gzipBytes: gzipSync(await readFile(`dist/${manifest[key].file}`)).length })));
-const report = { scope: 'HOLM HTML entry, trade/boot.tsx, and dynamic startup JS closures (react, convexBoot, LiveShell); excludes interaction-loaded tools, CSS and images; gzip is a reproducible build budget, not a network timing measurement', tools, chunks, bytes: chunks.reduce((n, c) => n + c.bytes, 0), gzipBytes: chunks.reduce((n, c) => n + c.gzipBytes, 0), gzipBudgetBytes: 200 * 1024 };
+// boot.tsx also dynamically imports app.css; stylesheets are listed for context but never counted toward the JS budget.
+const startupCss = [...initial].filter(key => manifest[key].file.endsWith('.css')).map(key => manifest[key].file);
+const chunks = await Promise.all([...initial].filter(key => manifest[key].file.endsWith('.js')).map(async key => ({ key, file: manifest[key].file, bytes: (await stat(`dist/${manifest[key].file}`)).size, gzipBytes: gzipSync(await readFile(`dist/${manifest[key].file}`)).length })));
+const report = { scope: 'HOLM HTML entry, trade/boot.tsx, and dynamic startup JS closures (react, convexBoot, LiveShell); JS only: excludes interaction-loaded tools, CSS (startupCss is listed, not counted) and images; gzip is a reproducible build budget, not a network timing measurement', tools, startupCss, chunks, bytes: chunks.reduce((n, c) => n + c.bytes, 0), gzipBytes: chunks.reduce((n, c) => n + c.gzipBytes, 0), gzipBudgetBytes: 200 * 1024 };
 assert.ok(report.gzipBytes <= report.gzipBudgetBytes, `HOLM startup exceeds 200 KiB gzip: ${report.gzipBytes}`);
 await mkdir('artifacts/lighthouse', { recursive: true });
 await writeFile('artifacts/lighthouse/deferred-bundles.json', JSON.stringify(report, null, 2));
