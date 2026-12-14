@@ -1215,7 +1215,7 @@ function PinDetail({ctx}){
           <div className="row" style=${{flexWrap:'wrap',gap:8}}>
             <span className="pp-swatch on"><i style=${{background:p.tone}}></i>${MAT[p.mat]} · as shown</span>
           </div>
-          <p className="help">Using customer's own material? Describe the fabric in your quote's note to the House team, and we confirm feasibility and yardage with your final quote.</p>
+          <p className="help">${p.checkoutMode==='v2'?"Using customer's own material? Request sourcing below and we confirm feasibility and yardage before you check out.":"Using customer's own material? Describe the fabric in your quote's note to the House team, and we confirm feasibility and yardage with your final quote."}</p>
           <button className="lnk" onClick=${()=>ctx.go('sourcing')}>Need a different size, finish or piece? Request sourcing</button>
         </div>
 

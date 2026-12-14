@@ -2091,7 +2091,7 @@ header.top:not(.over){background:color-mix(in srgb,var(--paper) 94%,transparent)
 .pin-ov :is(button,a){pointer-events:none}
 .pin:hover .pin-ov,.pin:focus-within .pin-ov{opacity:1}
 .pin:hover .pin-ov :is(button,a),.pin:focus-within .pin-ov :is(button,a){pointer-events:auto}
-.pin-img:has(> .pin-ov) > .oos{transition:opacity .2s}
+.pin-img:has(> .pin-ov) > .oos{transition:opacity .2s;pointer-events:none}
 .pin:hover .pin-img:has(> .pin-ov) > .oos,.pin:focus-within .pin-img:has(> .pin-ov) > .oos{opacity:0;pointer-events:none}
 /* Touch: a quiet action strip under the photo, 44px targets, the photo itself stays a clean tap-to-open. */
 @media (hover:none),(pointer:coarse){
