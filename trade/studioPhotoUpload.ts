@@ -1,3 +1,4 @@
+/* global AbortSignal */
 /** Convex's answer when the deployed backend does not have a function the client calls yet. */
 export const missingServerFunction = (error: unknown) =>
   /Could not find public function/i.test(String((error as { message?: unknown } | null)?.message ?? error));
