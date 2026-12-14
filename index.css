@@ -118,25 +118,28 @@ body {
   --lm-scrollbar-thumb-hover: rgba(140, 107, 81, 0.78);
 }
 
-html,
-* {
+/* Standard scrollbar properties inherit from html; avoid universal * pseudo-element matching on every DOM node. */
+html {
   scrollbar-width: thin;
   scrollbar-color: var(--lm-scrollbar-thumb) var(--lm-scrollbar-track);
 }
 
-*::-webkit-scrollbar {
+html::-webkit-scrollbar,
+.custom-scrollbar::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-*::-webkit-scrollbar-track {
+html::-webkit-scrollbar-track,
+.custom-scrollbar::-webkit-scrollbar-track {
   background: var(--lm-scrollbar-track);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
   box-shadow: inset 0 0 8px rgba(74, 59, 50, 0.05);
 }
 
-*::-webkit-scrollbar-thumb {
+html::-webkit-scrollbar-thumb,
+.custom-scrollbar::-webkit-scrollbar-thumb {
   min-height: 36px;
   background: linear-gradient(180deg, rgba(230, 210, 185, 0.88), var(--lm-scrollbar-thumb));
   background-clip: padding-box;
@@ -145,23 +148,27 @@ html,
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 3px 10px rgba(74, 59, 50, 0.16);
 }
 
-*::-webkit-scrollbar-thumb:hover {
+html::-webkit-scrollbar-thumb:hover,
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, rgba(244, 226, 203, 0.96), var(--lm-scrollbar-thumb-hover));
   background-clip: padding-box;
 }
 
-*::-webkit-scrollbar-thumb:active {
+html::-webkit-scrollbar-thumb:active,
+.custom-scrollbar::-webkit-scrollbar-thumb:active {
   background: rgba(140, 107, 81, 0.9);
   background-clip: padding-box;
 }
 
-*::-webkit-scrollbar-button {
+html::-webkit-scrollbar-button,
+.custom-scrollbar::-webkit-scrollbar-button {
   display: none;
   width: 0;
   height: 0;
 }
 
-*::-webkit-scrollbar-corner {
+html::-webkit-scrollbar-corner,
+.custom-scrollbar::-webkit-scrollbar-corner {
   background: transparent;
 }
 
@@ -185,15 +192,15 @@ html,
 }
 
 @media (pointer: coarse) {
-  *::-webkit-scrollbar {
+  html::-webkit-scrollbar,
+  .custom-scrollbar::-webkit-scrollbar {
     width: 5px;
     height: 5px;
   }
 }
 
 @media (forced-colors: active) {
-  html,
-  * {
+  html {
     scrollbar-color: auto;
   }
 }
@@ -203,24 +210,6 @@ html,
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-/* TipTap Rich Text Editor Styles */
-.tiptap {
-  outline: none;
-}
-
-.tiptap p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  float: left;
-  color: rgba(74, 59, 50, 0.25);
-  font-style: italic;
-  pointer-events: none;
-  height: 0;
-}
-
-.tiptap:focus {
-  outline: none;
 }
 
 /* Rich text content styles (editor + blog display) */
@@ -344,10 +333,12 @@ html,
 }
 
 /* Sections well below the first screen: the browser skips their layout and painting until
-   they come near the viewport, which keeps the app's first render light. */
+   they come near the viewport, which keeps the app's first render light. Keep the intrinsic
+   height at or above the tallest section across desktop and mobile widths so skipped sections
+   never report descendant bounding rects overlapping the next section's interactive targets. */
 .below-fold {
   content-visibility: auto;
-  contain-intrinsic-size: auto 900px;
+  contain-intrinsic-size: auto 1800px;
 }
 
 html :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
