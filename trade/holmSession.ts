@@ -27,8 +27,12 @@ export function registerAccountSync(sync: AccountSync) {
 export function signOutOfHolm(signOut: () => Promise<unknown>, after: () => void, saving?: (on: boolean) => void) {
   return (running ??= (async () => {
     saving?.(!!open);
-    const stay = open && (await open.drain(() => saving?.(false))) === false;
-    saving?.(false);
+    let stay: boolean | null | undefined;
+    try {
+      stay = open && (await open.drain(() => saving?.(false))) === false;
+    } finally {
+      saving?.(false);
+    }
     if (stay) return;
     await signOut();
     await open?.stop();
