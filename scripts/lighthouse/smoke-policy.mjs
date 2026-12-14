@@ -18,6 +18,9 @@ export const VALID_VERCEL_EDGE_CACHE_STATES = new Set([
   'REVALIDATED',
 ]);
 
+/** States on a repeat request that prove the edge served a cached copy rather than the origin. */
+export const EDGE_CACHE_PROOF_STATES = new Set(['HIT', 'STALE']);
+
 const normalizeCacheControl = (value) =>
   typeof value === 'string'
     ? value
@@ -135,6 +138,25 @@ export function assessCacheControl({
   return { passed: errors.length === 0, errors };
 }
 
+/**
+ * Live proof that edge caching is on: the second request for a public SSR route must be served
+ * from the edge (`x-vercel-cache` HIT|STALE) or carry a positive `Age`.
+ */
+export function assessEdgeCacheProof(second) {
+  if (!second) return { passed: false, errors: ['Missing second fetch for edge-cache proof'] };
+  const errors = [];
+  if (second.status !== 200) errors.push(`Second fetch must return 200 (got ${second.status})`);
+  const vc = normalizeVercelCache(second.vercelCache);
+  const ageText = typeof second.age === 'string' ? second.age.trim() : '';
+  const age = /^\d+$/.test(ageText) ? Number(ageText) : 0;
+  if (!(vc && EDGE_CACHE_PROOF_STATES.has(vc)) && !(age > 0)) {
+    errors.push(
+      `Second fetch must be an edge cache hit (x-vercel-cache HIT|STALE or Age > 0; got ${vc ?? 'none'}, Age ${ageText || 'none'})`
+    );
+  }
+  return { passed: errors.length === 0, errors };
+}
+
 /** Synthetic availability only: never describe these checks as Lighthouse or field scores. */
 export function assessSmoke(report) {
   const errors = [];
@@ -162,6 +184,9 @@ export function assessSmoke(report) {
       vercelCache: row.vercelCache ?? null,
       setCookie: row.setCookie === true,
     });
+    // Public SSR routes must also prove a cached second response; other routes are not edge-cached.
+    if (expectedPublicSsrCacheControl(row.route) && !assessEdgeCacheProof(row.secondFetch).passed)
+      errors.push(`Edge cache not proven: ${key}`);
     if (
       row.documentIdentity?.commit !== commit ||
       row.status !== 200 ||

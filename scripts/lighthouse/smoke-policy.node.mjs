@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   assessCacheControl,
+  assessEdgeCacheProof,
   assessSmoke,
   expectedPublicSsrCacheControl,
   PUBLIC_SSR_CACHE_POLICY,
@@ -19,6 +20,7 @@ const fixture = () => ({
       device: device.name,
       status: 200,
       cacheControl: expectedPublicSsrCacheControl(route) ?? 'public, max-age=0, must-revalidate',
+      secondFetch: expectedPublicSsrCacheControl(route) ? { status: 200, vercelCache: 'HIT', age: '4' } : null,
       setCookie: false,
       documentIdentity: { commit },
       sameUrl: true,
@@ -295,4 +297,42 @@ test('accepts Vercel-downstream Cache-Control with valid x-vercel-cache and reje
       false
     );
   }
+});
+test('requires a cached second response for public SSR routes only', () => {
+  const ssr = (report) => report.results.filter((r) => r.route === 'collection-furniture');
+  for (const secondFetch of [
+    { status: 200, vercelCache: 'HIT', age: null },
+    { status: 200, vercelCache: 'stale', age: null },
+    { status: 200, vercelCache: 'MISS', age: '12' },
+    { status: 200, vercelCache: null, age: '1' },
+  ]) {
+    const report = fixture();
+    for (const row of ssr(report)) row.secondFetch = secondFetch;
+    assert.equal(assessSmoke(report).passed, true, JSON.stringify(secondFetch));
+  }
+  for (const secondFetch of [
+    undefined,
+    null,
+    { status: 200, vercelCache: 'MISS', age: '0' },
+    { status: 200, vercelCache: 'MISS', age: null },
+    { status: 200, vercelCache: 'BYPASS', age: null },
+    { status: 200, vercelCache: 'PRERENDER', age: 'abc' },
+    { status: 200, vercelCache: null, age: '-3' },
+    { status: 304, vercelCache: 'HIT', age: '9' },
+  ]) {
+    const report = fixture();
+    ssr(report)[0].secondFetch = secondFetch;
+    const result = assessSmoke(report);
+    assert.equal(result.passed, false, JSON.stringify(secondFetch));
+    assert.ok(result.errors.includes('Edge cache not proven: collection-furniture:mobile'));
+  }
+  // First-response checks still apply even when the second response is a hit.
+  const staleFirst = fixture();
+  ssr(staleFirst)[0].cacheControl = 'no-store';
+  assert.equal(assessSmoke(staleFirst).passed, false);
+  // Routes without a public SSR policy need no second fetch.
+  const nonSsr = fixture();
+  for (const row of nonSsr.results) if (!expectedPublicSsrCacheControl(row.route)) delete row.secondFetch;
+  assert.equal(assessSmoke(nonSsr).passed, true);
+  assert.deepEqual(assessEdgeCacheProof({ status: 200, vercelCache: ' hit ', age: '' }), { passed: true, errors: [] });
 });
