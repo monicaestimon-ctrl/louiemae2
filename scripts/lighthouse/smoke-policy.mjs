@@ -10,6 +10,14 @@ export const PUBLIC_SSR_CACHE_POLICY = {
   botProbeNotFound: 'public, s-maxage=60',
 };
 
+export const VALID_VERCEL_EDGE_CACHE_STATES = new Set([
+  'HIT',
+  'MISS',
+  'STALE',
+  'PRERENDER',
+  'REVALIDATED',
+]);
+
 const normalizeCacheControl = (value) =>
   typeof value === 'string'
     ? value
@@ -17,6 +25,9 @@ const normalizeCacheControl = (value) =>
         .map((part) => part.trim().toLowerCase())
         .filter(Boolean)
     : [];
+
+const normalizeVercelCache = (value) =>
+  typeof value === 'string' && value.trim() ? value.trim().toUpperCase() : null;
 
 /** Expected Cache-Control header for a public 200 SSR route (or null for static HTML entrypoints). */
 export function expectedPublicSsrCacheControl(routeOrPath) {
@@ -43,18 +54,23 @@ export function expectedPublicSsrCacheControl(routeOrPath) {
   return null;
 }
 
-/** Validate Cache-Control and Set-Cookie boundaries for public SSR, private, and error responses. */
+/** Validate Cache-Control, CDN headers, and Set-Cookie boundaries for public SSR, private, and error responses. */
 export function assessCacheControl({
   route,
   path,
   status,
   cacheControl,
+  cdnCacheControl = null,
+  vercelCache = null,
   setCookie = false,
   isPrivate = false,
   isStaticBotProbe = false,
 }) {
   const errors = [];
   const directives = normalizeCacheControl(cacheControl);
+  const cdnDirectives = normalizeCacheControl(cdnCacheControl);
+  const vc = normalizeVercelCache(vercelCache);
+
   if (isPrivate) {
     if (!directives.includes('private') || !directives.includes('no-store')) {
       errors.push('Private response must carry private, no-store');
@@ -62,14 +78,43 @@ export function assessCacheControl({
     if (directives.includes('public') || directives.some((d) => d.startsWith('s-maxage='))) {
       errors.push('Private response must never be publicly edge-cached');
     }
+    if (vc && ['HIT', 'STALE', 'PRERENDER', 'REVALIDATED'].includes(vc)) {
+      errors.push(`Private response must not be served from edge cache (x-vercel-cache: ${vc})`);
+    }
     return { passed: errors.length === 0, errors };
   }
+
+  const checkEdgeCacheable = (expected, label) => {
+    if (directives.includes('private') || directives.includes('no-store')) {
+      errors.push(`${label} must not carry private or no-store`);
+    }
+    if (cdnDirectives.includes('private') || cdnDirectives.includes('no-store')) {
+      errors.push(`${label} CDN-Cache-Control must not carry private or no-store`);
+    }
+    if (vc === 'BYPASS') {
+      errors.push(`${label} must not bypass edge cache (x-vercel-cache: BYPASS)`);
+    }
+    if (setCookie) {
+      errors.push(`${label} must not emit Set-Cookie`);
+    }
+    const cdnMatches = !cdnCacheControl || cdnCacheControl === expected;
+    if (!cdnMatches) {
+      errors.push(`${label} CDN-Cache-Control must match "${expected}" when present`);
+    }
+    const exactOrigin = cacheControl === expected;
+    const vercelDownstream = Boolean(
+      vc && VALID_VERCEL_EDGE_CACHE_STATES.has(vc) && directives.includes('public')
+    );
+    if (!exactOrigin && !vercelDownstream) {
+      errors.push(
+        `${label} must carry "${expected}" or a public Vercel-downstream header with x-vercel-cache in HIT|MISS|STALE|PRERENDER|REVALIDATED`
+      );
+    }
+  };
+
   if (status !== 200) {
     if (status === 404 && isStaticBotProbe) {
-      if (cacheControl !== PUBLIC_SSR_CACHE_POLICY.botProbeNotFound) {
-        errors.push('Static bot-probe 404 must use bounded public, s-maxage=60');
-      }
-      if (setCookie) errors.push('Cached 404 must not emit Set-Cookie');
+      checkEdgeCacheable(PUBLIC_SSR_CACHE_POLICY.botProbeNotFound, 'Static bot-probe 404');
       return { passed: errors.length === 0, errors };
     }
     if (!directives.includes('no-store')) {
@@ -82,12 +127,7 @@ export function assessCacheControl({
   }
   const expected = expectedPublicSsrCacheControl(path ?? route);
   if (expected) {
-    if (cacheControl !== expected) {
-      errors.push(`Public SSR 200 must carry "${expected}"`);
-    }
-    if (setCookie) {
-      errors.push('Cached public SSR 200 must not emit Set-Cookie');
-    }
+    checkEdgeCacheable(expected, 'Public SSR 200');
   } else if (setCookie) {
     errors.push('Public 200 response must not emit Set-Cookie');
   }
@@ -117,6 +157,8 @@ export function assessSmoke(report) {
       route: row.route,
       status: row.status,
       cacheControl: row.cacheControl,
+      cdnCacheControl: row.cdnCacheControl ?? null,
+      vercelCache: row.vercelCache ?? null,
       setCookie: row.setCookie === true,
     });
     if (

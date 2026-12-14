@@ -165,4 +165,124 @@ test('enforces conservative edge caching on public SSR 200s and no-store on priv
     }).passed,
     false
   );
+  assert.equal(
+    assessCacheControl({
+      path: '/admin',
+      status: 200,
+      cacheControl: 'private, no-store',
+      vercelCache: 'HIT',
+      isPrivate: true,
+    }).passed,
+    false
+  );
+});
+
+test('accepts Vercel-downstream Cache-Control with valid x-vercel-cache and rejects BYPASS/private/no-store/Set-Cookie', () => {
+  for (const state of ['HIT', 'MISS', 'STALE', 'PRERENDER', 'REVALIDATED']) {
+    assert.equal(
+      assessCacheControl({
+        route: 'collection-furniture',
+        status: 200,
+        cacheControl: 'public, max-age=0, must-revalidate',
+        vercelCache: state,
+      }).passed,
+      true,
+      `Expected x-vercel-cache=${state} with Vercel downstream header to pass`
+    );
+    assert.equal(
+      assessCacheControl({
+        path: '/story',
+        status: 200,
+        cacheControl: 'public, max-age=0, must-revalidate',
+        cdnCacheControl: PUBLIC_SSR_CACHE_POLICY.editorial,
+        vercelCache: state,
+      }).passed,
+      true
+    );
+  }
+
+  // Vercel-downstream smoke report passes assessSmoke when x-vercel-cache is valid.
+  const vercelReport = fixture();
+  for (const row of vercelReport.results) {
+    if (row.route === 'collection-furniture') {
+      row.cacheControl = 'public, max-age=0, must-revalidate';
+      row.vercelCache = 'HIT';
+      row.cdnCacheControl = null;
+    }
+  }
+  assert.equal(assessSmoke(vercelReport).passed, true);
+
+  // BYPASS fails even with exact origin or downstream header.
+  assert.equal(
+    assessCacheControl({
+      route: 'collection-furniture',
+      status: 200,
+      cacheControl: 'public, max-age=0, must-revalidate',
+      vercelCache: 'BYPASS',
+    }).passed,
+    false
+  );
+  assert.equal(
+    assessCacheControl({
+      route: 'collection-furniture',
+      status: 200,
+      cacheControl: PUBLIC_SSR_CACHE_POLICY.catalog,
+      vercelCache: 'BYPASS',
+    }).passed,
+    false
+  );
+  const bypassReport = fixture();
+  for (const row of bypassReport.results) {
+    if (row.route === 'collection-furniture') {
+      row.cacheControl = 'public, max-age=0, must-revalidate';
+      row.vercelCache = 'BYPASS';
+    }
+  }
+  assert.equal(assessSmoke(bypassReport).passed, false);
+
+  // Missing or unknown x-vercel-cache with rewritten downstream header fails.
+  assert.equal(
+    assessCacheControl({
+      route: 'collection-furniture',
+      status: 200,
+      cacheControl: 'public, max-age=0, must-revalidate',
+      vercelCache: null,
+    }).passed,
+    false
+  );
+  assert.equal(
+    assessCacheControl({
+      route: 'collection-furniture',
+      status: 200,
+      cacheControl: 'public, max-age=0, must-revalidate',
+      vercelCache: 'ERROR',
+    }).passed,
+    false
+  );
+
+  // private, no-store, Set-Cookie, and contradictory cdn-cache-control always fail.
+  for (const bad of [
+    { cacheControl: 'private, no-store', vercelCache: 'HIT' },
+    { cacheControl: 'no-store', vercelCache: 'MISS' },
+    { cacheControl: 'public, max-age=0, must-revalidate', vercelCache: 'HIT', setCookie: true },
+    {
+      cacheControl: 'public, max-age=0, must-revalidate',
+      cdnCacheControl: 'no-store',
+      vercelCache: 'HIT',
+    },
+    {
+      cacheControl: 'public, max-age=0, must-revalidate',
+      cdnCacheControl: PUBLIC_SSR_CACHE_POLICY.editorial,
+      vercelCache: 'HIT',
+    },
+  ]) {
+    assert.equal(
+      assessCacheControl({
+        route: 'collection-furniture',
+        status: 200,
+        ...bad,
+      }).passed,
+      false
+    );
+  }
 });
