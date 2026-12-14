@@ -1,5 +1,6 @@
 import { loadModule, showStartupFailure } from '../lib/moduleRecovery';
 import { yieldToMain } from '../lib/yieldToMain';
+import type { Root } from 'react-dom/client';
 
 function loadEager<T>(load: () => Promise<T>): Promise<T> {
   const promise = loadModule(load);
@@ -20,13 +21,30 @@ function isCoveredByStartupShell(): boolean {
 }
 
 async function start() {
-  // Kick off app.css and all startup chunks eagerly in parallel so they download together,
-  // while staging awaits across yielded macrotasks and bounding every chunk with the 10s timeout.
+  // Request app.css and every startup chunk at once so they download in parallel; each stage
+  // below then awaits its chunk (bounded by loadModule's 10s timeout) and yields to the main
+  // thread (scheduler.yield, else a setTimeout(0) task) before the next stage's work.
   const appCssPromise = loadEager(() => import('./app.css'));
   const reactPromise = loadEager(() => import('react'));
   const reactDomPromise = loadEager(() => import('react-dom/client'));
   const convexPromise = loadEager(() => import('../lib/convexBoot'));
   const shellPromise = loadEager(() => import('./LiveShell'));
+
+  // Decide once, before any await: the home route with #holm-shell renders on critical.css
+  // and must not wait for app.css, but a later app.css failure must still win over React.
+  const coveredByShell = isCoveredByStartupShell();
+  let appCssFailed = false;
+  let reactRoot: Root | null = null;
+  if (coveredByShell) {
+    // Whether app.css fails before or after React commits, tear React down first so the
+    // recovery screen is the only content left in #root and React never re-renders over it.
+    void appCssPromise.catch((error: unknown) => {
+      appCssFailed = true;
+      reactRoot?.unmount();
+      reactRoot = null;
+      showStartupFailure(error);
+    });
+  }
 
   const [{ StrictMode, createElement, startTransition }, { createRoot }] = await Promise.all([
     reactPromise,
@@ -41,16 +59,14 @@ async function start() {
   const { LiveShell, TradeBoundary } = await shellPromise;
   await yieldToMain();
 
-  if (isCoveredByStartupShell()) {
-    // On home with #holm-shell, critical.css covers the visible hero while app.css finishes;
-    // still surface stylesheet load failures cleanly with no unhandled rejection.
-    void appCssPromise.catch(showStartupFailure);
-  } else {
-    await appCssPromise;
-  }
+  // Every non-home route (and home without #holm-shell) is unstyled until app.css applies.
+  if (!coveredByShell) await appCssPromise;
+  if (appCssFailed) return;
 
   startTransition(() => {
-    createRoot(document.getElementById('root')!).render(
+    if (appCssFailed) return;
+    reactRoot = createRoot(document.getElementById('root')!);
+    reactRoot.render(
       createElement(
         StrictMode,
         null,
