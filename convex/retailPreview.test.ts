@@ -6,11 +6,7 @@ import schema from './schema';
 import { blankCommerceDraft, listingSnapshot } from '../lib/commerce';
 import { api, internal } from './_generated/api';
 import { retailCollectionFor } from './retailCollection';
-import {
-  PREVIEW_HYDRATION_BUDGET,
-  PREVIEW_LEGACY_SCAN_BUDGET,
-  type RetailCollectionBackfillCursor,
-} from './retailLaunch';
+import { PREVIEW_HYDRATION_BUDGET, PREVIEW_LEGACY_SCAN_BUDGET } from './retailLaunch';
 
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
 const ADMIN = 'owner@louiemae.com';
@@ -142,14 +138,9 @@ describe('retailLaunch.storefrontPreview', () => {
     await seed(tLegacyLarge, [...lamps(PREVIEW_LEGACY_SCAN_BUDGET + 50), ...sofas(2)], { withCollectionIndex: false });
     expect(await tLegacyLarge.query(api.retailLaunch.storefrontPreview, { collection: 'furniture', limit: 6 })).toEqual([]);
 
-    let cursor: RetailCollectionBackfillCursor | null = null;
     for (let guard = 0; guard < 20; guard++) {
-      const page: { isDone: boolean; nextCursor: RetailCollectionBackfillCursor | null } = await tLegacyLarge.mutation(
-        internal.retailLaunch.backfillRetailCollections,
-        { cursor, limit: 50 }
-      );
+      const page = await tLegacyLarge.mutation(internal.retailLaunch.backfillRetailCollections, { limit: 50 });
       if (page.isDone) break;
-      cursor = page.nextCursor;
     }
     const afterBackfill = await tLegacyLarge.query(api.retailLaunch.storefrontPreview, { collection: 'furniture', limit: 6 });
     expect(afterBackfill.map((card) => card.name)).toEqual(['Sofa 0', 'Sofa 1']);
@@ -454,18 +445,10 @@ describe('retail collection automatic backfill', () => {
     let pages = 0;
     let totalPatched = 0;
     while (pages < 20) {
-      const res: {
-        scanned: number;
-        patched: number;
-        isDone: boolean;
-        nextCursor: RetailCollectionBackfillCursor | null;
-      } = await t.mutation(internal.retailLaunch.backfillRetailCollections, { limit: 50 });
+      const res = await t.mutation(internal.retailLaunch.backfillRetailCollections, { limit: 50 });
       pages++;
       totalPatched += res.patched;
-      if (res.isDone) {
-        expect(res.nextCursor).toBeNull();
-        break;
-      }
+      if (res.isDone) break;
     }
 
     expect(pages).toBe(3); // 50 + 50 + 7 = 107
@@ -495,7 +478,7 @@ describe('retail collection automatic backfill', () => {
 
     // Re-running after completion scans 0 rows and is a clean idempotent no-op.
     const rerun = await t.mutation(internal.retailLaunch.backfillRetailCollections, { limit: 50 });
-    expect(rerun).toEqual({ scanned: 0, patched: 0, isDone: true, nextCursor: null });
+    expect(rerun).toEqual({ scanned: 0, patched: 0, isDone: true });
   });
 
   it('drains >= 51 CJ rows inside dataLifecycle.cleanupExpiredScheduled, stops continuations, and empties the legacy preview pass', async () => {

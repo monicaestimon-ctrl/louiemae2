@@ -247,13 +247,6 @@ export const cleanup = mutation({
 /** Hard cap on scheduled continuations per 6h cron run (1 initial + 10 continuations = up to 1,100 rows/table/6h). */
 export const MAX_SCHEDULED_CLEANUP_CONTINUATIONS = 10;
 
-// Kept optional in args for deploy-skew compatibility with any in-flight continuation;
-// patched rows leave the collection===undefined range so no cursor is needed.
-const retailBackfillCursorValidator = v.object({
-    afterCreationTime: v.number(),
-    skipIds: v.array(v.string()),
-});
-
 /**
  * Scheduled bounded lifecycle cleanup across ephemeral operational tables.
  * Deletes at most `limit` (default/max 100) expired rows per table per transaction,
@@ -272,7 +265,6 @@ export const cleanupExpiredScheduled = internalMutation({
         limit: v.optional(v.number()),
         payloadCursor: v.optional(v.string()),
         payloadDone: v.optional(v.boolean()),
-        retailBackfillCursor: v.optional(retailBackfillCursorValidator),
         retailBackfillDone: v.optional(v.boolean()),
         continuationsRemaining: v.optional(v.number()),
     },

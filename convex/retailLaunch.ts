@@ -210,11 +210,6 @@ export const storefrontPreview = query({
   },
 });
 
-export type RetailCollectionBackfillCursor = {
-  afterCreationTime: number;
-  skipIds: string[];
-};
-
 /**
  * Backfills `collection` on one bounded page of legacy published retail listings whose
  * `collection` is still `undefined`, using the shared `retailCollectionFor` helper.
@@ -226,7 +221,7 @@ export type RetailCollectionBackfillCursor = {
  */
 export async function backfillRetailListingCollectionsPage(
   ctx: Pick<MutationCtx, 'db'>,
-  opts: { cursor?: RetailCollectionBackfillCursor | null; limit?: number } = {}
+  opts: { limit?: number } = {}
 ) {
   const limit = Math.min(Math.max(Math.floor(opts.limit ?? RETAIL_COLLECTION_BACKFILL_PAGE_SIZE), 1), 100);
   const fetched = await ctx.db
@@ -256,19 +251,12 @@ export async function backfillRetailListingCollectionsPage(
     scanned: page.length,
     patched,
     isDone,
-    nextCursor: null as RetailCollectionBackfillCursor | null,
   };
 }
 
-const backfillCursorValidator = v.object({
-  afterCreationTime: v.number(),
-  skipIds: v.array(v.string()),
-});
-
-/** Paged internal backfill for legacy retail listing collections. */
+/** Bounded internal backfill page for legacy retail listing collections; call until `isDone`. */
 export const backfillRetailCollections = catalogInternalMutation({
   args: {
-    cursor: v.optional(v.union(backfillCursorValidator, v.null())),
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => backfillRetailListingCollectionsPage(ctx, args),
