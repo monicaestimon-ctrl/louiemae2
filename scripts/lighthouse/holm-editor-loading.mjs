@@ -1,7 +1,8 @@
 import {createServer} from 'node:http';
+import { EDITOR_ONLY_SELECTOR, editorStylesLoaded, editorStylesWithChunk } from './holm-css.mjs';
 import {once} from 'node:events';
 import path from 'node:path';
-/* global document, window, location, localStorage, sessionStorage */
+/* global document, window, location, localStorage, sessionStorage, getComputedStyle */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
@@ -32,6 +33,8 @@ const bundle = await build({
     'import.meta.url': '"http://fixture.invalid/module.js"',
   },
   plugins: [
+    // editors.css must arrive with the editors chunk, never in the initial document.
+    editorStylesWithChunk,
     {
       name: 'fixture',
       setup(b) {
@@ -56,7 +59,7 @@ const outputs=new Map(bundle.outputFiles.map(f=>['/'+path.basename(f.path),f]));
 const main=Object.entries(bundle.metafile.outputs).find(([file,v])=>file.endsWith('.js')&&v.entryPoint==='<stdin>')?.[0];
 const editor=Object.entries(bundle.metafile.outputs).find(([file,v])=>file.endsWith('.js')&&v.entryPoint?.endsWith('trade/editors.ts'))?.[0];
 assert.ok(main);assert.ok(editor);let pending,mode,editorRequests=0;
-const styles=(await Promise.all([css,appCss,editorsCss].map(f=>readFile('dist/assets/'+f,'utf8')))).join('\n');
+const styles=(await Promise.all([css,appCss].map(f=>readFile('dist/assets/'+f,'utf8')))).join('\n');
 const server=createServer((req,res)=>{res.setHeader('Cache-Control','no-store');const file=outputs.get(req.url);
  if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end(`<!doctype html><html lang="en"><head><title>Design loading fixture</title><style>${styles}</style></head><body><div id="root"></div><script type="module" src="/${path.basename(main)}"></script></body></html>`);return}
  if(req.url==='/'+path.basename(editor)){editorRequests++;if(mode==='slow'||mode==='sharing'){pending=res;return}if(mode==='failure'||mode==='sharing-failure'){res.writeHead(503);res.end('Unavailable');return}}
@@ -68,6 +71,7 @@ try{for(mode of ['slow','failure','sharing','sharing-failure']){const scenario=m
  await page.setRequestInterception(true);page.on('request',request=>{const url=request.url();if(url.startsWith(`http://127.0.0.1:${server.address().port}/`)||url.startsWith('data:'))request.continue();else request.abort()});
  await page.evaluateOnNewDocument(()=>{if(!localStorage.getItem('hol:tray'))localStorage.setItem('hol:tray',JSON.stringify({active:'preserved',projects:[{id:'preserved',name:'Preserved project',target:2,zones:['Main room'],items:[{pid:1,lid:'fixture0',vid:'fixture0',qty:2,zone:'Main room'}]}],later:[]}))});
  await page.goto(`http://127.0.0.1:${server.address().port}/#discover`,{waitUntil:'networkidle2'});await page.waitForSelector('.pin-open');assert.equal(editorRequests,0);
+ assert.equal(await page.evaluate(editorStylesLoaded,EDITOR_ONLY_SELECTOR),false,'editors.css is in the initial document');
  const before=await page.evaluate(()=>localStorage.getItem('hol:tray'));assert.equal(JSON.parse(before).projects[0].items[0].qty,2);
  if(mode.startsWith('sharing')){
   await page.evaluate(()=>{location.hash='board'});
@@ -78,6 +82,7 @@ try{for(mode of ['slow','failure','sharing','sharing-failure']){const scenario=m
   else await page.waitForFunction(()=>document.querySelector('[role=status]')?.textContent.includes('Loading sharing tools'));
   await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('[role=dialog]'));
   await page.waitForFunction(()=>document.activeElement?.id==='sharing-opener');
+  assert.equal(await page.evaluate(editorStylesLoaded,EDITOR_ONLY_SELECTOR),false,'editors.css arrived without the editors chunk');
   if(pending){pending.setHeader('Content-Type','text/javascript');pending.end(outputs.get('/'+path.basename(editor)).contents);pending=null;await page.waitForNetworkIdle();}
  }else{
   await page.evaluate(()=>{const button=document.querySelector('.pin button[title="Place in Studio"]');if(!button)throw Error('Studio action missing');button.click()});
@@ -93,6 +98,8 @@ try{for(mode of ['slow','failure','sharing','sharing-failure']){const scenario=m
   assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('hol:pending-studio')).seed.ids[0].vid),'finish-b');
   mode='recovered';await Promise.all([page.waitForNavigation({waitUntil:'networkidle2'}),page.evaluate(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Reload page').click())]);await page.waitForSelector('.sx');
   }
+  assert.equal(await page.evaluate(editorStylesLoaded,EDITOR_ONLY_SELECTOR),true,'editors.css did not arrive with the editors chunk');
+  assert.equal(await page.$$eval('.sx',els=>getComputedStyle(els[0]).display),'grid','Studio is unstyled after its chunk loaded');
   assert.equal(await page.$$eval('.sx-canvas .el',els=>els.length),1,'Pending selection restored instead of sample');
   assert.equal(await page.evaluate(()=>sessionStorage.getItem('hol:pending-studio')),null,'Consumed seed cleared');
  }
