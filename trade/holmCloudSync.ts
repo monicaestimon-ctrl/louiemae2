@@ -31,9 +31,14 @@ export type SyncHost = {
   save(args: SaveArgs): Promise<SaveResult>;
   /** The current value on this device. */
   read(key: SyncKey): unknown;
-  /** Replace the value on this device; it must be readable through `read` immediately. */
+  /**
+   * Replace the value on this device; it must be readable through `read` immediately. Storing it
+   * may come later: report that through `changed(key, stored, value)`.
+   */
   write(key: SyncKey, value: unknown): void;
   issue(issue: SyncIssue | null): void;
+  /** False when this device could not store its latest value for the key, even before sync began. */
+  stored?(key: SyncKey): boolean;
 };
 
 const isData = (src: unknown) => String(src || '').startsWith('data:');
@@ -195,6 +200,8 @@ type KeyState = {
   saving: boolean;
   /** Set after a save lost twice to other devices; one more lost round reports the failure. */
   retried?: boolean;
+  /** Set while a value this module wrote has not been stored on this device yet. */
+  awaiting?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -227,12 +234,14 @@ export function createCloudSync(host: SyncHost, debounce = DEBOUNCE) {
   /**
    * The draft is this device's content with its edit times; keep a copy of those for a reload.
    * The copy only describes a value this device managed to store: when it could not, the key's
-   * record is dropped, so after a reload the account's copy wins over the older stored one.
+   * record is dropped, so after a reload the account's copy wins over the older stored one. While
+   * a value written here waits to be stored, the record of the stored value stays as it was.
    */
   const setDraft = (key: SyncKey, s: KeyState, draft: unknown) => {
     s.draft = draft;
-    seen = { ...seen, [key]: seenOf(key, draft, s.version) };
     if (unstored.has(key)) delete seen[key];
+    else if (s.awaiting) return;
+    else seen = { ...seen, [key]: seenOf(key, draft, s.version) };
     if (!keep(SEEN, seen))
       try {
         localStorage.removeItem(SEEN);
@@ -297,8 +306,7 @@ export function createCloudSync(host: SyncHost, debounce = DEBOUNCE) {
       s.base = remote;
       s.baseSig = sigOf(key, toWire(key, fromWire(key, remote, host.read(key))));
       s.version = result.currentVersion;
-      setDraft(key, s, toWire(key, view));
-      host.write(key, view);
+      show(key, s, view, toWire(key, view));
       if (attempt < 1) return flush(key, attempt + 1);
       // Two lost rounds in a row: wait a moment and try once more before asking for Retry.
       if (s.retried) report(key, 'failed');
@@ -340,13 +348,25 @@ export function createCloudSync(host: SyncHost, debounce = DEBOUNCE) {
     if (remote === undefined) return;
     s.base = remote;
     const view = fromWire(key, remote, host.read(key));
-    setDraft(key, s, toWire(key, view));
-    s.baseSig = sigOf(key, s.draft);
-    if (sigOf(key, toWire(key, host.read(key))) !== s.baseSig) host.write(key, view);
+    const wire = toWire(key, view);
+    s.baseSig = sigOf(key, wire);
+    if (sigOf(key, toWire(key, host.read(key))) !== s.baseSig) show(key, s, view, wire);
+    else setDraft(key, s, wire);
+  }
+
+  /** Shows a value on this device; its edit-time record is kept once the value is stored. */
+  function show(key: SyncKey, s: KeyState, view: unknown, draft: unknown) {
+    if (view !== host.read(key)) s.awaiting = true;
+    setDraft(key, s, draft);
+    host.write(key, view);
   }
 
   function start(snap: Snapshot) {
     for (const key of SYNC_KEYS) {
+      // A value this device failed to store before sync loaded must not get an edit-time record.
+      const kept = host.stored?.(key);
+      if (kept === false) unstored.add(key);
+      else if (kept === true) unstored.delete(key);
       const meta = snap._sync?.[key];
       const remote = key === 'collages' ? withCollageIds(snap[key]) : snap[key];
       let local = toWire(key, host.read(key));
@@ -377,9 +397,8 @@ export function createCloudSync(host: SyncHost, debounce = DEBOUNCE) {
       const baseSig = sigOf(key, toWire(key, fromWire(key, remote, host.read(key))));
       const dirty = sigOf(key, wire) !== baseSig || (meta !== undefined && pending(key).length > 0);
       const state: KeyState = { version: meta?.version, base: remote, baseSig, draft: undefined, dirty, saving: false };
-      setDraft(key, state, stamp(key, wire, remote));
+      show(key, state, view, stamp(key, wire, remote));
       keys.set(key, state);
-      host.write(key, view);
       if (dirty) schedule(key, state, 0);
     }
   }
@@ -419,13 +438,22 @@ export function createCloudSync(host: SyncHost, debounce = DEBOUNCE) {
       if (first) start(snap);
       else for (const key of SYNC_KEYS) take(key, snap);
     },
-    /** A value on this device changed; `stored` is false when this device could not keep it. */
-    changed(key: SyncKey, stored = true) {
+    /**
+     * A value on this device changed; `stored` is false when this device could not keep it, and
+     * `value` is the value it stored (by default, the current one).
+     */
+    changed(key: SyncKey, stored = true, value?: unknown) {
       if (stored) unstored.delete(key);
       else unstored.add(key);
       const s = keys.get(key);
       if (!s) return;
       const wire = toWire(key, host.read(key));
+      if (s.awaiting && stored && (value === undefined || sigOf(key, toWire(key, value)) === sigOf(key, wire))) {
+        // The value written here is now stored (no newer one is on its way), so record it.
+        s.awaiting = false;
+        // Only that write being stored: nothing new to save.
+        if (sigOf(key, wire) === sigOf(key, s.draft)) return setDraft(key, s, s.draft);
+      }
       updateDraft(key, s, wire);
       s.dirty = sigOf(key, wire) !== s.baseSig || (s.version !== undefined && !!pending(key).length);
       clearTimeout(s.timer);
@@ -449,9 +477,12 @@ export function createCloudSync(host: SyncHost, debounce = DEBOUNCE) {
     async settle(limit = 4000) {
       const end = Date.now() + limit;
       const unsaved = () => [...keys.values()].some((s) => s.saving || s.dirty);
+      let wait = 100;
       while (!stopped && unsaved() && Date.now() < end) {
         api.flushAll();
-        await new Promise((done) => setTimeout(done, 100));
+        await new Promise((done) => setTimeout(done, Math.min(wait, Math.max(0, end - Date.now()))));
+        // Saves that keep failing are tried less often, so a lost connection does not re-render constantly.
+        wait = issues.size ? Math.min(500, wait * 2.5) : 100;
       }
       return stopped || !unsaved();
     },
@@ -460,8 +491,10 @@ export function createCloudSync(host: SyncHost, debounce = DEBOUNCE) {
      * whether to sign out anyway. Resolves false when the person stays signed in; if the question
      * cannot be shown (its code failed to load), sign-out goes ahead as it did before it existed.
      */
-    async drain(confirm = () => import('./HolmManage').then((m) => m.confirmUnsavedSignOut())) {
-      return (await api.settle()) || confirm().catch(() => true);
+    async drain(confirm = () => import('./HolmManage').then((m) => m.confirmUnsavedSignOut()), asking?: () => void) {
+      if (await api.settle()) return true;
+      asking?.();
+      return confirm().catch(() => true);
     },
     /**
      * Stops syncing. Stored edit times and deletions stay, so work that has not reached the

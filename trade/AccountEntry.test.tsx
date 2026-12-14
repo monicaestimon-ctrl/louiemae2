@@ -8,7 +8,7 @@ vi.mock('@convex-dev/auth/react',()=>({useAuthActions:()=>({signOut:mocks.signOu
 vi.mock('convex/react',()=>({useMutation:()=>mocks.ensure,useQuery:(ref:Parameters<typeof getFunctionName>[0],args:unknown)=>{mocks.queries(getFunctionName(ref),args);return getFunctionName(ref)==='holm:signInOptions'?{google:true}:null}}));
 vi.mock('./app',()=>({Hub:({ctx}:{ctx:{go:(route:string)=>void;toast:(message:string)=>void}})=><main><h1>Independent hub fixture</h1><button onClick={()=>ctx.go('welcome')}>Hub sign in</button><button onClick={()=>ctx.toast('Copied')}>Copy fixture</button></main>}));
 import { AccountEntry } from './AccountEntry';
-import { registerAccountSync } from './holmSession';
+import { registerAccountSync, signOutOfHolm } from './holmSession';
 const member:ComponentProps<typeof AccountEntry>['me']={signedIn:true,email:'member@example.test',displayName:'Member',businessName:'Studio',tradeStatus:'approved',verified:true,taxExemptApproved:false,partner:false,partnerTier:null,refCode:null,admin:false};
 beforeEach(()=>{vi.resetAllMocks();mocks.ensure.mockResolvedValue(null);window.history.replaceState(null,'','/trade/#account');sessionStorage.clear();localStorage.clear();});
 afterEach(()=>cleanup());
@@ -40,6 +40,16 @@ it('saves pending account changes, then clears private local project state only 
  render(<AccountEntry me={member} route="account"/>);fireEvent.click(await screen.findByRole('button',{name:'Log out'}));
  await waitFor(()=>expect(location.hash).toBe('#welcome'));off();expect(order).toEqual(['drain','signOut','stop']);
  for(const key of ['hol:tray','hol:sync-deleted','hol:sync-seen'])expect(localStorage.getItem(key)).toBeNull();expect(localStorage.getItem('unrelated')).toBe('keep');
+});
+it('says it is saving while pending changes are saved, and shares one sign-out between both paths',async()=>{
+ let saved!:()=>void;const off=registerAccountSync({drain:()=>new Promise<void>(done=>{saved=done}),stop:vi.fn()});
+ mocks.signOut.mockResolvedValue(undefined);
+ render(<AccountEntry me={member} route="account"/>);fireEvent.click(await screen.findByRole('button',{name:'Log out'}));
+ expect(await screen.findByText('Saving your changes…')).toHaveAttribute('role','status');
+ const after=vi.fn();const again=signOutOfHolm(mocks.signOut,after);
+ await act(async()=>{saved();await again});
+ await waitFor(()=>expect(location.hash).toBe('#welcome'));off();
+ expect(mocks.signOut).toHaveBeenCalledOnce();expect(after).not.toHaveBeenCalled();expect(screen.queryByText('Saving your changes…')).toBeNull();
 });
 it('stays signed in, keeping private local state, when the member keeps unsaved changes',async()=>{
  const stop=vi.fn();const off=registerAccountSync({drain:async()=>false,stop});

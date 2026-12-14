@@ -3,7 +3,6 @@
 import { useRecoverableQuery } from '../contexts/useRecoverableQuery';
 import { useReferralAssociation } from '../contexts/useReferralAssociation';
 import { usePendingStudioSeed } from './pendingStudioSeed';
-import { withCollageIds } from './collageIds';
 import { registerAccountSync, signOutOfHolm } from './holmSession';
 import {Studio,Room,Quiz,ShareSheet,Manage} from './DesignTools';
 import { html, MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims } from './editorShared';
@@ -2022,7 +2021,7 @@ export function Turntable({url,dims,height=260}){
 }
 
 /* ================= ACCOUNT ================= */
-function Account({ctx}) { return html`<${TradeAccount} me=${ctx.me} onNavigate=${ctx.go} onSignOut=${ctx.signOut}/>`; }
+function Account({ctx}) { return html`<${TradeAccount} me=${ctx.me} onNavigate=${ctx.go} onSignOut=${ctx.signOut} signingOut=${ctx.savingOut}/>`; }
 
 /* ================= WELCOME / LOGIN ================= */
 /** Adapt the legacy catalog artwork and route context to the typed trade sign-in screen. */
@@ -2050,8 +2049,8 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const [modePref,setModePref]=useState(()=>load('mode','trade'));const mode=me.verified?modePref:'retail';const setMode=m=>{if(me.verified)setModePref(m)};
   const [boards,setBoards]=useState(()=>load('boards',BOARD_SEED));
   const [tray,setTrayState]=useState(()=>{const t=load('tray',TRAY_SEED);const projects=(t.projects||[]).map(p=>({...p,items:(p.items||[])}));return projects.length?{...t,later:(t.later||[]),projects,active:projects.some(p=>p.id===t.active)?t.active:projects[0].id}:TRAY_SEED});
-  // Collages saved before they carried ids get one as they load, so autosave updates them in place.
-  const [collages,setCollages]=useState(()=>withCollageIds(load('collages',[])));
+  // Collages saved before they carried ids get one when the Studio opens them or the account sync loads.
+  const [collages,setCollages]=useState(()=>load('collages',[]));
   const [likes,setLikes]=useState([]);const [recent,setRecent]=useState([]);
   const [inspo,setInspo]=useState(()=>load('inspo',INSPO_SEED));const [roomWall,setRoomWall]=useState(null);
   const [pin,setPin]=useState(null);const [pinIdentity,setPinIdentity]=useState(null);const [pinReturnsToTray,setPinReturnsToTray]=useState(false);const [trayOpen,setTray]=useState(false);
@@ -2066,12 +2065,12 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   // projects, boards, collages and inspiration follow the account: holmCloudSync loads after sign-in, merges edits from other tabs and devices, and reports failed saves
   const remote=useQuery(api.holmSync.load,me.signedIn?{}:'skip');const saveState=useMutation(api.holmSync.save);
   // A sync that fails to load resolves to null and shows the Retry banner; Retry loads it again.
-  const [syncIssue,setSyncIssue]=useState(null);const [syncTry,setSyncTry]=useState(0);const sync=useRef(null);const live=useRef({});live.current={tray,boards,collages,inspo};
-  const stopSync=()=>{sync.current?.then(s=>s?.stop());sync.current=null};
-  useEffect(()=>{const off=registerAccountSync({drain:()=>sync.current?.then(s=>s?.drain()),stop:stopSync});return()=>{off();stopSync()}},[]);
-  useEffect(()=>{if(!me.signedIn){stopSync();setSyncIssue(null);return}if(!remote)return;const setters={tray:setTrayState,boards:setBoards,collages:setCollages,inspo:setInspo};if(!sync.current){const q=import('./holmCloudSync').then(m=>m.createCloudSync({save:saveState,read:k=>live.current[k],write:(k,v)=>{live.current={...live.current,[k]:v};setters[k](v)},issue:setSyncIssue}),()=>{if(sync.current===q){sync.current=null;setSyncIssue({key:'tray',kind:'failed'})}return null});sync.current=q}const p=sync.current;p.then(s=>{if(s&&sync.current===p)s.remote(remote)})},[me.signedIn,remote,syncTry]);
+  const [syncIssue,setSyncIssue]=useState(null);const [syncTry,setSyncTry]=useState(0);const sync=useRef(null);const live=useRef({});live.current={tray,boards,collages,inspo};const kept=useRef({});
+  const stopSync=()=>{const p=sync.current?.then(s=>s?.stop());sync.current=null;return p};
+  useEffect(()=>{const off=registerAccountSync({drain:a=>sync.current?.then(s=>s?.drain(undefined,a)),stop:stopSync});return()=>{off();stopSync()}},[]);
+  useEffect(()=>{if(!me.signedIn){stopSync();setSyncIssue(null);return}if(!remote)return;const setters={tray:setTrayState,boards:setBoards,collages:setCollages,inspo:setInspo};if(!sync.current){const q=import('./holmCloudSync').then(m=>m.createCloudSync({save:saveState,read:k=>live.current[k],write:(k,v)=>{live.current={...live.current,[k]:v};setters[k](v)},issue:setSyncIssue,stored:k=>kept.current[k]!==false}),()=>{if(sync.current===q){sync.current=null;setSyncIssue({key:'tray',kind:'failed'})}return null});sync.current=q}const p=sync.current;p.then(s=>{if(s&&sync.current===p)s.remote(remote)})},[me.signedIn,remote,syncTry]);
   // each account value is stored on this device, then reported to the sync with whether that worked (a stopped sync ignores it)
-  const keep=(k,v)=>useEffect(()=>{const kept=store(k,v);sync.current?.then(s=>s?.changed(k,kept))},[v]);
+  const keep=(k,v)=>useEffect(()=>{const ok=kept.current[k]=store(k,v);sync.current?.then(s=>s?.changed(k,ok,v))},[v]);
   useEffect(()=>{store('space',space)},[space]);useEffect(()=>{store('mode',modePref)},[modePref]);keep('boards',boards);keep('tray',tray);keep('collages',collages);keep('inspo',inspo);
   const go=r=>{setPinReturnsToTray(false);if(getRoute()===r){scrollTo({top:0,behavior:'smooth'});setPin(null)}else location.hash=r};
   const toast=(msg,action)=>setToastS({msg,action,k:Date.now()});
@@ -2098,8 +2097,8 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const createProject=name=>{const id=uid();setTrayState(t=>({...t,projects:[...t.projects,{id,name,target:20,zones:['Main room'],items:[]}]}));toast(`Project "${name}" created`);return id};
   const addZone=(pid,z)=>setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===pid&&!p.zones.includes(z)?{...p,zones:[...p.zones,z]}:p)}));
   const inspoCtx={inspo,addInspo:items=>setInspo(l=>[...items,...l]),removeInspo:id=>setInspo(l=>l.filter(x=>x.id!==id)),updateInspo:(id,o)=>setInspo(l=>l.map(x=>x.id===id?{...x,...o}:x)),roomWall,setRoomWall,inspoToStudio:(x,ids=[])=>{setStudioSeed({inspo:x,ids,title:x.title});setNonce(n=>n+1);go('studio')}};
-  const signInThen=r=>{setAfterSignIn(r);try{sessionStorage.setItem('hol:after',r)}catch{}go('welcome')};const signOut=()=>signOutOfHolm(authSignOut,()=>{setTrayState(TRAY_SEED);setBoards(BOARD_SEED);setCollages([]);setInspo(INSPO_SEED);toast('Signed out');go('home')});
-  const ctx={...inspoCtx,catalogComplete,serverDiscovery,requestCatalog:onCatalogIntent,detailProduct,projectCatalog,projectReview,me,afterSignIn,signInThen,signOut,route,go,space,setSpace,mode,setMode,boards,setBoards,saveTo,createBoard,updateBoard,unsaveFrom,tray,setTrayState,activeProject,trayCount,addToTray,setTray,setMenu,pin,openPin,recent,createProject,addZone,addToProject,toggleLike:id=>setLikes(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]),likes,toast,query,setQuery,imgQ,setImgQ,imageSearch,studioSeed,setStudioSeed,roomSeed,setRoomSeed,toStudio,board,setBoard,trend,setTrend,collages,saveCollage:(c,quiet)=>{setCollages(cs=>[c,...cs.filter(x=>x.id?x.id!==c.id:x.title!==c.title)]);if(!quiet)toast('Collage saved',{label:'View',fn:()=>go('boards')})},syncCollagePhoto:(id,src,url)=>setCollages(cs=>cs.map(c=>c.id===id&&c.bg?.img===src?{...c,bg:{...c.bg,img:url}}:c)),setTarget:n=>{setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===t.active?{...p,target:n}:p)}));toast(`Seat target for ${activeProject.name} set to ${n}`,{label:'Open tray',fn:()=>setTray(true)})}};
+  const signInThen=r=>{setAfterSignIn(r);try{sessionStorage.setItem('hol:after',r)}catch{}go('welcome')};const [savingOut,setSavingOut]=useState(false);const signOut=()=>signOutOfHolm(authSignOut,()=>{setTrayState(TRAY_SEED);setBoards(BOARD_SEED);setCollages([]);setInspo(INSPO_SEED);toast('Signed out');go('home')},setSavingOut);
+  const ctx={...inspoCtx,catalogComplete,serverDiscovery,requestCatalog:onCatalogIntent,detailProduct,projectCatalog,projectReview,me,afterSignIn,signInThen,signOut,savingOut,route,go,space,setSpace,mode,setMode,boards,setBoards,saveTo,createBoard,updateBoard,unsaveFrom,tray,setTrayState,activeProject,trayCount,addToTray,setTray,setMenu,pin,openPin,recent,createProject,addZone,addToProject,toggleLike:id=>setLikes(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]),likes,toast,query,setQuery,imgQ,setImgQ,imageSearch,studioSeed,setStudioSeed,roomSeed,setRoomSeed,toStudio,board,setBoard,trend,setTrend,collages,saveCollage:(c,quiet,old)=>{setCollages(cs=>[c,...cs.filter(x=>x!==old&&(x.id?x.id!==c.id:x.title!==c.title))]);if(!quiet)toast('Collage saved',{label:'View',fn:()=>go('boards')})},syncCollagePhoto:(id,src,url)=>setCollages(cs=>cs.map(c=>c.id===id&&c.bg?.img===src?{...c,bg:{...c.bg,img:url}}:c)),setTarget:n=>{setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===t.active?{...p,target:n}:p)}));toast(`Seat target for ${activeProject.name} set to ${n}`,{label:'Open tray',fn:()=>setTray(true)})}};
   const pages={inspo:Inspo,home:Home,discover:Discover,trend:Trend,studio:Studio,room:Room,boards:Boards,board:BoardDetail,profile:Profile,hub:Hub,trade:Trade,quiz:Quiz,account:Account,welcome:Welcome,admin:AdminPage,sourcing:Sourcing,'partner-terms':PartnerTerms};
   const Page=pages[route]||Home;
   // Keep persistence hooks alive while entry screens own the UI. Studio cleanup
@@ -2116,6 +2115,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
     ${(trayOpen||pinReturnsToTray)&&html`<${Tray} ctx=${ctx} open=${trayOpen}/>`}
     ${menu&&html`<${IndexMenu} ctx=${ctx}/>`}
     <${Toast} t=${toastS} onClose=${()=>setToastS(null)}/>
+    <div aria-live="polite">${savingOut&&html`<div className="toast" role="status" style=${{paddingRight:20}}>Saving your changes…</div>`}</div>
     ${syncIssue&&html`<div className="toast sync-alert" role="alert"><span>${syncIssue.kind==='tooLarge'?`Your ${{tray:'projects',boards:'boards',collages:'collages',inspo:'inspiration images'}[syncIssue.key]} are over the 800 KB account limit, so recent changes are only on this device. Remove uploaded photos or older items, then retry.`:'Could not save changes to your account.'}</span><button onClick=${()=>{if(sync.current)sync.current.then(s=>s?.retry());else{setSyncIssue(null);setSyncTry(n=>n+1)}}}>Retry</button></div>`}
   <//>`;
 }

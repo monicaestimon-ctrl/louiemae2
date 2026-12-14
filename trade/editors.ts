@@ -24,6 +24,7 @@ import { studioGeometry, studioStyle as styleOf, frameAspect as frameAR } from '
 import { holmLegacyId } from '../lib/holmProductIdentity';
 import { editorSelections, reconcileEditorSelections, editorOrderQuantity } from './editorSelections';
 import { editorShortcutsBlocked } from './editorShortcuts';
+import { withCollageIds } from './collageIds';
 import { useProjectCatalog, projectResolutionMessage } from './useProjectCatalog';
 import { useSavedBoardShelf } from './useSavedBoardShelf';
 import { PlannerReview } from './PlannerReview';
@@ -196,12 +197,17 @@ const fitPhoto = src => new Promise((done, fail) => {
   const img = new Image();
   img.onerror = fail;
   img.onload = () => {
-    const k = Math.min(1, BG_EDGE / Math.max(img.width, img.height));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.width * k));
-    c.height = Math.max(1, Math.round(img.height * k));
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    done(c.toDataURL('image/jpeg', .85));
+    try {
+      const k = Math.min(1, BG_EDGE / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * k));
+      c.height = Math.max(1, Math.round(img.height * k));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      done(c.toDataURL('image/jpeg', .85));
+    } catch (e) {
+      // No canvas context, or the canvas is too large to export: report it like an unreadable file.
+      fail(e);
+    }
   };
   img.src = src;
 });
@@ -210,9 +216,11 @@ const bgUsable = blob => BG_TYPES.test(blob.type) && blob.size <= BG_MAX_BYTES;
 /** Edit the local collage draft; modal tools own keyboard events while the canvas stays inert. */
 function Studio({ctx}){
   const seed=ctx.studioSeed;
+  // A collage from before ids: its saves replace it, under the id every device and the account give it.
+  const legacy=useRef(seed?.collage?.id?null:seed?.collage);
   const [doc,setDoc]=useState(()=>{
     const base={id:uid(),title:seed?.title||'New collage',mode:seed?.mode||'collage',page:'portrait',shape:'rect',edge:'shadow',bg:seed?.bg?{img:seed.bg}:{color:'#EFE6D8',grid:true}};
-    if(seed?.collage)return {page:'portrait',mode:'collage',shape:'rect',edge:'shadow',bg:{color:'#EFE6D8',grid:true},...seed.collage,id:seed.collage.id||uid()};
+    if(seed?.collage){const c=seed.collage,i=ctx.collages.indexOf(c);return {page:'portrait',mode:'collage',shape:'rect',edge:'shadow',bg:{color:'#EFE6D8',grid:true},...c,id:c.id||(i<0?withCollageIds([c]):withCollageIds(ctx.collages))[Math.max(i,0)].id}}
     if(seed?.prompt)return {...base,els:compose(seed.prompt,seed?.mode)};
     if(seed?.inspo)return {...base,els:[mkInspo(seed.inspo),...(seed.ids||[]).map((id,i)=>mkImg(id,i+1))]};
     if(seed?.ids)return {...base,els:seed.ids.map((id,i)=>mkImg(id,i,seed.mode))};
@@ -257,9 +265,9 @@ function Studio({ctx}){
   const live=(id,o)=>{const current=docRef.current.els.find(e=>e.id===id);if(current?.locked&&['x','y','w','size','rot','crop','shape'].some(k=>k in o))return;dirty.current=true;setDoc(d=>({...d,els:d.els.map(e=>e.id===id?{...e,...o}:e)}))};
   const rangeKeys=e=>{if(!e.repeat&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(e.key))record(docRef.current)};
   // Autosave every change to the account (or this device when signed out).
-  useEffect(()=>{store('collage',doc.id);if(!dirty.current)return;setSaved('Saving…');const t=setTimeout(()=>{ctx.saveCollage(docRef.current,true);dirty.current=false;setSaved('Saved')},600);return()=>clearTimeout(t)},[doc]);
+  useEffect(()=>{store('collage',doc.id);if(!dirty.current)return;setSaved('Saving…');const t=setTimeout(()=>{ctx.saveCollage(docRef.current,true,legacy.current);dirty.current=false;setSaved('Saved')},600);return()=>clearTimeout(t)},[doc]);
   // Leaving the Studio (for the 3D view, say) saves anything still waiting.
-  useEffect(()=>()=>{if(dirty.current)ctx.saveCollage(docRef.current,true)},[]);
+  useEffect(()=>()=>{if(dirty.current)ctx.saveCollage(docRef.current,true,legacy.current)},[]);
   // A photo of the space goes to account file storage, like Inspo uploads, so the collage keeps it on every device.
   const bgUploadUrl = useMutation(api.holmSync.inspoUploadUrl);
   const bgUrlOf = useMutation(api.holmSync.inspoUrl);

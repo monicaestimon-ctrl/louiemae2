@@ -32,6 +32,7 @@ export function AccountEntry({ me, route }: {
   const { signOut } = useAuthActions();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [afterSignIn] = useState(returnRoute);
@@ -41,7 +42,7 @@ export function AccountEntry({ me, route }: {
     if (pending.current) return;
     pending.current = true; setBusy(true); setError('');
     try {
-      await signOutOfHolm(signOut, () => navigate('welcome'));
+      await signOutOfHolm(signOut, () => navigate('welcome'), setSaving);
     } catch { setError('We could not sign you out. Please try again.'); }
     finally { pending.current = false; setBusy(false); }
   };
@@ -63,6 +64,7 @@ export function AccountEntry({ me, route }: {
       }, toast: (message: string) => setNotice(message) }} />
       : <TradeAccount me={me} onNavigate={navigate} onSignOut={() => { void logOut(); }} signingOut={busy} />}
     {route === 'hub' && <p className="wrap" role="status">{notice}</p>}
+    {route === 'account' && <div aria-live="polite">{saving && <p className="wrap" role="status">Saving your changes…</p>}</div>}
     {error && <p className="wrap" role="alert">{error}</p>}
   </>;
 }

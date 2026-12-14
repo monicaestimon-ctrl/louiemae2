@@ -19,15 +19,22 @@ function device(save: (args: SaveArgs) => Promise<SaveResult>, boards: Board[] =
       stored[key] = false;
     }
   };
+  // Like React: a written value is stored, and reported, after the render that shows it.
+  const control = { storing: true };
   const sync = createCloudSync(
     {
       save,
       read: (key) => state[key],
       write: (key, value) => {
         state[key] = value;
-        store(key);
+        if (!control.storing) return;
+        void Promise.resolve().then(() => {
+          store(key);
+          sync.changed(key, stored[key], value);
+        });
       },
       issue: (issue) => issues.push(issue),
+      stored: (key) => stored[key] !== false,
     },
     debounce
   );
@@ -36,7 +43,7 @@ function device(save: (args: SaveArgs) => Promise<SaveResult>, boards: Board[] =
     store(key);
     sync.changed(key, stored[key]);
   };
-  return { state, issues, sync, edit };
+  return { state, issues, sync, edit, stored, control };
 }
 const snapshot = (boards: unknown, version: number) => ({
   tray,
@@ -287,6 +294,52 @@ describe('createCloudSync', () => {
     expect((after.state.collages as Board[]).map((c) => c.title)).toEqual(['Lobby, renamed', 'Patio']);
     expect((account.collages as Board[]).map((c) => c.title)).toEqual(['Lobby, renamed', 'Patio']);
     expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the account copy after a reload that comes before an account update was stored', async () => {
+    const remote = [board('a', 'Lobby', 10), board('b', 'Bar', 10)];
+    const save = vi.fn(async (_args: SaveArgs): Promise<SaveResult> => ({ ok: true, version: 9 }));
+    const before = device(save, remote);
+    before.sync.remote(snapshot(remote, 1));
+    await settle();
+    const stored = localStorage.getItem('hol:boards');
+    // Another device renames a and adds c; the page reloads before this device stores that.
+    before.control.storing = false;
+    const later = Date.now() + 1000;
+    const account = [board('a', 'Renamed there', later), board('b', 'Bar', 10), board('c', 'Corner', later)];
+    before.sync.remote(snapshot(account, 2));
+    await settle();
+    expect((before.state.boards as Board[]).map((b) => b.title)).toEqual(['Renamed there', 'Bar', 'Corner']);
+    expect(localStorage.getItem('hol:boards')).toBe(stored);
+
+    const after = device(save, JSON.parse(stored || '[]'));
+    after.sync.remote(snapshot(account, 2));
+    await settle();
+    expect((after.state.boards as Board[]).map((b) => b.title).sort()).toEqual(['Bar', 'Corner', 'Renamed there']);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('keeps no edit-time record for a value this device failed to store before sync loaded', async () => {
+    const save = vi.fn(async (_args: SaveArgs): Promise<SaveResult> => ({ ok: true, version: 2 }));
+    const d = device(save, [board('a', 'Only here')]);
+    d.stored.boards = false;
+    d.sync.remote({ ...snapshot(null, 1), boards: null });
+    await settle();
+    expect(save).toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem('hol:sync-seen') || '{}')).not.toHaveProperty('boards');
+  });
+
+  it('tries failing saves less often while waiting before sign-out', async () => {
+    const save = vi.fn(async (): Promise<SaveResult> => { throw new Error('offline'); });
+    const d = device(save);
+    d.sync.remote(snapshot([], 1));
+    d.edit('boards', [board('a', 'New')]);
+    const settled = d.sync.settle(2000);
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(await settled).toBe(false);
+    // Every 100 ms would be about 20 attempts; backing off to 500 ms keeps it near 5.
+    expect(save.mock.calls.length).toBeLessThanOrEqual(7);
+    d.sync.stop();
   });
 
   it('keeps unsynced edits and deletions when sync stops without signing out', async () => {
