@@ -5,7 +5,7 @@ import { api } from '../convex/_generated/api';
 import { deferredFeature } from './deferredFeature';
 const TradeAccount = deferredFeature(() => import('./TradeAccount').then(m => ({ default: m.TradeAccount })), 'Your account');
 const TradeWelcome = deferredFeature(() => import('./TradeWelcome').then(m => ({ default: m.TradeWelcome })), 'Sign in');
-const TradeHub = deferredFeature(() => import('./app').then(m => ({ default: m.Hub })), 'Trade Hub');
+const TradeHub = deferredFeature(() => import('./PartnerHub').then(m => ({ default: m.Hub })), 'Trade Hub');
 const TradeApplication = deferredFeature(() => import('./TradeApplication').then(m => ({ default: m.TradeApplication })), 'Trade application');
 import { usePrivateIndexing } from '../components/usePrivateIndexing';
 import { signOutOfHolm } from './holmSession';

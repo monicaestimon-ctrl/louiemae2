@@ -1,4 +1,5 @@
-/* global document, window, location, localStorage, URL */
+import { EDITOR_ONLY_SELECTOR, editorStylesLoaded, editorStylesWithChunk, readHolmStyles } from './holm-css.mjs';
+/* global document, window, location, localStorage, URL, getComputedStyle */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import axe from 'axe-core';
@@ -26,6 +27,7 @@ const bundle = await build({
     'import.meta.url': '"http://fixture.invalid/module.js"',
   },
   plugins: [
+    editorStylesWithChunk,
     {
       name: 'fixture',
       setup(b) {
@@ -89,9 +91,11 @@ try {
   await page.addStyleTag({ content: await readFile('dist/assets/' + css, 'utf8') });
   for (const f of bundle.outputFiles.filter((f) => f.path.endsWith('.css')))
     await page.addStyleTag({ content: f.text });
-  await page.addStyleTag({ content: await readFile('trade/style.css', 'utf8') });
+  await page.addStyleTag({ content: await readHolmStyles() });
   await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
   await page.waitForSelector('.pin-open');
+  // Startup screens run on critical.css + app.css only; editors.css arrives with the editors chunk.
+  assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false, 'editors.css loaded before any editor opened');
   await page.addScriptTag({ content: axe.source });
   const results = [];
   // Use a browse-page product so the surrounding left/right shortcut is active.
@@ -170,6 +174,16 @@ try {
     await page.waitForFunction(
       () => document.activeElement?.textContent === 'Project tray · Delivery'
     );
+    // Delivery options are .modecard buttons styled by app.css: bordered cards, the chosen one ringed.
+    const cards = await page.$$eval('.tv-opts .modecard', nodes => nodes.map(node => {
+      const style = getComputedStyle(node);
+      return { on: node.classList.contains('on'), border: style.borderTopWidth + ' ' + style.borderTopStyle, radius: style.borderTopLeftRadius, padding: style.paddingTop, ring: style.boxShadow };
+    }));
+    assert.equal(cards.length, 6);
+    for (const card of cards) assert.deepEqual([card.border, card.radius, card.padding], ['1px solid', '16px', '14px'], 'delivery option lost its card styles');
+    assert.ok(cards.some(card => card.on), 'no delivery option is selected');
+    for (const card of cards) assert.equal(/inset/.test(card.ring), card.on, 'only the selected delivery option carries the ring');
+    assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false);
     await clickText('Review request');
     await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'alert');
     assert.equal(await page.$$eval('[role=alert] a', (nodes) => nodes.length), 5);
@@ -257,7 +271,7 @@ try {
     }, source);
     await page.addStyleTag({ content: await readFile('dist/assets/' + css, 'utf8') });
     for (const f of bundle.outputFiles.filter((f) => f.path.endsWith('.css'))) await page.addStyleTag({ content: f.text });
-    await page.addStyleTag({ content: await readFile('trade/style.css', 'utf8') });
+    await page.addStyleTag({ content: await readHolmStyles() });
     await page.addScriptTag({ content: bundle.outputFiles.find((f) => f.path.endsWith('.js')).text });
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('hol:tray') || '{}').projects?.some(p => p.id === 'saved'));
     await page.click('#trayBtn');
@@ -313,7 +327,7 @@ try {
   await page.evaluate(() => { localStorage.clear(); location.hash='discover'; window.fixtureHydrated=true; });
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForSelector('#trayBtn');
   await page.click('#trayBtn');
@@ -388,7 +402,7 @@ try {
   await page.evaluate(()=>{localStorage.clear();window.fixtureHydrated=true;window.fixtureBoardHydrated=true;});
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
   await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent==='Shop').click());
@@ -428,9 +442,31 @@ try {
   await page.evaluate(()=>{localStorage.clear();window.fixtureHydrated=true;window.fixtureBoardHydrated=true;window.fixtureTwoVariants=true;});
   await page.addStyleTag({content:await readFile('dist/assets/'+css,'utf8')});
   for (const file of bundle.outputFiles.filter(file=>file.path.endsWith('.css'))) await page.addStyleTag({content:file.text});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
+  // Manage and Create board are shared sheets (.sheet.share) that must be styled before any editor loads.
+  const sheetStyle=()=>page.$eval('form.sheet.share',form=>{const style=getComputedStyle(form);return{padding:style.padding,display:style.display,gap:style.rowGap,width:form.getBoundingClientRect().width};});
+  await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent==='Edit board').click());
+  await page.waitForSelector('form.sheet.share.manage');
+  const manageSheet=await sheetStyle();
+  assert.deepEqual([manageSheet.padding,manageSheet.display,manageSheet.gap],['28px','grid','18px'],'Manage sheet lost its styles');
+  assert.ok(manageSheet.width<=560,`Manage sheet is ${manageSheet.width}px wide`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.querySelector('form.sheet.share'));
+  await page.evaluate(()=>{location.hash='boards';});
+  await page.waitForFunction(()=>[...document.querySelectorAll('main button')].some(button=>button.textContent.trim()==='Create'));
+  await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent.trim()==='Create').click());
+  await page.waitForSelector('form.sheet.share #bn');
+  const createSheet=await sheetStyle();
+  assert.deepEqual([createSheet.padding,createSheet.display,createSheet.gap],['28px','grid','18px'],'Create board sheet lost its styles');
+  assert.ok(createSheet.width<=560,`Create board sheet is ${createSheet.width}px wide`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.querySelector('form.sheet.share'));
+  assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false, 'editors.css loaded before any editor opened');
+  await page.evaluate(()=>{location.hash='board';});
+  await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Verified saved board');
+  results.push({manageSheetStyledWithoutEditors:true,createBoardSheetStyledWithoutEditors:true,businessCommands:0});
   await page.waitForFunction(()=>document.querySelectorAll('main .pin-open').length===2);
   await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent==='Shop').click());
   await page.waitForFunction(()=>[...document.querySelectorAll('main button')].some(button=>button.textContent==='Add all to tray'&&!button.disabled));
@@ -443,6 +479,7 @@ try {
   assert.deepEqual(both.map(row=>[row.vid,row.qty]),[['oak',4],['walnut',1]]);
   await page.evaluate(()=>[...document.querySelectorAll('main button')].find(button=>button.textContent.includes('Open in Studio')).click());
   await page.waitForSelector('.sx-canvas .el img');
+  assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), true, 'editors.css did not arrive with the editors chunk');
   await page.waitForFunction(()=>[...document.querySelectorAll('.sx-canvas .el img')].filter(img=>img.alt==='Offpage').length===2);
   await page.waitForFunction(()=>{const button=document.querySelector('.sx-pill');const r=button.getBoundingClientRect();return button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
   await page.click('.sx-pill');
@@ -540,7 +577,7 @@ try {
 
   await page.goto('http://fixture.invalid');
   await page.evaluate(()=>{localStorage.clear();localStorage.setItem('hol:boards','[]');location.hash='board';});
-  await page.addStyleTag({content:await readFile('trade/style.css','utf8')});
+  await page.addStyleTag({content:await readHolmStyles()});
   await page.addScriptTag({content:bundle.outputFiles.find(file=>file.path.endsWith('.js')).text});
   await page.waitForFunction(()=>document.querySelector('main h1')?.textContent==='Board unavailable');
   results.push({deletedBoardRecovery:true,businessCommands:0});

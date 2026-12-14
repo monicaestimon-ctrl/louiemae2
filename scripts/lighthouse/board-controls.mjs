@@ -1,3 +1,4 @@
+import { readHolmStyles } from './holm-css.mjs';
 /* global window, document */
 import { build } from 'esbuild';
 import { URL } from 'node:url';
@@ -46,7 +47,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
     },
   ],
 });
-const css = await readFile('trade/style.css', 'utf8');
+const css = await readHolmStyles();
 const browser = await puppeteer.launch({
   headless: true,
   ...(process.env.CHROME_PATH

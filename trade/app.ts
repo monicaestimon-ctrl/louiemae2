@@ -1,101 +1,46 @@
 /* eslint-disable */
 // @ts-nocheck
-import { useRecoverableQuery } from '../contexts/useRecoverableQuery';
 import { useReferralAssociation } from '../contexts/useReferralAssociation';
 import { usePendingStudioSeed } from './pendingStudioSeed';
+import { startFilmScrollLoop } from './filmScrollLoop';
+import { HeaderSearch } from './HeaderSearch';
+import { readPhotoSearchPalette } from './photoSearch';
 import { registerAccountSync, signOutOfHolm } from './holmSession';
 import {Studio,Room,Quiz,ShareSheet,Manage} from './DesignTools';
-import { replaceCollage, html, MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims } from './editorShared';
+import { replaceCollage, html, MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, SPACES, SPACE_KEYS, COMMUNITY, load, store, cdist, uid, copyText, matchPrompt, I, useOutside, SaveMenu, PinCard, Wall, GLOW_AT, ROOMS, texture, LAYOUTS, mkImg, mkText, errText, dataUrlBlob, dimsText } from './editorShared';
 export {html} from './editorShared';
-/* eslint-disable */
-// @ts-nocheck
 import { HouseStaffGate } from './admin/HouseStaffGate';
-
-import { TradeAccount, TradeWelcome, TradeApplication, ProjectDeliveryPanel, ProductDeliveryEstimate, ProductRetailReferral, ProgramHubV2, TeamPanel } from './deferredFeatures';
-
+import { TradeAccount, TradeWelcome, TradeApplication, ProjectDeliveryPanel, ProductDeliveryEstimate, ProductRetailReferral, DiscoverCatalog, Hub, PartnerTerms, Turntable, RoomStudy, SharedBoard, Sourcing } from './deferredFeatures';
 import { DeliveryCalculatorDisclosure } from './DeliveryCalculatorDisclosure';
-
 import { TradeNewsletter } from './TradeNewsletter';
-
 import { ProgressiveSections } from './ProgressiveSections';
-
-import { DiscoverCatalog } from './deferredFeatures';
-
-import { SaveBoardMenu } from './SaveBoardMenu';
-
-import { CatalogProductCard } from './CatalogProductCard';
-
 import { ProductPrice as Price } from './ProductPrice';
-
 import { formatHolmPrice as fmt } from './formatHolmPrice';
-
 import { products as PRODUCTS, productsById as BY_ID, catalogGeneration, useCatalogRevision } from './catalogStore';
-
 export { setProducts } from './catalogStore';
-
 import { usePrivateIndexing } from '../components/usePrivateIndexing';
-
 import React, { useState, useEffect, useLayoutEffect, useRef, useId, useMemo, startTransition } from 'react';
-
-import htm from 'htm';
-
-import type { HolmProduct } from './catalog';
-
 import { displayProduct } from './catalogLookup';
-
-import { plannerGeometry, rugExtents as rugExt, clampRug as rugClamp } from './plannerGeometry';
-
-import { studioGeometry, studioStyle as styleOf, frameAspect as frameAR } from './studioGeometry';
-
-import { holmLegacyId } from '../lib/holmProductIdentity';
-
-import { editorSelections, reconcileEditorSelections, editorOrderQuantity } from './editorSelections';
-
-import { editorShortcutsBlocked } from './editorShortcuts';
-
+import { editorOrderQuantity } from './editorSelections';
 import { useProjectCatalog, projectResolutionMessage } from './useProjectCatalog';
-
 import { useSavedBoardShelf } from './useSavedBoardShelf';
-
-import { PlannerReview } from './PlannerReview';
-
-import { usePlannerPersistence } from './usePlannerPersistence';
-
 import { Modal } from '../components/Modal';
-
 import { useFormValidation } from '../components/forms/useFormValidation';
-
 import { ValidationSummary } from '../components/forms/ValidationSummary';
-
 import { customerMessage } from '../lib/errors';
-
 import { navigatePlainLink } from '../lib/navigation';
-
 import { useQuery, useMutation, useAction } from 'convex/react';
-
 import { SPLIT_MAY } from '../lib/customerCopy';
-
-import { partnerCopy, partnerTerms, rateRows } from '../lib/holmPartners';
-
-import { activeRef, captureRefFromUrl, pieceShareUrl, rememberRef, shareOrigin, visitorId } from '../lib/partnerLink';
-
+import { partnerCopy } from '../lib/holmPartners';
+import { activeRef, captureRefFromUrl, pieceShareUrl, shareOrigin, visitorId } from '../lib/partnerLink';
 import { useAuthActions } from '@convex-dev/auth/react';
-
 import { api } from '../convex/_generated/api';
-
 import { phoneCut } from './phoneCut.mjs';
-
 import {LazyDeliveryQuoteAccess as DeliveryQuoteAccess} from '../components/delivery/LazyDeliveryQuoteAccess';
-
 import { projectLines } from './projectLines';
-
 import { resolveProjectProduct, resolveProjectItems, sameProjectSelection, sameSavedRow, restoreProjectItem, projectItemKey, mergeProjectItem } from './projectIdentity';
-
 import { SafeImage } from '../components/SafeImage';
-
 import DeliveryBoundary from '../components/delivery/DeliveryBoundary';
-
-import { area as polyArea, inside as inPoly, centroid as polyCentre, bounds as polyBounds, setWallLength } from '../lib/holmPlan';
 
 // Width / height of what cut() returns, as [w, h]; true size in cm from the product's W × D × H.
 const cutWH = (id: number) => [byId(id).cutAR || byId(id).ar || 1, 1];
@@ -146,17 +91,10 @@ function Header({ctx}){
   const [over,setOver]=useState(false);
   useEffect(()=>{const f=()=>{const h=document.querySelector('.rh');setOver(ctx.route==='home'&&!!h&&scrollY<h.offsetHeight-appH()*.9)};f();addEventListener('scroll',f,{passive:true});const t=setTimeout(f,60);return()=>{removeEventListener('scroll',f);clearTimeout(t)}},[ctx.route]);
   const [dial,setDial]=useState(false);const dref=useRef();useOutside(dref,()=>setDial(false));
-  const [q,setQ]=useState('');const fileRef=useRef();
   const sp=SPACES[ctx.space];
   return html`<header className=${'top'+(over?' over':'')}><div className="top-in wrap">
     <button className="logo" onClick=${()=>ctx.go('home')} aria-label="House of Louie Mae home"><b>House of Louie Mae</b><span>Trade</span></button>
-    <form className="search" role="search" onSubmit=${e=>{e.preventDefault();ctx.setQuery(q);ctx.setImgQ(null);ctx.go('discover')}}>
-      ${I('search')}
-      <input aria-label="Search pieces, materials, spaces" placeholder="Search cognac leather, café benches, bouclé…" value=${q} onInput=${e=>setQ(e.target.value)}/>
-      
-      <button type="button" className="ib" title="Search with a photo" aria-label="Search with a photo" onClick=${()=>fileRef.current.click()}>${I('cam')}</button>
-      <input ref=${fileRef} type="file" accept="image/*" hidden onChange=${e=>{const f=e.target.files[0];if(f){ctx.imageSearch(f)}e.target.value=''}}/>
-    </form>
+    <${HeaderSearch} query=${ctx.query} imageSearching=${ctx.imgSearching} onSubmit=${q=>{ctx.setQuery(q);ctx.setImgQ(null);ctx.go('discover')}} onClear=${()=>ctx.setQuery('')} onImageSearch=${ctx.imageSearch}/>
     <div className="dial hide-sm" ref=${dref}>
       <button className="dial-btn" onClick=${()=>setDial(!dial)} aria-expanded=${dial}><i style=${{background:sp.accent}}></i><span className="mute">Furnishing</span> ${sp.label} ${I('down',{width:14})}</button>
       ${dial&&html`<div className="pop">${SPACE_KEYS.map(k=>html`<button key=${k} className=${'pop-item'+(k===ctx.space?' on':'')} onClick=${()=>{ctx.setSpace(k);setDial(false);ctx.go('home')}}>
@@ -313,206 +251,7 @@ function RoomHero({ctx}){
   </section>`;
 }
 
-const CHAPTERS=[
-  ['The plan','Every room starts as a line.','We draw your floor at true scale: walls, openings and a footprint for every piece.'],
-  ['The shell','The walls go up.','The plan extrudes into a clay model, with arches and windows cut where the light will come in.'],
-  ['The pieces','Your pieces, placed at true scale.','Each Louie piece lands where it will live, sized from its real dimensions and casting real shadows.'],
-  ['The finish','Plaster, oak, linen.','Materials wash over the clay: limewash walls, the floor you specify, a jute rug under the banquette.'],
-  ['The light','Morning to last call.','Scroll through the day. Sun moves through the windows, then the pendants take over after dark.'],
-];
-
-const clamp01=v=>Math.max(0,Math.min(1,v));
-const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
-const seg=(p,a,b)=>ease(clamp01((p-a)/(b-a)));
-
-
-function RoomStudy({ctx}){
-  const sp=SPACES[ctx.space];const cfg=STUDY[ctx.space];const room=ROOMS[ctx.space];
-  const secRef=useRef(),cvRef=useRef(),stageRef=useRef(),labRef=useRef(),xhRef=useRef(),coordRef=useRef(),tipRef=useRef(),api=useRef({});
-  const [chap,setChap]=useState(0);const [tod,setTod]=useState('');const [pick,setPick]=useState(null);const [night,setNight]=useState(false);const [ok,setOk]=useState(true);const [three,threeFailed]=useThree();const [scrolled,setScrolled]=useState(false);
-  useEffect(()=>{
-    if(threeFailed){setOk(false);return}if(!three)return;
-    const T=three;const cv=cvRef.current,stage=stageRef.current;
-    const renderer=new T.WebGLRenderer({canvas:cv,antialias:true,alpha:false});
-    renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.75));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
-    renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
-    const scene=new T.Scene();const cam=new T.PerspectiveCamera(36,1,.05,200);
-    const {W,D,H}=cfg;const loader=new T.TextureLoader();
-    const tex=(url,rep)=>{const t=loader.load(url);t.colorSpace=T.SRGBColorSpace;if(rep){t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(rep[0],rep[1])}t.anisotropy=8;return t};
-    const CLAY=new T.Color('#EEE9E1');
-    const wallCol=new T.Color(cfg.dark?'#3B2A1E':room.wall);
-    // ---------- ground + grid ----------
-    const ground=new T.Mesh(new T.PlaneGeometry(80,80),new T.MeshStandardMaterial({color:'#EFE9DF',roughness:1}));ground.rotation.x=-Math.PI/2;ground.position.y=-.002;ground.receiveShadow=true;scene.add(ground);
-    const grid=new T.GridHelper(40,80,0x2B211A,0x2B211A);grid.material.transparent=true;grid.material.opacity=.08;grid.position.y=.001;scene.add(grid);
-    // ---------- floor (clay + finished) ----------
-    const fG=new T.PlaneGeometry(W,D);const floorClay=new T.Mesh(fG,new T.MeshStandardMaterial({color:CLAY,roughness:.95}));floorClay.rotation.x=-Math.PI/2;floorClay.receiveShadow=true;scene.add(floorClay);
-    const ft=texture(room.floor),tile=FLOOR_TILE[room.floor]||2;
-    const floorFin=new T.Mesh(fG,new T.MeshStandardMaterial({map:tex(ft.url,[W/tile,D/tile]),roughness:room.floor==='marble'?.35:.7,transparent:true,opacity:0,polygonOffset:true,polygonOffsetFactor:-2}));floorFin.rotation.x=-Math.PI/2;floorFin.position.y=.002;floorFin.receiveShadow=true;scene.add(floorFin);
-    // ---------- walls with openings ----------
-    const shapeWithHoles=(w,h,ops)=>{const s=new T.Shape();s.moveTo(-w/2,0);s.lineTo(w/2,0);s.lineTo(w/2,h);s.lineTo(-w/2,h);s.lineTo(-w/2,0);
-      ops.forEach(o=>{const p=new T.Path();const l=o.x-o.w/2,r=o.x+o.w/2;if(o.t==='arch'){const top=o.y+o.h-o.w/2;p.moveTo(l,o.y);p.lineTo(r,o.y);p.lineTo(r,top);p.absarc(o.x,top,o.w/2,0,Math.PI,false);p.lineTo(l,o.y)}else{p.moveTo(l,o.y);p.lineTo(r,o.y);p.lineTo(r,o.y+o.h);p.lineTo(l,o.y+o.h);p.lineTo(l,o.y)}s.holes.push(p)});return s};
-    const walls=new T.Group();scene.add(walls);const wallFins=[];
-    const limeT=tex(texture('lime').url,[2,1]);limeT.colorSpace=T.NoColorSpace;
-    const mkWall=(shape,place)=>{const g=new T.ExtrudeGeometry(shape,{depth:.22,bevelEnabled:false});const clay=new T.Mesh(g,new T.MeshStandardMaterial({color:CLAY,roughness:.95}));clay.castShadow=clay.receiveShadow=true;
-      const fin=new T.Mesh(g,new T.MeshStandardMaterial({color:wallCol,bumpMap:cfg.dark?null:limeT,bumpScale:.012,roughness:.92,transparent:true,opacity:0,polygonOffset:true,polygonOffsetFactor:-2}));fin.receiveShadow=true;
-      [clay,fin].forEach(m=>{place(m);walls.add(m)});wallFins.push(fin)};
-    mkWall(shapeWithHoles(W+.44,H,cfg.openings),m=>{m.position.set(0,0,-D/2-.22)});
-    mkWall(shapeWithHoles(D,H,[]),m=>{m.rotation.y=Math.PI/2;m.position.set(-W/2-.22,0,0)});
-    mkWall(shapeWithHoles(D,H,[]),m=>{m.rotation.y=-Math.PI/2;m.position.set(W/2+.22,0,0)});
-    // mullions in windows
-    const mullMat=new T.MeshStandardMaterial({color:'#2E2620',roughness:.6});cfg.openings.forEach(o=>{if(o.t!=='win')return;const v=new T.Mesh(new T.BoxGeometry(.04,o.h,.05),mullMat);v.position.set(o.x,o.y+o.h/2,-D/2-.1);walls.add(v);const hz=new T.Mesh(new T.BoxGeometry(o.w,.04,.05),mullMat);hz.position.set(o.x,o.y+o.h*.62,-D/2-.1);walls.add(hz)});
-    // ceiling (only once we're inside)
-    const ceil=new T.Mesh(new T.PlaneGeometry(W+.44,D),new T.MeshStandardMaterial({color:'#F3EEE6',roughness:1,transparent:true,opacity:0,side:T.DoubleSide}));ceil.rotation.x=Math.PI/2;ceil.position.y=H;scene.add(ceil);
-    // sky behind the back wall
-    const sky=new T.Mesh(new T.PlaneGeometry(60,24),new T.MeshBasicMaterial({color:'#CFE0EA'}));sky.position.set(0,6,-D/2-4);scene.add(sky);
-    // ---------- props (primitives; color lerps clay → finish) ----------
-    const lerpMats=[];const pm=(fin,o={})=>{const m=new T.MeshStandardMaterial({color:CLAY.clone(),roughness:o.r??.7,metalness:o.m??0});lerpMats.push([m,new T.Color(fin),o.em]);return m};
-    const propsG=new T.Group();scene.add(propsG);const add=(geo,mat,x,y,z,sh=true)=>{const m=new T.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=sh;m.receiveShadow=true;propsG.add(m);return m};
-    const glowMats=[];
-    cfg.props.forEach(p=>{
-      if(p.k==='bistro'){add(new T.CylinderGeometry(.36,.36,.03,40),pm('#EDE7DD',{r:.35}),p.x,.75,p.z);add(new T.CylinderGeometry(.035,.035,.72,16),pm('#B58D52',{m:.7,r:.35}),p.x,.38,p.z);add(new T.CylinderGeometry(.22,.24,.03,32),pm('#B58D52',{m:.7,r:.35}),p.x,.015,p.z)}
-      if(p.k==='shelf'){add(new T.BoxGeometry(p.w,.05,.28),pm('#9C7A55'),p.x,p.y,-D/2+.14);[-.5,-.15,.2,.45].forEach((dx,i)=>add(new T.CylinderGeometry(.06+i%2*.03,.07,.18+i%3*.08,20),pm(['#D9CBB5','#A9634A','#3D3530','#EFE7DA'][i]),p.x+dx*p.w*.8,p.y+.12,-D/2+.14))}
-      if(p.k==='counter'){add(new T.BoxGeometry(p.w,1.02,.7),pm('#8E6C4C'),p.x,.51,p.z);add(new T.BoxGeometry(p.w+.06,.05,.76),pm('#ECE6DB',{r:.3}),p.x,1.045,p.z)}
-      if(p.k==='wainscot'){add(new T.BoxGeometry(W,1.15,.04),pm('#6C6A4B',{r:.8}),0,.575,-D/2+.02,false);add(new T.BoxGeometry(W,.05,.07),pm('#5A583D'),0,1.17,-D/2+.035,false)}
-      if(p.k==='backbar'){for(let r=0;r<3;r++){add(new T.BoxGeometry(p.w,.04,.3),pm('#B58D52',{m:.6,r:.4}),p.x,1.25+r*.55,-D/2+.15);const strip=new T.MeshStandardMaterial({color:'#2a1a10',emissive:new T.Color('#FFB25A'),emissiveIntensity:0});glowMats.push(strip);add(new T.BoxGeometry(p.w,.02,.02),strip,p.x,1.27+r*.55,-D/2+.04,false);for(let b=0;b<9;b++){const bh=.22+((b*7+r*3)%4)*.05;add(new T.CylinderGeometry(.035,.04,bh,12),pm(['#6A3B1C','#2F3B2A','#C27A3A','#8E3F35'][(b+r)%4],{r:.25}),p.x-p.w/2+.2+b*(p.w-.4)/8,1.27+r*.55+bh/2,-D/2+.15)}}add(new T.BoxGeometry(p.w+.4,1.05,.6),pm('#3A2A1F'),p.x,.525,-D/2+.9);add(new T.BoxGeometry(p.w+.5,.05,.66),pm('#B58D52',{m:.6,r:.35}),p.x,1.075,-D/2+.9)}
-    });
-    // rug
-    const rugAnchor=cfg.items.find(i=>!i.hang&&['sofa','sectional'].includes(byId(i.id).type))||cfg.items[0];
-    const rugW=Math.min(W-1,cmW(rugAnchor.id)/100+1.2),rugD=2.6;
-    const rug=new T.Mesh(new T.PlaneGeometry(rugW,rugD),new T.MeshStandardMaterial({map:tex(texture('jute').url,[rugW*1.6,rugD*1.6]),roughness:1,transparent:true,opacity:0}));rug.rotation.x=-Math.PI/2;rug.position.set(rugAnchor.x,.006,rugAnchor.z+1.1);rug.receiveShadow=true;scene.add(rug);
-    // ---------- pieces (billboards with real alpha shadows) ----------
-    const blob=(()=>{const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');const gr=g.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'rgba(0,0,0,.55)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(0,0,128,128);return new T.CanvasTexture(c)})();
-    const glowTex=(()=>{const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');const gr=g.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'rgba(255,214,150,1)');gr.addColorStop(.3,'rgba(255,170,80,.35)');gr.addColorStop(1,'rgba(255,150,60,0)');g.fillStyle=gr;g.fillRect(0,0,128,128);return new T.CanvasTexture(c)})();
-    const pieces=[];const lamps=[];
-    cfg.items.forEach((it,i)=>{const p=byId(it.id);const ar=cutWH(it.id);const w=cmW(it.id)/100,h=w*ar[1]/ar[0];const map=tex(cut(it.id));
-      const mat=new T.MeshStandardMaterial({map,transparent:true,alphaTest:.45,side:T.DoubleSide,roughness:.85});
-      const mesh=new T.Mesh(new T.PlaneGeometry(w,h),mat);mesh.castShadow=true;mesh.customDepthMaterial=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,map,alphaTest:.45});
-      const restY=it.hang?H-h/2-.05:h/2;mesh.position.set(it.x,restY,it.z);mesh.userData={it,restY,i,w,h};scene.add(mesh);
-      let shadow=null;if(!it.hang){shadow=new T.Mesh(new T.PlaneGeometry(w*1.05,Math.max(.5,(p.dimsCm?.d||w*80)/100)),new T.MeshBasicMaterial({map:blob,transparent:true,depthWrite:false,opacity:0}));shadow.rotation.x=-Math.PI/2;shadow.position.set(it.x,.008,it.z);scene.add(shadow)}
-      else{const cord=new T.Mesh(new T.CylinderGeometry(.006,.006,.05,6),new T.MeshBasicMaterial({color:'#1E1B19'}));scene.add(cord);mesh.userData.cord=cord}
-      if(GLOW_AT[it.id]){const g=GLOW_AT[it.id];const light=new T.PointLight('#FFB868',0,7,2);scene.add(light);const spr=new T.Sprite(new T.SpriteMaterial({map:glowTex,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending}));spr.scale.set(w*1.4,w*1.4,1);scene.add(spr);lamps.push({light,spr,mesh,g})}
-      pieces.push({mesh,shadow,p});
-    });
-    // ---------- plan lines ----------
-    const ink=new T.LineBasicMaterial({color:'#2B211A',transparent:true,opacity:.85});
-    const pts=[];const L=(a,b,c,d)=>{pts.push(new T.Vector3(a,.01,b),new T.Vector3(c,.01,d))};
-    const bw=-D/2;let cx=-W/2;[...cfg.openings.filter(o=>o.y<1.2)].sort((a,b)=>a.x-b.x).forEach(o=>{L(cx,bw,o.x-o.w/2,bw);L(o.x-o.w/2,bw,o.x-o.w/2,bw-.22);L(o.x+o.w/2,bw,o.x+o.w/2,bw-.22);cx=o.x+o.w/2});L(cx,bw,W/2,bw);
-    L(-W/2-.22,bw-.22,W/2+.22,bw-.22);L(-W/2,bw,-W/2,D/2);L(-W/2-.22,bw-.22,-W/2-.22,D/2);L(W/2,bw,W/2,D/2);L(W/2+.22,bw-.22,W/2+.22,D/2);
-    const planLines=new T.LineSegments(new T.BufferGeometry().setFromPoints(pts),ink);scene.add(planLines);
-    const fp=[];cfg.items.forEach(it=>{const p=byId(it.id);const w=cmW(it.id)/100;if(it.hang){const r=w/2;for(let k=0;k<24;k++){const a=k/24*Math.PI*2,b=(k+1)/24*Math.PI*2;fp.push(new T.Vector3(it.x+Math.cos(a)*r,.012,it.z+Math.sin(a)*r),new T.Vector3(it.x+Math.cos(b)*r,.012,it.z+Math.sin(b)*r))}return}const d=(p.dimsCm?.d??w*100)/100||w;const x0=it.x-w/2,x1=it.x+w/2,z0=it.z-d/2,z1=it.z+d/2;[[x0,z0,x1,z0],[x1,z0,x1,z1],[x1,z1,x0,z1],[x0,z1,x0,z0]].forEach(([a,b,c,e])=>fp.push(new T.Vector3(a,.012,b),new T.Vector3(c,.012,e)))});
-    const fpMat=new T.LineDashedMaterial({color:'#A65F2C',dashSize:.12,gapSize:.08,transparent:true,opacity:1});const footLines=new T.LineSegments(new T.BufferGeometry().setFromPoints(fp),fpMat);footLines.computeLineDistances();scene.add(footLines);
-    // ---------- lights ----------
-    const hemi=new T.HemisphereLight('#DDE7F0','#B8A58C',.55*LX);scene.add(hemi);
-    const sun=new T.DirectionalLight('#FFF4E5',2.2*LX);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);const sc=sun.shadow.camera;sc.left=-9;sc.right=9;sc.top=9;sc.bottom=-9;sc.near=1;sc.far=40;sun.shadow.bias=-.0004;sun.shadow.normalBias=.02;scene.add(sun);scene.add(sun.target);
-    const fill=new T.DirectionalLight('#FFF8EE',.35*LX);fill.position.set(2,4,8);scene.add(fill);
-    // ---------- helpers ----------
-    const C=(a,b,t)=>new T.Color(a).lerp(new T.Color(b),t);const V=(a,b,t)=>new T.Vector3().lerpVectors(a,b,t);
-    const tri=(a,b,c,t)=>t<.5?C(a,b,t*2):C(b,c,(t-.5)*2);const triN=(a,b,c,t)=>t<.5?a+(b-a)*t*2:b+(c-b)*(t-.5)*2;
-    const K=[{p:new T.Vector3(-W*.24,Math.max(W,D)*1.75,.01),l:new T.Vector3(-W*.24,0,0),u:new T.Vector3(0,0,-1)},{p:new T.Vector3(W*.8,W*.9,D*1.55),l:new T.Vector3(-W*.16,.4,-.4),u:new T.Vector3(0,1,0)},{p:new T.Vector3(0,1.5,D/2+3.4),l:new T.Vector3(0,1.15,-D/2),u:new T.Vector3(0,1,0)},{p:new T.Vector3(.9,1.42,D/2+1.6),l:new T.Vector3(-.25,1.1,-D/2),u:new T.Vector3(0,1,0)}];
-    const mouse={x:0,y:0,nx:-9,ny:-9,in:false};const ray=new T.Raycaster();const ndc=new T.Vector2();const floorPlane=new T.Plane(new T.Vector3(0,1,0),0);
-    let P=0,todT=0,hover=null,dirty=true,running=true,lastChap=-1,lastTod='',lastNight=null,overrideT=null;
-    // labels (dimensions + footprints)
-    const labels=[{v:new T.Vector3(0,.02,D/2+.45),t:`${W.toFixed(1)} m`},{v:new T.Vector3(W/2+.6,.02,0),t:`${D.toFixed(1)} m`},...cfg.items.map(it=>{const p=byId(it.id);return {v:new T.Vector3(it.x,.02,it.z),t:`${p.name} · ${cmW(it.id)} cm`,cog:1}})];
-    const labEl=labRef.current;labEl.innerHTML=labels.map(l=>`<span class="rs-lab${l.cog?' cog':''}">${l.t}</span>`).join('');const labNodes=[...labEl.children];
-    const resize=()=>{const r=stage.getBoundingClientRect();renderer.setSize(r.width,r.height,false);cam.aspect=r.width/r.height;cam.fov=r.width/r.height<.8?52:36;cam.updateProjectionMatrix();dirty=true};resize();
-    const ro=new ResizeObserver(resize);ro.observe(stage);
-    const onScroll=()=>{overrideT=null;const sec=secRef.current;if(!sec)return;const r=sec.getBoundingClientRect();const total=Math.max(1,sec.offsetHeight-stage.offsetHeight);P=clamp01(-r.top/total);dirty=true;setScrolled(P>.01)};
-    onScroll();addEventListener('scroll',onScroll,{passive:true});
-    const io=new IntersectionObserver(([e])=>{running=e.isIntersecting;if(running)loop()},{threshold:0});io.observe(stage);
-    const onMove=e=>{const r=stage.getBoundingClientRect();mouse.x=(e.clientX-r.left)/r.width*2-1;mouse.y=-((e.clientY-r.top)/r.height*2-1);mouse.px=e.clientX-r.left;mouse.py=e.clientY-r.top;mouse.in=true;dirty=true};
-    const onLeave=()=>{mouse.in=false;dirty=true};
-    const onClick=e=>{if(hover){const r=stage.getBoundingClientRect();const v=hover.mesh.position.clone();v.y+=hover.mesh.userData.h/2;v.project(cam);setPick({id:hover.p.id,x:(v.x+1)/2*100,y:(1-v.y)/2*100,el:null})}else setPick(null)};
-    stage.addEventListener('pointermove',onMove);stage.addEventListener('pointerleave',onLeave);stage.addEventListener('click',onClick);
-    api.current={setT:t=>{overrideT=t;dirty=true},clearT:()=>{overrideT=null}};
-    const tmp=new T.Vector3();
-    function frame(){
-      const s1=seg(P,0,.12),s2=seg(P,.12,.28),s3=seg(P,.28,.44),s4=clamp01((P-.36)/.16),s5=seg(P,.52,.66),s6=clamp01((P-.66)/.34);
-      const t=overrideT!=null?overrideT:s6;todT=t;
-      // camera path
-      let a,b,k;if(P<.28){a=K[0];b=K[1];k=s2}else if(P<.44){a=K[1];b=K[2];k=s3}else{a=K[2];b=K[3];k=ease(clamp01((P-.44)/.56))}
-      const pos=V(a.p,b.p,k),look=V(a.l,b.l,k);const up=V(a.u,b.u,P<.28?Math.min(1,k*1.6):1).normalize();
-      const par=P>.4?1:0;pos.x+=mouse.in?mouse.x*.25*par:0;pos.y+=mouse.in?mouse.y*.12*par:0;
-      cam.position.copy(pos);cam.up.copy(up);cam.lookAt(look);
-      // plan
-      planLines.geometry.setDrawRange(0,Math.floor(pts.length*Math.min(1,s1*1.25)));ink.opacity=.85*(1-s3);
-      footLines.geometry.setDrawRange(0,Math.floor(fp.length*clamp01((s1-.35)/.65)));fpMat.opacity=1-clamp01((P-.4)/.08);
-      grid.material.opacity=.08*(1-s3);
-      walls.scale.y=Math.max(.002,s2);walls.visible=s2>.001;propsG.scale.y=Math.max(.002,clamp01((s2-.4)/.6));propsG.visible=s2>.4;
-      ceil.material.opacity=clamp01((P-.42)/.06);ceil.visible=P>.42;
-      // pieces drop in
-      pieces.forEach(({mesh,shadow,p},i)=>{const u=mesh.userData;const st=clamp01((s4-i*.12)/.5);const e=1-Math.pow(1-st,3);
-        const lift=(hover&&hover.mesh===mesh)?.06:0;mesh.position.y=u.restY+(1-e)*(u.it.hang?-1.2:2.4)+lift;mesh.visible=st>0;mesh.material.opacity=1;
-        mesh.rotation.y=Math.atan2(cam.position.x-mesh.position.x,cam.position.z-mesh.position.z)*.85;
-        mesh.material.emissive=mesh.material.emissive||new T.Color(0);mesh.material.emissive.setScalar(hover&&hover.mesh===mesh?.07:0);
-        if(shadow)shadow.material.opacity=.7*e*(1-lift*6);
-        if(u.cord){const top=H,bot=mesh.position.y+u.h/2;u.cord.visible=st>0&&P>.4;u.cord.scale.y=Math.max(.01,(top-bot)/.05);u.cord.position.set(mesh.position.x,(top+bot)/2,mesh.position.z)}});
-      // finish
-      floorFin.material.opacity=s5;wallFins.forEach((m,i)=>m.material.opacity=clamp01(s5*1.3-i*.15));rug.material.opacity=s5;
-      lerpMats.forEach(([m,c,em])=>m.color.copy(CLAY).lerp(c,s5));
-      // light / time of day
-      const dayK=s5>0?t:0;
-      sun.color.copy(tri('#FFF4E5','#FFB46B','#33406A',dayK));sun.intensity=LX*(triN(2.3,2.1,0,dayK));
-      sun.position.copy(dayK<.5?V(new T.Vector3(6,7.5,-9),new T.Vector3(-7.5,2.4,-7),dayK*2):new T.Vector3(-7.5,2.4-dayK*2,-7));
-      hemi.color.copy(tri('#DDE7F0','#F4CFA2','#1C2335',dayK));hemi.groundColor.copy(tri('#B8A58C','#A47E5A','#1A1410',dayK));hemi.intensity=LX*(triN(.6,.5,.07,dayK));fill.intensity=LX*(triN(.35,.3,0,dayK));
-      sky.material.color.copy(tri('#CFE0EA','#F0A866','#070B16',dayK));
-      const bg=tri('#F1ECE4','#EADCC6','#120E0B',dayK);renderer.setClearColor(bg);ground.material.color.copy(bg).lerp(new T.Color('#000'),.04);
-      const lampK=clamp01((dayK-.55)/.3);lamps.forEach(l=>{const m=l.mesh,u=m.userData;const gx=m.position.x+(l.g[0]/100-.5)*u.w,gy=m.position.y+(.5-l.g[1]/100)*u.h;l.light.position.set(gx,gy-.05,m.position.z+.05);l.light.intensity=LX*(lampK*1.5*(m.visible?1:0));l.spr.position.set(gx,gy,m.position.z+.06);l.spr.material.opacity=lampK*.9*(m.visible?1:0)});
-      glowMats.forEach(g=>g.emissiveIntensity=.3+lampK*2.4);
-      renderer.toneMappingExposure=triN(1.05,1.08,.92,dayK);if(stage)stage.style.setProperty('--vig',(clamp01((dayK-.55)/.4)*.75).toFixed(2));
-      // hover + crosshair coords
-      hover=null;if(mouse.in){ndc.set(mouse.x,mouse.y);ray.setFromCamera(ndc,cam);const hits=ray.intersectObjects(pieces.map(p=>p.mesh).filter(m=>m.visible));if(hits.length&&P>.4){hover=pieces.find(p=>p.mesh===hits[0].object)}
-        const hit=ray.ray.intersectPlane(floorPlane,tmp);if(coordRef.current)coordRef.current.textContent=hit&&Math.abs(tmp.x)<W/2+1&&Math.abs(tmp.z)<D/2+1?`X ${tmp.x>=0?'+':''}${tmp.x.toFixed(2)} m · Z ${tmp.z>=0?'+':''}${tmp.z.toFixed(2)} m`:`X —  · Z —`;
-        if(xhRef.current){xhRef.current.style.transform=`translate(${mouse.px}px,${mouse.py}px)`;xhRef.current.style.opacity=P<.5?1:.35}}
-      stage.style.cursor=hover?'pointer':'crosshair';
-      if(tipRef.current){if(hover){tipRef.current.style.opacity=1;tipRef.current.style.transform=`translate(${mouse.px+16}px,${mouse.py+16}px)`;tipRef.current.textContent=hover.p.name+' · tap to view'}else tipRef.current.style.opacity=0}
-      // labels
-      const lo=clamp01(1-Math.abs(P-.14)/.14)*(P<.3?1:0);labels.forEach((l,i)=>{const n=labNodes[i];tmp.copy(l.v).project(cam);n.style.transform=`translate(-50%,-50%) translate(${(tmp.x+1)/2*stage.clientWidth}px,${(1-tmp.y)/2*stage.clientHeight}px)`;n.style.opacity=(l.cog?clamp01((s1-.5)/.5):s1)*lo});
-      renderer.render(scene,cam);
-      // react state (throttled)
-      const ch=P<.12?0:P<.3?1:P<.5?2:P<.66?3:4;if(ch!==lastChap){lastChap=ch;setChap(ch)}
-      const mins=Math.round((7.5*60+dayK*15.5*60)/10)*10;const label=s5>0||overrideT!=null?`${String(Math.floor(mins/60)%24).padStart(2,'0')}:${String(mins%60).padStart(2,'0')}`:'';if(label!==lastTod){lastTod=label;setTod(label)}
-      const nn=dayK>.72||(cfg.dark&&P>.45);if(nn!==lastNight){lastNight=nn;setNight(nn);setHeroInk(nn?'#F4EADC':'#2B211A',nn?'#1C1510':'#FBF8F2')}
-    }
-    let raf=0;function loop(){cancelAnimationFrame(raf);const tick=()=>{if(!running)return;if(dirty||mouse.in||(P>.36&&P<.56)){frame();dirty=false}raf=requestAnimationFrame(tick)};tick()}
-    loop();
-    return()=>{running=false;cancelAnimationFrame(raf);removeEventListener('scroll',onScroll);ro.disconnect();io.disconnect();stage.removeEventListener('pointermove',onMove);stage.removeEventListener('pointerleave',onLeave);stage.removeEventListener('click',onClick);scene.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}});renderer.dispose()};
-  },[ctx.space,three,threeFailed]);
-  useEffect(()=>setPick(null),[ctx.space]);
-  const goChap=i=>{const sec=secRef.current,st=stageRef.current;const top=sec.getBoundingClientRect().top+scrollY;const total=sec.offsetHeight-st.offsetHeight;scrollTo({top:top+total*[.06,.25,.47,.62,.8][i],behavior:'smooth'})};
-  const pickSpace=k=>{ctx.setSpace(k);const sec=secRef.current;if(sec&&sec.getBoundingClientRect().top<0)scrollTo({top:sec.getBoundingClientRect().top+scrollY,behavior:'smooth'})};
-  const C3=CHAPTERS[chap];const P0=pick&&byId(pick.id);const ids=[...new Set(cfg.items.map(i=>i.id))];
-  return html`<section className="rh rs" ref=${secRef} style=${{height:'calc(6 * var(--app-h, 100svh))'}}>
-    <div className=${'rs-stage'+(night?' night':'')} ref=${stageRef}>
-      <canvas ref=${cvRef} className="rs-cv" aria-label=${'3D study of a '+sp.label.toLowerCase()+' furnished with Louie Mae pieces'}></canvas>
-      ${!ok&&html`<div className="rs-fallback">3D needs WebGL, which isn't available in this browser.</div>`}
-      <div className="rs-scrim" aria-hidden="true"></div><div className="rs-vig" aria-hidden="true"></div><div className="rs-labels" ref=${labRef} aria-hidden="true"></div>
-      <div className="rs-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-      <div className="rs-xh" ref=${xhRef} aria-hidden="true"><span></span><span></span></div>
-      <div className="rs-tip" ref=${tipRef} aria-hidden="true"></div>
-      <div className="rs-copy" onClick=${e=>e.stopPropagation()}>
-        <span className="rs-eye">Space study · ${sp.label} · ${String(chap+1).padStart(2,'0')} ${C3[0]}</span>
-        <h1 key=${chap+ctx.space}>${C3[1]}</h1>
-        <p key=${'p'+chap+ctx.space}>${C3[2]}</p>
-        ${chap>=2&&html`<div className="rh-cta" style=${{marginTop:18}}><button className="rh-pill solid" onClick=${()=>ctx.toStudio(ids,sp.label+' study')}>Build this room ${I('arrow',{width:14})}</button><button className="rh-pill" onClick=${()=>{ids.forEach(id=>ctx.addToTray(id,1,null,true));ctx.toast(ids.length+' pieces added to '+ctx.activeProject.name,{label:'Open tray',fn:()=>ctx.setTray(true)})}}>Add all ${ids.length} pieces</button></div>`}
-      </div>
-      <ol className="rs-rail" onClick=${e=>e.stopPropagation()}>${CHAPTERS.map((c,i)=>html`<li key=${i}><button className=${i===chap?'on':i<chap?'done':''} onClick=${()=>goChap(i)}><span>${String(i+1).padStart(2,'0')}</span><b>${c[0]}</b></button></li>`)}</ol>
-      <nav className=${'rh-index rs-index'+(chap>=2?' compact':'')} aria-label="Choose your space" onClick=${e=>e.stopPropagation()}>${SPACE_KEYS.map(k=>html`<button key=${k} className=${k===ctx.space?'on':''} aria-pressed=${k===ctx.space} onClick=${()=>pickSpace(k)}>${SPACES[k].label}<sup>${STUDY[k].W}×${STUDY[k].D} m</sup></button>`)}</nav>
-      <div className="rs-meta" onClick=${e=>e.stopPropagation()}>
-        <span className="rs-coord" ref=${coordRef}>X — · Z —</span>
-        <span>${cfg.W.toFixed(1)} × ${cfg.D.toFixed(1)} × ${cfg.H.toFixed(1)} m · ${cfg.items.reduce((s,i)=>s+byId(i.id).seats,0)} seats</span>
-        ${tod&&html`<span className="rs-tod">${tod}<input type="range" min="0" max="1" step=".01" aria-label="Time of day" onInput=${e=>api.current.setT&&api.current.setT(+e.target.value)} onPointerUp=${()=>{}} /></span>`}
-      </div>
-      <div className=${'rh-hint'+(scrolled?' gone':'')}><span>Scroll to build the room</span><i></i></div>
-      ${P0&&html`<div className="rh-card" style=${{left:`clamp(160px, ${pick.x}%, calc(100% - 160px))`,top:`max(250px, ${pick.y}%)`}} onClick=${e=>e.stopPropagation()} role="dialog" aria-label=${P0.name}>
-        <button className="rh-x" aria-label="Close" onClick=${()=>setPick(null)}>${I('x',{width:14})}</button>
-        <span className="mono">${P0.sku} · ${MAT[P0.mat]} · ≈ ${cmW(P0.id)} cm</span><h3>${P0.name}</h3><p>${P0.line}</p>
-        <div className="rh-price"><b>${ctx.mode==='trade'?fmt(tp(P0),true):fmt(P0.price,true)}</b>${ctx.mode==='trade'&&html`<s>${fmt(P0.price,true)}</s>`}</div>
-        <div className="rh-card-act"><button className="rh-btn solid sm" onClick=${()=>ctx.addToTray(P0.id,1,null)}>${I('plus',{width:15})} Add to tray</button><button className="rh-btn sm" onClick=${()=>ctx.openPin(P0.id)}>Details</button></div>
-      </div>`}
-    </div>
-  </section>`;
-}
-
+/* RoomStudy fallback extracted to RoomStudyFallback.ts (lazy-loaded only if a space has no film). */
 
 /* ================= HERO FILM: one continuous film per room, scrubbed by scroll ================= */
 // Each film is a single video: plan → clay model → empty room → furnished → night.
@@ -587,27 +326,31 @@ function FilmStudy({ctx,fk,setFk}){
     if(document.readyState==='complete')later();else addEventListener('load',later,{once:true});
     return()=>{removeEventListener('load',later);(window.cancelIdleCallback||clearTimeout)(idle)}},[fk]);
   useEffect(()=>{const ro=new ResizeObserver(([e])=>setBox({w:e.contentRect.width,h:e.contentRect.height}));ro.observe(stageRef.current);return()=>ro.disconnect()},[]);
-  useEffect(()=>{let raf=0,run=true;
-    const tick=()=>{if(!run)return;const sec=secRef.current,st=stageRef.current,v=vidRef.current;
-      if(sec&&st){const r=sec.getBoundingClientRect();const total=Math.max(1,sec.offsetHeight-st.offsetHeight);const P=Math.min(1,Math.max(0,-r.top/total));
-        const target=P*(TL.total-0.05);
-        // critically damped follow: smooth on wheels and trackpads, no overshoot
-        cur.current+=(target-cur.current)*0.16;if(Math.abs(target-cur.current)<0.004)cur.current=target;
-        if(v&&!v.seeking&&v.readyState>=1&&Math.abs(v.currentTime-cur.current)>1/48){try{v.currentTime=cur.current}catch(e){}}
-        const t=cur.current;let c=0;for(let i=0;i<TL.ch.length;i++)if(t>=TL.ch[i])c=i;
+  useEffect(()=>{const sec=secRef.current;if(!sec)return;
+    const progress=()=>{const st=stageRef.current;if(!st)return 0;const r=sec.getBoundingClientRect();const total=Math.max(1,sec.offsetHeight-st.offsetHeight);return Math.min(1,Math.max(0,-r.top/total))};
+    return startFilmScrollLoop({
+      section:sec,
+      video:vidRef.current,
+      getTarget:()=>progress()*(TL.total-0.05),
+      onFrame:t=>{
+        cur.current=t;
+        const v=vidRef.current;
+        if(v&&!v.seeking&&v.readyState>=1&&Math.abs(v.currentTime-t)>1/48){try{v.currentTime=t}catch(e){}}
+        let c=0;for(let i=0;i<TL.ch.length;i++)if(t>=TL.ch[i])c=i;
         const h=TL.hot.findIndex(([a,b])=>t>=a-0.02&&t<=b+0.05);
         const dk=F.darkRoom?t>=TL.ch[2]:t>=TL.dark;
         const L=last.current;
         if(c!==L.ch){L.ch=c;setChi(c)}
         if(h!==L.hot){L.hot=h;setHot(h);if(h<0)setPick(null)}
         if(dk!==L.dark){L.dark=dk;setDark(dk);setHeroInk(dk?'#F4EADC':'#211912',dk?'#1A130E':'#FBF8F2')}
-        if(P>0.004&&!started)setStarted(true)}
-      raf=requestAnimationFrame(tick)};
-    tick();return()=>{run=false;cancelAnimationFrame(raf)}},[fk]);
+        if(progress()>0.004)setStarted(true);
+      },
+    })},[fk]);
   const ch=F.ch[chi];
   const mw=Math.max(box.w,box.h*FILM_AR),mh=mw/FILM_AR;const ox=(box.w-mw)/2,oy=(box.h-mh)/2;
-  const goChap=i=>{const sec=secRef.current,st=stageRef.current;const top=sec.getBoundingClientRect().top+scrollY;const total=sec.offsetHeight-st.offsetHeight;const t=i===3?TL.hot[0][0]+0.3:i===4?TL.hot[1][0]+0.3:TL.ch[i]+0.4;scrollTo({top:top+total*(t/TL.total),behavior:'smooth'})};
-  const toTop=()=>{const sec=secRef.current;if(sec&&sec.getBoundingClientRect().top<0)scrollTo({top:sec.getBoundingClientRect().top+scrollY,behavior:'smooth'})};
+  const scrollBehavior=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';
+  const goChap=i=>{const sec=secRef.current,st=stageRef.current;const top=sec.getBoundingClientRect().top+scrollY;const total=sec.offsetHeight-st.offsetHeight;const t=i===3?TL.hot[0][0]+0.3:i===4?TL.hot[1][0]+0.3:TL.ch[i]+0.4;scrollTo({top:top+total*(t/TL.total),behavior:scrollBehavior()})};
+  const toTop=()=>{const sec=secRef.current;if(sec&&sec.getBoundingClientRect().top<0)scrollTo({top:sec.getBoundingClientRect().top+scrollY,behavior:scrollBehavior()})};
   const P0=pick&&byId(pick.id);const ids=[...new Set(F.hot.map(h=>h.id))];
   return html`<section className="rh hf" ref=${secRef} style=${{height:`calc(${D?(1+TL.total/3.5).toFixed(2):7.5} * var(--app-h, 100svh))`}} aria-label=${F.name+' film'}>
     <div className=${'hf-stage'+(dark?' night':'')} ref=${stageRef} onClick=${()=>setPick(null)}>
@@ -1010,7 +753,7 @@ function Footer({ctx}){
 
 /* ================= DISCOVER / SEARCH ================= */
 function Discover({ctx}){
-  return html`<${DiscoverCatalog} serverViewerKey=${ctx.serverDiscovery?(ctx.me?.email||'anonymous'):undefined} products=${PRODUCTS} pricing=${ctx.mode} query=${ctx.query} imageQuery=${ctx.imgQ} types=${TYPE} materials=${MAT} trends=${TRENDS.map(t=>({id:t.id,name:t.name,image:byId(t.img).img}))} matchQuery=${matchPrompt} onQuery=${ctx.setQuery} onClearImage=${()=>ctx.setImgQ(null)} onImage=${ctx.imageSearch} onTrend=${id=>{ctx.setTrend(id);ctx.go('trend')}} onSourcing=${()=>ctx.go('sourcing')} renderProducts=${(items,searching)=>html`<${Wall} items=${items} ctx=${ctx} verified=${Boolean(ctx.serverDiscovery)} density="normal" mixBoards=${searching?null:COMMUNITY}/>`}/>`;
+  return html`<${DiscoverCatalog} serverViewerKey=${ctx.serverDiscovery?(ctx.me?.email||'anonymous'):undefined} products=${PRODUCTS} pricing=${ctx.mode} query=${ctx.query} imageQuery=${ctx.imgQ} imageSearching=${ctx.imgSearching} types=${TYPE} materials=${MAT} trends=${TRENDS.map(t=>({id:t.id,name:t.name,image:byId(t.img).img}))} matchQuery=${matchPrompt} onQuery=${ctx.setQuery} onClearImage=${()=>ctx.setImgQ(null)} onImage=${ctx.imageSearch} onTrend=${id=>{ctx.setTrend(id);ctx.go('trend')}} onSourcing=${()=>ctx.go('sourcing')} renderProducts=${(items,searching)=>html`<${Wall} items=${items} ctx=${ctx} verified=${Boolean(ctx.serverDiscovery)} density="normal" mixBoards=${searching?null:COMMUNITY}/>`}/>`;
 }
 
 function Trend({ctx}){
@@ -1605,48 +1348,12 @@ function Tray({ctx,open=true}){
   </section><//>`;
 }
 
-const {hasCutout,cutoutAspect:cutAR,elementAspect:elAR,lockedWidth:lockW,width:wOf}=studioGeometry(BY_ID);
-
-const nameOf=e=>e.kind==='img'?byId(e.pid).name:e.kind==='inspo'?'Inspo · '+e.title:e.kind==='text'?e.text:'Swatch';
-
 // A saved board of pins has no layout of its own; exports lay its pieces out as cutouts in a grid.
 const pinsDoc=(title,pids)=>({id:'pins',title,page:'portrait',shape:'rect',edge:'none',mode:'collage',bg:{color:'#EFE6D8'},els:[...pids.slice(0,6).map((pid,i)=>mkImg(pid,i,'collage',LAYOUTS[1],'cutout')),mkText(title,6,88,5.2)]});
 
 async function uploadBlob(getUrl,blob){const url=await getUrl();const r=await fetch(url,{method:'POST',headers:{'Content-Type':blob.type||'application/octet-stream'},body:blob});if(!r.ok)throw new Error('The file did not upload. Try again.');return (await r.json()).storageId}
 
-// A board someone shared by link: the board on top, then every piece with live prices.
-function SharedBoard({ctx,slug}){
-  const b=useQuery(api.holmSync.sharedBoard,{slug});const opened=useMutation(api.holmSync.boardOpened);const seen=useRef(false);
-  const identities=(b?.items||b?.productIds?.map(productId=>({productId,qty:1}))||[]).map(i=>({pid:holmLegacyId(i.productId),lid:i.productId,vid:i.variantId||undefined,qty:i.qty||1}));
-  const savedCatalog=useProjectCatalog([...identities,...(b?.doc?.els||[]).filter(e=>e.kind==='img')],BY_ID);
-  const resolved=resolveProjectItems(identities,savedCatalog.products);
-  const channel=new URLSearchParams(location.search).get('c')||'link';
-  useEffect(()=>{if(!b||seen.current)return;seen.current=true;if(b.refCode)rememberRef(b.refCode,channel);opened({slug,channel,visitorId:visitorId()}).catch(()=>{})},[b]);
-  if(b===undefined)return html`<main className="wrap"><p className="help" style=${{padding:'80px 0'}}>Opening the board…</p></main>`;
-  if(!b)return html`<main className="wrap"><div className="empty" style=${{padding:'80px 0'}}><h3>This board link isn't complete</h3><p>Ask for the link again.</p><button className="btn btn-line" onClick=${()=>ctx.go('home')}>Visit House of Louie Mae</button></div></main>`;
-  const shop=b.mode==='shop';const trade=ctx.mode==='trade';
-  const lines=resolved.resolved.map(row=>({...row,requestedQty:row.qty,qty:editorOrderQuantity(row.qty,row.p)}));
-  const buyable=lines.filter(l=>!l.p.oos);const total=buyable.reduce((s,l)=>s+pr(l.p,ctx.mode)*l.qty,0);
-  const similar=p=>PRODUCTS.find(x=>x.type===p.type&&x.id!==p.id&&!x.oos);
-  const addAll=()=>{buyable.forEach(l=>ctx.addToTray(l.p.id,l.qty,null,true,l.p));ctx.toast(`${buyable.reduce((s,l)=>s+l.qty,0)} pieces added to ${ctx.activeProject.name}`,{label:'Open tray',fn:()=>ctx.setTray(true)})};
-  return html`<main className="wrap bundle" style=${{paddingBottom:60}}>
-    <div className="bundle-head">
-      <div className="bundle-board">${b.coverUrl?html`<img src=${b.coverUrl} alt=${b.title}/>`:b.doc?html`<${BoardPreview} els=${b.doc.els||[]} bg=${b.doc.bg||{color:'#EFE6D8'}} page=${b.doc.page} shape=${b.doc.shape} poly=${b.doc.poly} products=${savedCatalog.products}/>`:null}</div>
-      <div className="bundle-sum"><span className="eyebrow">Shared by ${b.by}</span><h1>${b.title}</h1><p className="mute">${identities.length} piece${identities.length===1?'':'s'}</p>
-        ${shop&&html`<div className="sumrow total"><span>${trade?'Trade':'Retail'} total</span><span className="num">${resolved.missing.length?'Checking saved items':fmt(total)}</span></div>
-          <button className="btn btn-ink btn-lg" disabled=${!buyable.length||!!resolved.missing.length} onClick=${addAll}>${I('tray',{width:17})} ${trade?'Add to project':'Add all to cart'}</button>
-          <p className="help">Prices are live. Delivery and tax are confirmed with your quote.</p>`}</div>
-    </div>
-    ${resolved.missing.map(item=>html`<p key=${projectItemKey(item)} role="status">${projectResolutionMessage(item,savedCatalog.states)}</p>`)}
-    <div className="bundle-list">${lines.map(({p,qty,requestedQty})=>{const alt=p.oos&&similar(p);return html`<article key=${projectItemKey({pid:p.id,lid:p.lid,vid:p.vid})} className=${'bundle-row'+(p.oos?' oos':'')}>
-      <button className="bundle-th" onClick=${()=>ctx.openPin(p.id,{pid:p.id,lid:p.lid,vid:p.vid})} aria-label=${'View '+p.name}><img src=${p.cutout||p.img} alt="" loading="lazy"/></button>
-      <div className="bundle-t"><b>${p.name}</b><span>${p.line}${qty!==requestedQty?` · ${requestedQty} planned; supplier minimum/increment requires ${qty}`:""}</span>${dimsText(p)&&html`<small className="mute">${dimsText(p)}</small>`}
-        ${p.oos&&html`<small className="bundle-oos">Sold out${alt?html` · try <button className="lnk" onClick=${()=>ctx.openPin(alt.id)}>${alt.name}</button>`:''}</small>`}</div>
-      ${shop&&html`<span className="mono">× ${qty}</span><span className="num bundle-p">${fmt(pr(p,ctx.mode)*qty)}</span>
-        <button className="ib" disabled=${p.oos} aria-label=${'Add '+p.name} onClick=${e=>ctx.addToTray(p.id,qty,e.currentTarget.closest('.bundle-row').querySelector('img'),false,p)}>${I('plus',{width:16})}</button>`}
-    </article>`})}</div>
-  </main>`;
-}
+/* SharedBoard extracted to SharedBoard.tsx (deferred route #b/:slug). */
 
 
 /* ================= MY INSPO ================= */
@@ -1707,10 +1414,6 @@ function InspoDetail({ctx,x,onClose}){
   </div></div><//>`;
 }
 
-const { widthCm:plCm, dimensions:plDims, ready:plReady, extents:plExt, clamp:plClamp, collides:plHit, place:plPlace, reflow:plReflow }=plannerGeometry(BY_ID);
-
-
-
 /* ================= BOARDS ================= */
 /** Manage local board drafts and open board creation in a named, focus-contained dialog. */
 function Boards({ctx}){
@@ -1729,7 +1432,7 @@ function Boards({ctx}){
     ${tab==='boards'&&html`<div className="boards">
       ${bs.map(b=>html`<button key=${b.id} className="bcard" onClick=${()=>{ctx.setBoard(b.id);ctx.go('board')}}>
         <div className="cov">${[0,1,2].map(i=>html`<div key=${i} style=${{backgroundImage:b.pins[i]&&productFor(b.pins[i])?`url(${productFor(b.pins[i]).img})`:'none'}}></div>`)}</div>
-        <h2>${b.title}</h2><p>${b.pins.length} pins${b.sections.length?` · ${b.sections.length} sections`:''}${b.secret?' · Secret':''}${b.collab?` · ${b.collab} collaborator${b.collab>1?'s':''}`:''}</p></button>`)}
+        <h2>${b.title}</h2><p>${b.pins.length} pins${b.sections.length?` · ${b.sections.length} section${b.sections.length===1?"":"s"}`:''}${b.secret?' · Secret':''}${b.collab?` · ${b.collab} collaborator${b.collab>1?'s':''}`:''}</p></button>`)}
       <button className="newboard" onClick=${()=>setMk(true)}><span>${I('plus',{width:22})}<br/>New board</span></button>
     </div>`}
     ${reviewCount>0&&html`<p role="status">${savedCatalog.pending?'Checking saved products…':savedCatalog.failed?'Some saved products could not be checked. Reload to try again.':'Some saved products need review.'} Your boards and collages are preserved.</p>`}
@@ -1757,7 +1460,7 @@ function BoardDetail({ctx}){
   const unavailable=b.pins.some(identity=>!productFor(identity).lid);
   return html`<main className="wrap">
     <div className="ph-head" style=${{alignItems:'flex-start'}}><div><button className="btn btn-line btn-sm" onClick=${()=>ctx.go('boards')}>${I('back',{width:15})} Boards</button>
-      <h1 style=${{marginTop:18}}>${b.title}</h1><p className="mute" style=${{marginTop:8}}>${b.pins.length} pins · ${b.sections.length} sections${b.secret?' · Secret board':''}</p></div>
+      <h1 style=${{marginTop:18}}>${b.title}</h1><p className="mute" style=${{marginTop:8}}>${b.pins.length} pins · ${b.sections.length} section${b.sections.length===1?"":"s"}${b.secret?' · Secret board':''}</p></div>
       <div className="row" style=${{flexWrap:'wrap'}}><button className="btn btn-line" onClick=${()=>ctx.toStudio(b.pins.slice(0,6).map(x=>({pid:x.pid,lid:x.lid,vid:x.vid})),b.title)}>${I('brush',{width:16})} Open in Studio</button><button className="btn btn-line manage-trigger" onClick=${()=>setEdit(true)}>Edit board</button><button className="btn btn-cog" onClick=${()=>setShare(true)}>${I('share',{width:16})} Share</button></div></div>
     ${[...savedCatalog.states.values()].some(row=>row.status!=='resolved')&&html`<div role="status" className="note">${savedCatalog.pending?'Checking saved products.':savedCatalog.preparing?'Saved products need verification.':savedCatalog.failed?'Saved products could not be checked. Reload to try again.':'Some saved products are unavailable or have conflicting identities.'} Your pins are preserved; unavailable pieces cannot be added to a project.</div>`}
     <div className="row" style=${{justifyContent:'space-between',flexWrap:'wrap',borderBottom:'1px solid var(--line)'}}>
@@ -1805,220 +1508,13 @@ function Profile({ctx}){
   </main>`;
 }
 
-/* ================= PARTNER HUB ================= */
-// The trade pass in the Hub: rendered from the account's business name, issued automatically on approval.
-function TradePass({name,since}){
-  const ref=useRef();
-  const tilt=e=>{const el=ref.current;if(!el)return;const r=el.getBoundingClientRect();el.style.setProperty('--tx',((e.clientX-r.left)/r.width*2-1).toFixed(3));el.style.setProperty('--ty',((e.clientY-r.top)/r.height*2-1).toFixed(3))};
-  const rest=()=>{const el=ref.current;if(el){el.style.setProperty('--tx',0);el.style.setProperty('--ty',0)}};
-  return html`<div className="tp-wrap" onPointerMove=${tilt} onPointerLeave=${rest}>
-    <div ref=${ref} className="tc-card tp-card" role="img" aria-label=${'Trade pass for '+name}>
-      <span className="tc-face tc-front"><span className="tc-sheen"></span><span className="tc-mark foil">HL</span><span className="tc-brand foil">House of Louie Mae</span><span className="tc-tier">Trade</span>
-        <span className="tc-name foil">${name}</span><span className="tc-meta"><span>Verified ${since}</span><span className="num">Approved pricing</span></span></span>
-    </div></div>`;
-}
+/* ================= PARTNER HUB & TERMS: extracted to PartnerHub.tsx & PartnerTerms.tsx ================= */
 
-// Partner program panel on the "Your quotes" page.
-const CHANNEL_NAMES=[['story','Instagram Story'],['pin','Pinterest'],['post','Social post'],['pdf','PDF'],['link','Link'],['share','Shared from a phone or email'],['qr','QR code']];
-
-function PartnerPanel({ctx}){
-  const ph=useQuery(api.holmPartners.hub,ctx.me.signedIn?{}:'skip');const join=useMutation(api.holmPartners.join);const w9Url=useMutation(api.holmPartners.w9UploadUrl);const submitW9=useMutation(api.holmPartners.submitW9);
-  const [agree,setAgree]=useState(false);const [busy,setBusy]=useState(false);const [ch,setCh]=useState('link');const bs=useQuery(api.holmPartners.boardStats,ctx.me.signedIn?{}:'skip');const [target,setTarget]=useState('home');const w9Ref=useRef();
-  if(!ctx.me.signedIn||ph===undefined)return null;
-  if(!ph)return html`<section className="panel" style=${{marginBottom:24,display:'grid',gap:12}}><h3>Partner program</h3>
-    <p className="help" style=${{margin:0}}>Share pieces and boards and earn commission on retail-priced orders placed through your links. ${partnerCopy().ratesLine}, rising with your sales. Trade-priced orders don't earn commission. You also earn ${partnerCopy().referralHeadline} in store ${partnerCopy().referralLine}.</p>
-    <label className="cq-check"><input type="checkbox" checked=${agree} onChange=${e=>setAgree(e.target.checked)}/><span>I agree to the <a href="#partner-terms" target="_blank" rel="noopener">partner terms</a>, and I'll label posts that include my link, for example "#ad" or "I earn a commission".</span></label>
-    <button className="btn btn-ink" style=${{justifySelf:'start'}} disabled=${!agree||busy} onClick=${async()=>{setBusy(true);try{await join({acceptTerms:true});ctx.toast('Welcome to the partner program')}catch(e){ctx.toast(errText(e))}finally{setBusy(false)}}}>Join the partner program</button></section>`;
-  const base=location.origin+'/trade';const hash=target==='home'?'':target.startsWith('p:')?'#p/'+target.slice(2):'#'+target;
-  const link=`${base}?ref=${ph.refCode}&ch=${ch}${hash}`;
-  const money=c=>fmt(c/100,true);
-  const status={signed_up:'Signed up',verified:'Verified, awaiting first order',credited:'Credit earned'};
-  return html`<section style=${{display:'grid',gap:18,marginBottom:24}}>
-    <div className="ph-head" style=${{margin:0}}><div><h2 style=${{fontSize:38}}>Partner Hub</h2><p className="mute">${partnerCopy(ph.tier).ratesLine}${ph.tierProgress?` · ${ph.tierProgress}`:''}</p><p className="help" style=${{margin:'4px 0 0'}}>Commission on each piece is capped at ${partnerCopy().profitCap} of our profit on it. ${partnerCopy().typesNote}</p></div></div>
-    <div className="kpis">${[['Link visits · 30 days',ph.clicks30],['Quote requests',ph.quotes],['Orders',ph.orders],['Pending',money(ph.pendingCents)],['Cleared, ready to pay',money(ph.clearedCents)],['Paid',money(ph.paidCents)]].map(([l,v])=>html`<div key=${l} className="kpi"><span className="mono mute">${l}</span><div className="v">${v}</div></div>`)}</div>
-    <div className="g2">
-      <div className="panel" style=${{display:'grid',gap:10,alignContent:'start'}}><h3>Your link</h3>
-        <div className="g2f" style=${{gap:8}}><select className="field" aria-label="Link to" value=${target} onChange=${e=>setTarget(e.target.value)}><option value="home">House of Louie Mae home</option><option value="discover">Discover</option><optgroup label="Pieces">${PRODUCTS.slice(0,60).map(p=>html`<option key=${p.id} value=${'p:'+p.id}>${p.name} ${p.line}</option>`)}</optgroup></select>
-          <select className="field" aria-label="Channel" value=${ch} onChange=${e=>setCh(e.target.value)}>${CHANNEL_NAMES.map(([k,l])=>html`<option key=${k} value=${k}>${l}</option>`)}</select></div>
-        <div className="linkbox"><code>${link}</code><button className="btn btn-ink btn-sm" onClick=${()=>copyText(link,ctx.toast)}>Copy</button></div>
-        <div className="kv"><span className="mono mute">Code</span><b style=${{fontWeight:500}}>${ph.refCode}</b><span className="mono mute">Window</span><span>${partnerCopy().attributionDays} days from a visit through your link</span><span className="mono mute">Clearing</span><span>${partnerCopy().clearingDays} days after payment</span><span className="mono mute">Tax form</span><span>${ph.w9Status==='approved'?'W-9 approved':ph.w9Status==='pending'?'W-9 in review':html`<button className="lnk" onClick=${()=>w9Ref.current.click()}>Upload your W-9</button>`}</span></div>
-        <input ref=${w9Ref} type="file" accept=".pdf,image/*" hidden onChange=${async e=>{const x=e.target.files[0];if(!x)return;try{const id=await uploadBlob(w9Url,x);await submitW9({fileId:id});ctx.toast('W-9 received')}catch(err){ctx.toast(errText(err))}}}/>
-        <p className="help" style=${{margin:0}}>Add "I earn a commission" or #ad when you post. Orders you place yourself don't earn commission; your trade account is always the better price.</p></div>
-      <div className="panel" style=${{display:'grid',gap:8,alignContent:'start'}}><h3>Referrals and credit</h3>
-        ${ph.referrals.length?ph.referrals.map((r,i)=>html`<div key=${i} className="sumrow" style=${{borderBottom:'1px solid var(--line)',padding:'8px 0'}}><span>${r.name}<br/><small className="mute">${status[r.status]}</small></span><span>${r.creditCents?money(r.creditCents):''}</span></div>`):html`<p className="help" style=${{margin:0}}>Businesses who sign up through your link appear here.</p>`}
-        <div className="sumrow total"><span>Store credit</span><span>${money(ph.creditCents)}</span></div>
-        <${CreditToggle} ctx=${ctx}/>
-        <${PayoutSetup} ctx=${ctx} ph=${ph}/>
-        ${ph.payouts.length>0&&html`<h3 style=${{marginTop:10}}>Payouts</h3>${ph.payouts.map((x,i)=>html`<div key=${i} className="sumrow"><span>${new Date(x.paidAt).toLocaleDateString()}<br/><small className="mute">${x.reference}</small></span><span>${money(x.amountCents)}</span></div>`)}`}
-      </div>
-    </div>
-    <div className="panel" style=${{display:'grid',gap:10}}><h3>Orders through your links</h3>
-      ${ph.commissions.length?html`<div className="pstats" role="table" aria-label="Orders through your links"><div className="pstats-r head" role="row"><span>Order</span><span>From</span><span>Order total</span><span>Commission</span><span>Status</span></div>
-        ${ph.commissions.map((c,i)=>html`<div key=${i} className="pstats-r" role="row"><span><b>${new Date(c.createdAt).toLocaleDateString()}</b><small className="mute">${c.lines.length?c.lines.map(l=>`${l.type==='decor'?'Décor':l.type[0].toUpperCase()+l.type.slice(1)} ${l.rateBps/100}%${l.capped?' (capped)':''}`).join(' · '):c.note||''}</small></span>
-          <span>${c.source==='storefront_order'?'louiemae.com':c.source==='adjustment'?'Adjustment':'House quote'}${c.channel?html`<small className="mute">${(CHANNEL_NAMES.find(x=>x[0]===c.channel)||[c.channel,c.channel])[1]}${c.board?' · board':''}</small>`:''}</span>
-          <span className="num">${c.baseCents?money(c.baseCents):''}</span><span className="num">${money(c.amountCents)}</span>
-          <span>${{pending:`Pending · clears ${new Date(c.clearsAt).toLocaleDateString()}`,cleared:'Cleared',paid:'Paid',void:'Void'}[c.status]}</span></div>`)}</div>`
-        :html`<p className="help" style=${{margin:0}}>Orders people place through your links show up here, with what you earned on each.</p>`}</div>
-    ${bs&&bs.length>0&&html`<div className="panel" style=${{display:'grid',gap:10}}><h3>Your shared boards</h3>
-      <div className="pstats" role="table" aria-label="Shared board stats"><div className="pstats-r head" role="row"><span>Board</span><span>Views</span><span>Visits by channel</span><span>Orders</span><span>Commission</span></div>
-        ${bs.map(x=>html`<div key=${x.slug} className="pstats-r" role="row"><span><b>${x.title}</b><small className="mute">${x.mode==='shop'?'Shoppable':'Presentation'} · <button className="lnk" onClick=${()=>copyText(bundleUrl(x.slug,'link'),ctx.toast)}>Copy link</button></small></span>
-          <span className="num">${x.views}</span><span>${Object.keys(x.byChannel).length?Object.entries(x.byChannel).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`${(CHANNEL_NAMES.find(c=>c[0]===k)||[k,k])[1]} ${n}`).join(' · '):html`<span className="mute">None yet</span>`}</span>
-          <span className="num">${x.orders}</span><span className="num">${money(x.commissionCents)}</span></div>`)}</div></div>`}
-    <p className="help" style=${{margin:0}}><a href="#partner-terms">Partner terms</a> · Share any louiemae.com page from the <a href="/#creators">Creator Hub</a>.</p>
-  </section>`;
-}
-
-/** Present trade account and quote states under a primary page heading. */
-export function Hub({ctx}){
-  const me=ctx.me;
-  const args=me.signedIn?{}:'skip';
-  const quotesQuery=useRecoverableQuery(api.holm.myQuoteRequests,args), clientQuery=useRecoverableQuery(api.holm.myClientQuotes,args), applicationQuery=useRecoverableQuery(api.holm.myApplication,args), flagsQuery=useRecoverableQuery(api.v2Admin.publicFlags,args);
-  const reads=[quotesQuery,clientQuery,applicationQuery,flagsQuery];
-  const quotes=quotesQuery.data||[],cqs=clientQuery.data||[],app=applicationQuery.data,v2=flagsQuery.data;
-  if(!me.signedIn)return html`<main className="wrap"><div className="empty" style=${{padding:'80px 0'}}><h1>Sign in to see your quotes</h1><p>Quote requests, client quote links and your trade pass live here.</p><button className="btn btn-ink" onClick=${()=>ctx.go('welcome')}>Sign in</button></div></main>`;
-  if(reads.some(q=>q.status==='unavailable'))return html`<main className="wrap"><h1>Trade Hub</h1><section role="alert"><p>Your quotes and membership details are temporarily unavailable. Your saved records are unchanged.</p><button className="btn btn-line" onClick=${()=>reads.forEach(q=>q.retry())}>Try Hub again</button></section></main>`;
-  if(reads.some(q=>q.status!=='ready'))return html`<main className="wrap" aria-busy="true"><h1>Trade Hub</h1><p role="status">Loading your quotes and membership…</p></main>`;
-  const status={requested:'Requested',quoted:'Quote ready',accepted:'Accepted',invoiced:'Invoiced',paid:'Paid',fulfilled:'Delivered',cancelled:'Cancelled'};
-  const cqStatus={sent:'Sent',viewed:'Viewed',approved:'Approved',changes_requested:'Changes requested'};
-  return html`<main className="wrap"><h1 className="sr">Trade Hub</h1>
-    ${me.verified?html`<section className="tp-row"><${TradePass} name=${me.businessName||me.displayName} since="trade"/><div className="tp-copy"><h2>Your trade pass</h2><p>Created automatically when your trade account was approved. Approved prices and eligible project savings are shown before ordering. Product eligibility, minimum prices and supplier restrictions apply.</p></div></section>`
-    :html`<section className="panel" style=${{margin:'40px 0 18px',display:'grid',gap:10}}><h2 style=${{fontSize:34}}>${app?.status==='pending'?'Your trade application is in review':app?.status==='needs_info'?'We need a little more information':'Trade pricing for businesses'}</h2><p className="mute">${app?.status==='pending'?`We're checking ${app.businessName}. Most applications are reviewed within one business day, and trade prices appear here as soon as you're approved.`:app?.status==='needs_info'?(app.reviewNote||'Check your email for what we need.'):'Verified trade accounts see approved prices on eligible pieces, qualifying project savings and client quotes.'}</p>${app?.status!=='pending'&&html`<button className="btn btn-ink" style=${{justifySelf:'start'}} onClick=${()=>ctx.go('trade')}>Apply for trade</button>`}</section>`}
-    <div className="g2" style=${{margin:'18px 0 60px'}}>
-      <div className="panel"><h3>Quote requests</h3>
-        ${quotes.length?html`<table className="t" style=${{marginTop:8}}><thead><tr><th>Reference</th><th>Project</th><th className="r">Subtotal</th><th>Status</th></tr></thead><tbody>${quotes.map(r=>html`<tr key=${r.reference}><td className="mono">${r.reference}</td><td>${r.projectName}</td><td className="r num">${fmt(r.subtotal/100)}</td><td>${r.invoiceUrl?html`<a href=${r.invoiceUrl} target="_blank" rel="noopener">${status[r.status]||r.status}</a>`:(status[r.status]||r.status)}</td></tr>`)}</tbody></table>`
-        :html`<p className="help">No quote requests yet. Fill a project in your tray and request a final quote.</p>`}</div>
-      <div className="panel"><h3>Client quotes</h3>
-        ${cqs.length?html`<div style=${{display:'grid',gap:2,marginTop:8}}>${cqs.map(q=>html`<div key=${q.slug} className="sumrow" style=${{borderBottom:'1px solid var(--line)',padding:'10px 0'}}><span>${q.title}<br/><small className="mute">${q.number} · ${q.clientName} · ${cqStatus[q.status]}${q.approval?` by ${q.approval.name}`:''}</small></span><span className="row" style=${{gap:6}}><button className="btn btn-line btn-sm" onClick=${()=>copyText(location.origin+'/trade#q/'+q.slug,ctx.toast)}>Copy link</button><button className="btn btn-line btn-sm" onClick=${()=>{location.hash='q/'+q.slug}}>Open</button></span></div>`)}</div>`
-        :html`<p className="help">${me.verified?'Create one from your tray: price a project, add your markup, send one link.':'Client quotes open with a verified trade account.'}</p>`}</div>
-    </div>
-    ${v2?.creatorEnrollment?html`<section style=${{display:'grid',gap:18,marginBottom:24}}><h2 style=${{fontSize:38}}>Referrals & earnings</h2><${ProgramHubV2} site="trade"/><${TeamPanel}/></section>`:html`<${PartnerPanel} ctx=${ctx}/>`}
-    <div style=${{height:40}}></div>
-  </main>`;
-}
-
-// Payouts: monthly on the 15th through Stripe once set up; by hand until automatic payouts are on.
-function PayoutSetup({ctx,ph}){
-  const start=useAction(api.holmConnect.startPayoutSetup);const refresh=useAction(api.holmConnect.refreshPayoutStatus);const [busy,setBusy]=useState(false);
-  const s=ph.payoutSetup;const min=fmt(ph.payoutMinCents/100,true);
-  useEffect(()=>{if(s.enabled&&s.connected&&!s.ready)refresh().catch(()=>{})},[s.enabled,s.connected,s.ready]);
-  const go=async()=>{setBusy(true);try{location.href=await start({returnTo:'trade'})}catch(e){ctx.toast(errText(e));setBusy(false)}};
-  return html`<div style=${{marginTop:12,display:'grid',gap:6}}><h3>Payouts</h3>
-    ${!s.enabled?html`<p className="help" style=${{margin:0}}>Commission is paid monthly once your cleared balance is ${min} or more. Until automatic payouts open, we pay by hand after your W-9 is approved.</p>`
-    :s.ready?html`<p className="help" style=${{margin:0}}>Payouts ready. Paid on the 15th to your bank through Stripe when your cleared balance is ${min} or more; smaller balances carry over.</p>`
-    :html`<p className="help" style=${{margin:0}}>${s.connected?(s.due?'Stripe needs a few more details before it can pay you.':'Finishing setup with Stripe.'):'Connect a bank account through Stripe to be paid automatically on the 15th. Stripe collects your tax details; we never see your bank information.'}</p>
-      <button className="btn btn-ink btn-sm" style=${{justifySelf:'start'}} disabled=${busy} onClick=${go}>${s.connected?'Continue with Stripe':'Set up payouts'}</button>`}</div>`;
-}
-
-// The store-credit setting: apply it to the next order automatically, or save it up.
-function CreditToggle({ctx}){
-  const c=useQuery(api.holmCredit.myCredit);const set=useMutation(api.holmCredit.setCreditAutoApply);
-  if(!c)return null;
-  return html`<label className="toggle" style=${{marginTop:6}}><span>${c.autoApply?'Apply to my next order':'Save it for later'}<br/><small className="mute">Credit comes off merchandise only, never delivery or tax, and is never paid out as cash.</small></span>
-    <input type="checkbox" className="sr" checked=${c.autoApply} onChange=${e=>set({on:e.target.checked}).catch(x=>ctx.toast(errText(x)))}/><span className=${'sw'+(c.autoApply?' on':'')}></span></label>`;
-}
-
-/* ================= PARTNER TERMS ================= */
-// Written from the program rules (lib/holmPartners), so the terms can't promise what the code doesn't do.
-export function PartnerTerms(){
-  // v2 (S37): once v2 enrollment is on and every policy the terms describe is approved, the terms
-  // are generated from that configuration; until then the current terms stay up.
-  const v2=useQuery(api.v2Admin.publicFlags);const v2t=useQuery(api.v2Admin.programTermsView,v2?.creatorEnrollment?{}:'skip');
-  if(v2?.creatorEnrollment&&v2t?.ready)return html`<main className="wrap" style=${{maxWidth:820,marginInline:'auto',paddingTop:48,paddingBottom:80}}>
-    <h1 style=${{fontSize:'clamp(40px,5vw,64px)'}}>Partner terms</h1>
-    <p className="mute" style=${{marginTop:10}}>Creator Program and House of Louie Mae Trade Program: shared retail-referral terms.</p>
-    ${v2t.sections.map(s=>html`<section key=${s.title} style=${{margin:'30px 0'}}><h2 style=${{fontSize:24}}>${s.title}</h2><ul style=${{margin:'8px 0 0',paddingLeft:20,display:'grid',gap:6}}>${s.items.map((t,i)=>html`<li key=${i}>${t}</li>`)}</ul></section>`)}
-  </main>`;
-  const rows=rateRows();
-  return html`<main className="wrap" style=${{maxWidth:820,marginInline:'auto',paddingTop:48,paddingBottom:80}}>
-    <h1 style=${{fontSize:'clamp(40px,5vw,64px)'}}>Partner terms</h1>
-    <p className="mute" style=${{marginTop:10}}>For creators and trade partners who share Louie Mae and House of Louie Mae through their own links.</p>
-    <table className="t" style=${{margin:'28px 0'}}><caption className="sr">Rates by tier and product type</caption><thead><tr><th>Tier · 12-month sales</th>${rows[0].rates.map(r=>html`<th key=${r.type} className="r">${r.label}</th>`)}</tr></thead>
-      <tbody>${rows.map(r=>html`<tr key=${r.tier}><td><b style=${{fontWeight:500}}>${r.name}</b> <span className="mute">${r.sales}</span></td>${r.rates.map(x=>html`<td key=${x.type} className="r num">${x.rate}</td>`)}</tr>`)}</tbody></table>
-    ${partnerTerms().map(s=>html`<section key=${s.title} style=${{margin:'30px 0'}}><h2 style=${{fontSize:24}}>${s.title}</h2><ul style=${{margin:'8px 0 0',paddingLeft:20,display:'grid',gap:6}}>${s.items.map((t,i)=>html`<li key=${i}>${t}</li>`)}</ul></section>`)}
-    <p className="help">Questions: <a href="mailto:withlove@louiemae.com">withlove@louiemae.com</a>.</p>
-  </main>`;
-}
-
-/* ================= SOURCING REQUESTS ================= */
-function Sourcing({ctx}){
-  const submit=useMutation(api.holmSourcing.submit);const uploadUrl=useMutation(api.holmSourcing.uploadUrl);const me=ctx.me;
-  const blank={type:'specific',title:'',link:'',cat:'Seating',material:'',w:'',d:'',h:'',qty:1,budget:'',date:'',project:ctx.activeProject?.name||'',notes:'',imgs:[]};
-  const [f,setF]=useState(blank);const [sent,setSent]=useState(null);const [busy,setBusy]=useState(false);const [err,setErr]=useState('');const set=(k,v)=>{setF({...f,[k]:v});setErr('')};const ok=f.title.trim().length>2&&f.qty>0;
-  const can=me.verified||me.partner||me.admin;
-  const send=async()=>{setBusy(true);setErr('');try{const imageIds=[];for(const src of f.imgs.slice(0,8))imageIds.push(await uploadBlob(uploadUrl,await dataUrlBlob(src)));
-      const n=await submit({type:f.type,title:f.title,link:f.link,category:f.cat,material:f.material,dims:[f.w&&`W ${f.w} cm`,f.d&&`D ${f.d} cm`,f.h&&`H ${f.h} cm`].filter(Boolean).join(' · '),quantity:+f.qty,targetCents:f.budget?Math.round(+f.budget*100):undefined,neededBy:f.date,project:f.project,notes:f.notes,imageIds});setSent(n)}
-    catch(e){setErr(errText(e))}finally{setBusy(false)}};
-  const intro=html`<div><h1 style=${{fontSize:'clamp(44px,5.6vw,76px)'}}>Can't find it? <em style=${{fontStyle:'italic',color:'var(--cognac)'}}>We'll source it.</em></h1>
-      <p className="mute" style=${{marginTop:18,maxWidth:'48ch',fontSize:16}}>Tell us the piece your project needs. Our team finds it through our suppliers and comes back with options, trade pricing and lead times.</p>
-      <ol className="tv-time" style=${{marginTop:26}}>${[['Request','Send a link, photo or spec'],['Sourcing','We search our supplier network, usually 2 to 5 business days'],['Options','You get options with pricing and lead times'],['Ordered','Choose an option and we place it in your project']].map(([t,d],i)=>html`<li key=${t} className=${i===0?'on':''}><i></i><b>${t}</b><span>${d}</span></li>`)}</ol>
-      <div className="note" style=${{marginTop:6}}>${I('pin',{width:18})}<span>Open to verified trade accounts and partners. Sourcing is free to request; you only pay if you order.</span></div></div>`;
-  if(!can)return html`<main className="wrap"><div className="apply">${intro}<div className="formcard" style=${{textAlign:'center',justifyItems:'center',padding:'48px 28px'}}><h2 style=${{fontSize:38}}>For trade accounts and partners</h2><p className="mute" style=${{maxWidth:'38ch'}}>${me.signedIn?'Apply for trade or join the partner program to request sourcing.':'Sign in, then apply for trade or join the partner program.'}</p><div className="row" style=${{flexWrap:'wrap',justifyContent:'center'}}><button className="btn btn-ink" onClick=${()=>me.signedIn?ctx.go('trade'):ctx.signInThen('sourcing')}>${me.signedIn?'Apply for trade':'Sign in'}</button>${me.signedIn&&html`<button className="btn btn-line" onClick=${()=>ctx.go('hub')}>Partner program</button>`}</div></div></div></main>`;
-  return html`<main className="wrap"><div className="apply">
-    ${intro}
-    ${sent?html`<div className="formcard" style=${{textAlign:'center',justifyItems:'center',padding:'48px 28px'}}><span className="pulse" style=${{background:'var(--ok)'}}>${I('check')}</span><h2 style=${{fontSize:42}}>Request received</h2><p className="mono">${sent}</p><p className="mute" style=${{maxWidth:'40ch'}}>We're on it. You'll get an email when options are ready, and they'll appear under "Your requests".</p><div className="row"><button className="btn btn-ink" onClick=${()=>{setSent(null);setF(blank)}}>Request another</button></div></div>`:
-    html`<form className="formcard" onSubmit=${e=>{e.preventDefault();if(ok&&!busy)send()}}>
-      <span className="pp-lbl">What do you need?</span>
-      <div className="types" style=${{gridTemplateColumns:'repeat(3,minmax(0,1fr))'}}>${[['specific','A specific product','You know the exact item'],['similar','Something similar','Like a photo or reference'],['custom','A custom spec','Size, material or finish']].map(([k,l,s])=>html`<button type="button" key=${k} className=${'typec'+(f.type===k?' on':'')} onClick=${()=>set('type',k)} aria-pressed=${f.type===k}><b>${l}</b><small>${s}</small></button>`)}</div>
-      <div><label className="lbl" htmlFor="sr-t">Product or description</label><input id="sr-t" className="field" value=${f.title} onInput=${e=>set('title',e.target.value)} placeholder="Cane-back counter stools in walnut"/></div>
-      <div className="g2f"><div><label className="lbl" htmlFor="sr-l">Link (optional)</label><input id="sr-l" className="field" value=${f.link} onInput=${e=>set('link',e.target.value)} placeholder="Product page or Pinterest pin"/></div>
-        <div><label className="lbl" htmlFor="sr-c">Category</label><select id="sr-c" className="field" value=${f.cat} onChange=${e=>set('cat',e.target.value)}>${['Seating','Tables','Lighting','Rugs & textiles','Storage','Outdoor','Decor','Other'].map(c=>html`<option key=${c}>${c}</option>`)}</select></div></div>
-      <div><span className="lbl">Photos or references</span><label className="drop" style=${{cursor:'pointer'}}>${I('upload',{width:22})}<span>${f.imgs.length?f.imgs.length+' image'+(f.imgs.length>1?'s':'')+' added':'Upload photos, screenshots or spec sheets'}</span><input type="file" accept="image/*" multiple hidden onChange=${async e=>{const out=[];for(const x of e.target.files){try{out.push((await fileToInspo(x)).src)}catch(err){}}set('imgs',[...f.imgs,...out].slice(0,8))}}/></label>
-        ${f.imgs.length>0&&html`<div className="pl-mini" style=${{marginTop:8}}>${f.imgs.map((s,i)=>html`<button type="button" key=${i} onClick=${()=>set('imgs',f.imgs.filter((_,k)=>k!==i))} title="Remove"><img src=${s} alt=""/></button>`)}</div>`}</div>
-      <div><label className="lbl" htmlFor="sr-m">Material, finish or colour</label><input id="sr-m" className="field" value=${f.material} onInput=${e=>set('material',e.target.value)} placeholder="Walnut frame, cognac leather seat"/></div>
-      <div className="pl-dims">${[['w','Width (cm)'],['d','Depth (cm)'],['h','Height (cm)']].map(([k,l])=>html`<label key=${k}><span className="mono mute">${l}</span><input className="field num" type="number" min="0" value=${f[k]} onInput=${e=>set(k,e.target.value)}/></label>`)}</div>
-      <div className="g2f"><div><label className="lbl" htmlFor="sr-q">Quantity</label><input id="sr-q" className="field num" type="number" min="1" value=${f.qty} onInput=${e=>set('qty',Math.max(1,Math.floor(+e.target.value)||1))}/></div>
-        <div><label className="lbl" htmlFor="sr-b">Target price per unit (optional)</label><input id="sr-b" className="field num" type="number" min="0" value=${f.budget} onInput=${e=>set('budget',e.target.value)} placeholder="$"/></div></div>
-      <div className="g2f"><div><label className="lbl" htmlFor="sr-d">Needed by</label><input id="sr-d" className="field" type="date" value=${f.date} onInput=${e=>set('date',e.target.value)}/></div>
-        <div><label className="lbl" htmlFor="sr-p">For project</label><input id="sr-p" className="field" value=${f.project} onInput=${e=>set('project',e.target.value)} placeholder="Project or room name"/></div></div>
-      <div><label className="lbl" htmlFor="sr-n">Notes for our team</label><textarea id="sr-n" className="field" rows="3" value=${f.notes} onInput=${e=>set('notes',e.target.value)} placeholder="Commercial use, fire code, colour matching, anything we should know"></textarea></div>
-      ${err&&html`<p className="help" style=${{color:'var(--bad)'}}>${err}</p>`}
-      <button className="btn btn-ink btn-lg" disabled=${!ok||busy} style=${{justifySelf:'start'}}>${busy?'Sending…':'Send sourcing request'} ${I('arrow',{width:16})}</button>
-    </form>`}
-  </div>
-  <section style=${{paddingBottom:60}}>
-    <h2 style=${{fontSize:38,marginBottom:14}}>Your <em style=${{fontStyle:'italic',color:'var(--cognac)'}}>requests</em></h2>
-    <${SourcingList} ctx=${ctx}/>
-  </section></main>`;
-}
-
-const SR_STEPS=['received','sourcing','options_ready','ordered'];
-
-const SR_LABEL={received:'Received',sourcing:'Sourcing',options_ready:'Options ready',ordered:'Ordered',closed:'Closed'};
-
-
-function SourcingList({ctx,compact}){
-  const rows=useQuery(api.holmSourcing.mine,ctx.me.signedIn?{}:'skip');const choose=useMutation(api.holmSourcing.choose);
-  if(!ctx.me.signedIn)return html`<p className="help">Sign in to see your requests.</p>`;
-  if(rows===undefined)return html`<p className="help">Loading…</p>`;
-  const list=compact?rows.slice(0,3):rows;
-  if(!list.length)return html`<p className="help">No requests yet.</p>`;
-  return html`<div className="sr-list">${list.map(r=>html`<div key=${r.id} className="sr-row" style=${{alignItems:'flex-start'}}>
-    <span className="sr-th" style=${r.image?{backgroundImage:`url(${r.image})`}:{}}>${r.image?'':I('search',{width:18})}</span>
-    <div style=${{minWidth:0}}><b>${r.title}</b><div className="meta"><span className="mono">${r.number}</span><span>${r.quantity} × ${r.targetCents?fmt(r.targetCents/100)+' target':'no target price'}</span>${r.project&&html`<span>${r.project}</span>`}<span>${new Date(r.createdAt).toLocaleDateString()}</span></div>
-      ${!compact&&html`<div className="sr-steps">${SR_STEPS.map((s,i)=>html`<i key=${s} className=${i<=SR_STEPS.indexOf(r.status)?'on':''} title=${SR_LABEL[s]}></i>`)}</div>`}
-      ${!compact&&r.options.length>0&&html`<div style=${{display:'grid',gap:6,marginTop:10}}>${r.options.map((o,i)=>html`<div key=${i} className="sumrow" style=${{border:'1px solid var(--line)',borderRadius:12,padding:'10px 12px'}}><span><b style=${{fontWeight:500}}>${o.title}</b><br/><small className="mute">${fmt(o.unitCents/100)} each${o.leadTime?' · '+o.leadTime:''}${o.note?' · '+o.note:''}</small></span>${r.chosenOption===i?html`<span className="tv-status">Chosen</span>`:r.status==='options_ready'&&html`<button className="btn btn-line btn-sm" onClick=${()=>choose({id:r.id,option:i}).then(()=>ctx.toast('Option chosen. We will follow up by email.')).catch(e=>ctx.toast(errText(e)))}>Choose</button>`}</div>`)}</div>`}</div>
-    <span className=${'tv-status'+(r.status==='options_ready'?' warn':'')}>${SR_LABEL[r.status]}</span>
-  </div>`)}</div>`;
-}
-
-/* ================= PARTNER HUB: Pinterest, links, sourcing, payouts ================= */
+/* ================= SOURCING REQUESTS: extracted to SourcingPage.tsx (deferred route #sourcing) ================= */
 
 /* ================= TRADE APPLICATION ================= */
 /** Adapt legacy navigation to the typed, validated application flow. */
 function Trade({ctx}) { return html`<${TradeApplication} me=${ctx.me} onNavigate=${ctx.go} onSignIn=${ctx.signInThen}/>`; }
-
-// A turntable: one model, lit, turning slowly, with its W × D × H beneath.
-export function Turntable({url,dims,height=260}){
-  const cv=useRef();const [three,failed]=useThree();const [err,setErr]=useState('');
-  useEffect(()=>{if(!three||!url)return;const T=three;const c=cv.current;const r=new T.WebGLRenderer({canvas:c,antialias:true,alpha:true});r.setPixelRatio(Math.min(devicePixelRatio||1,2));r.outputColorSpace=T.SRGBColorSpace;r.toneMapping=T.ACESFilmicToneMapping;r.shadowMap.enabled=true;
-    const scene=new T.Scene();const cam=new T.PerspectiveCamera(30,1,.01,100);scene.add(new T.HemisphereLight('#FFF6EA','#B8A58C',1.2*LX));const sun=new T.DirectionalLight('#FFF4E5',2.4*LX);sun.position.set(2,4,3);sun.castShadow=true;scene.add(sun);
-    const ground=new T.Mesh(new T.CircleGeometry(4,48),new T.ShadowMaterial({opacity:.18}));ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
-    let raf=0,live=true;const g=new T.Group();scene.add(g);
-    loadGLB(url,r).then(obj=>{if(!live)return;fitToDims(T,obj,dims||{w:100,d:100,h:100});g.add(obj);const s=new T.Box3().setFromObject(g).getSize(new T.Vector3());const R=Math.max(s.x,s.y,s.z)*1.9;
-      const tick=t=>{if(!live)return;const w=c.clientWidth,h=c.clientHeight;if(c.width!==w*r.getPixelRatio()){r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}g.rotation.y=t/3000;cam.position.set(R*.9,R*.45,R*.9);cam.lookAt(0,s.y*.45,0);r.render(scene,cam);raf=requestAnimationFrame(tick)};raf=requestAnimationFrame(tick)},()=>live&&setErr('This model could not be read.'));
-    return()=>{live=false;cancelAnimationFrame(raf);r.dispose()}},[three,url]);
-  return html`<div className="tt" style=${{height}}>${failed||err?html`<p className="sx-note">${err||'3D could not load.'}</p>`:html`<canvas ref=${cv}></canvas>`}${dims&&html`<span className="tt-dims mono">${dims.w} × ${dims.d} × ${dims.h} cm</span>`}</div>`;
-}
 
 /* ================= ACCOUNT ================= */
 function Account({ctx}) { return html`<${TradeAccount} me=${ctx.me} onNavigate=${ctx.go} onSignOut=${ctx.signOut} signingOut=${ctx.savingOut}/>`; }
@@ -2056,7 +1552,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const [pin,setPin]=useState(null);const [pinIdentity,setPinIdentity]=useState(null);const [pinReturnsToTray,setPinReturnsToTray]=useState(false);const [trayOpen,setTray]=useState(false);
   usePrivateIndexing(!!me.signedIn || trayOpen);
   const [menu,setMenu]=useState(false);const [toastS,setToastS]=useState(null);
-  const [query,setQuery]=useState('');const [imgQ,setImgQ]=useState(null);
+  const [query,setQuery]=useState('');const [imgQ,setImgQ]=useState(null);const [imgSearching,setImgSearching]=useState(false);const imgSearchSeq=useRef(0);
   const [studioSeed,setStudioSeed]=usePendingStudioSeed();const [nonce,setNonce]=useState(0);const [roomSeed,setRoomSeed]=useState(null);const [board,setBoard]=useState('b1');const [trend,setTrend]=useState('t1');
   useEffect(()=>{const h=()=>{const r=getRoute();setPinReturnsToTray(false);if(r.startsWith('p/')){const id=+r.slice(2);if(Number.isSafeInteger(id)&&id>0){setPinIdentity({pid:id});setPin(id);return}}setRoute(r);setPin(null);scrollTo(0,0)};h();addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h)},[]);
   // a visit through a partner link (?ref=CODE&ch=channel)
@@ -2089,8 +1585,10 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const createBoard=(title,pid,secret=false,verifiedProduct)=>{const selected=pid?(verifiedProduct?.id===pid?verifiedProduct:detailProduct?.id===pid?detailProduct:BY_ID.get(pid)):null;if(pid&&(!selected?.lid||!selected?.vid)){toast('This product needs review before it can be saved.');return null}const id='b'+uid();setBoards(bs=>[{id,title,secret,collab:0,sections:[],pins:pid?[{pid,lid:selected.lid,vid:selected.vid,sec:''}]:[],t:Date.now()},...bs]);if(pid)toast('Saved to '+title);return id};
   const updateBoard=(id,fn)=>setBoards(bs=>bs.map(b=>b.id===id?fn(b):b));
   const unsaveFrom=(identity,bid,quiet)=>{const b=boards.find(x=>x.id===bid);const i=b?b.pins.findIndex(x=>sameProjectSelection(x,identity)):-1;if(i<0)return;const pin=b.pins[i];updateBoard(bid,x=>({...x,pins:x.pins.filter(y=>!sameProjectSelection(y,identity))}));const undo=()=>updateBoard(bid,x=>x.pins.some(y=>sameProjectSelection(y,identity))?x:{...x,pins:[...x.pins.slice(0,i),{...pin,sec:x.sections.includes(pin.sec)?pin.sec:''},...x.pins.slice(i)]});if(!quiet)toast('Removed from '+b.title,{label:'Undo',fn:undo});return undo};
-  const imageSearch=f=>{const r=new FileReader();r.onload=()=>{const img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=c.height=48;const g=c.getContext('2d');g.drawImage(img,0,0,48,48);const d=g.getImageData(0,0,48,48).data;const buckets={};for(let i=0;i<d.length;i+=4){const k=[d[i]>>5,d[i+1]>>5,d[i+2]>>5].join();(buckets[k]=buckets[k]||{n:0,r:0,g:0,b:0});const B=buckets[k];B.n++;B.r+=d[i];B.g+=d[i+1];B.b+=d[i+2]}
-    const pal=Object.values(buckets).sort((a,b)=>b.n-a.n).slice(0,5).map(B=>rgb2hex(B.r/B.n,B.g/B.n,B.b/B.n));setImgQ({src:r.result,pal});setQuery('');go('discover')};img.src=r.result};r.readAsDataURL(f)};
+  const imageSearch=async f=>{const seq=++imgSearchSeq.current;setImgSearching(true);
+    try{const res=await readPhotoSearchPalette(f);if(seq!==imgSearchSeq.current)return;setImgQ(res);setQuery('');go('discover')}
+    catch(e){if(seq!==imgSearchSeq.current)return;toast(e instanceof Error?e.message:'We couldn’t read that photo. Please try a JPEG, PNG, or WebP image.')}
+    finally{if(seq===imgSearchSeq.current)setImgSearching(false)}};
   const toStudio=(ids,title)=>{setStudioSeed({ids,title:title||'New collage'});setNonce(n=>n+1);setPin(null);go('studio')};
   const openPin=(id,identity)=>{if(id&&trayOpen){setPinReturnsToTray(true);setTray(false)}else if(!id&&pinReturnsToTray){setTray(true);setPinReturnsToTray(false)}const p=BY_ID.get(id);setPinIdentity(id?(identity||(p?{pid:id,lid:p.lid,vid:p.vid}:{pid:id})):null);setPin(id);if(id)setRecent(r=>[id,...r.filter(x=>x!==id)].slice(0,8))};
   const addToProject=(pid,qty,projId,zone,fromEl,quiet,resolved)=>{const selected=resolved||(detailProduct?.id===pid?detailProduct:BY_ID.get(pid));if(!selected)return;qty=editorOrderQuantity(qty,selected);setTrayState(t=>({...t,projects:t.projects.map(p=>{if(p.id!==projId)return p;const z=zone||p.zones[0];const ex=p.items.find(i=>sameProjectSelection(i,{pid,lid:selected.lid,vid:selected.vid})&&i.zone===z);return {...p,items:ex?p.items.map(i=>i===ex?{...i,qty:i.qty+qty}:i):[...p.items,{pid,lid:selected.lid,vid:selected.vid,qty,zone:z}]}})}));fly(fromEl);if(!quiet){const pn=(tray.projects.find(p=>p.id===projId)||{}).name||'project';toast(selected.name+' added to '+pn+(zone?' · '+zone:''),{label:'Open tray',fn:()=>{setPin(null);setTray(true)}})}};
@@ -2098,7 +1596,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const addZone=(pid,z)=>setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===pid&&!p.zones.includes(z)?{...p,zones:[...p.zones,z]}:p)}));
   const inspoCtx={inspo,addInspo:items=>setInspo(l=>[...items,...l]),removeInspo:id=>setInspo(l=>l.filter(x=>x.id!==id)),updateInspo:(id,o)=>setInspo(l=>l.map(x=>x.id===id?{...x,...o}:x)),roomWall,setRoomWall,inspoToStudio:(x,ids=[])=>{setStudioSeed({inspo:x,ids,title:x.title});setNonce(n=>n+1);go('studio')}};
   const signInThen=r=>{setAfterSignIn(r);try{sessionStorage.setItem('hol:after',r)}catch{}go('welcome')};const [savingOut,setSavingOut]=useState(false);const signOut=()=>signOutOfHolm(authSignOut,()=>{setTrayState(TRAY_SEED);setBoards(BOARD_SEED);setCollages([]);setInspo(INSPO_SEED);toast('Signed out');go('home')},setSavingOut);
-  const ctx={...inspoCtx,catalogComplete,serverDiscovery,requestCatalog:onCatalogIntent,detailProduct,projectCatalog,projectReview,me,afterSignIn,signInThen,signOut,savingOut,route,go,space,setSpace,mode,setMode,boards,setBoards,saveTo,createBoard,updateBoard,unsaveFrom,tray,setTrayState,activeProject,trayCount,addToTray,setTray,setMenu,pin,openPin,recent,createProject,addZone,addToProject,toggleLike:id=>setLikes(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]),likes,toast,query,setQuery,imgQ,setImgQ,imageSearch,studioSeed,setStudioSeed,roomSeed,setRoomSeed,toStudio,board,setBoard,trend,setTrend,collages,setCollages,saveCollage:(c,quiet)=>{setCollages(cs=>replaceCollage(cs,c));if(!quiet)toast('Collage saved',{label:'View',fn:()=>go('boards')})},syncCollagePhoto:(id,src,url)=>setCollages(cs=>cs.map(c=>c.id===id&&c.bg?.img===src?{...c,bg:{...c.bg,img:url}}:c)),setTarget:n=>{setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===t.active?{...p,target:n}:p)}));toast(`Seat target for ${activeProject.name} set to ${n}`,{label:'Open tray',fn:()=>setTray(true)})}};
+  const ctx={...inspoCtx,catalogComplete,serverDiscovery,requestCatalog:onCatalogIntent,detailProduct,projectCatalog,projectReview,me,afterSignIn,signInThen,signOut,savingOut,route,go,space,setSpace,mode,setMode,boards,setBoards,saveTo,createBoard,updateBoard,unsaveFrom,tray,setTrayState,activeProject,trayCount,addToTray,setTray,setMenu,pin,openPin,recent,createProject,addZone,addToProject,toggleLike:id=>setLikes(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]),likes,toast,query,setQuery,imgQ,setImgQ,imgSearching,imageSearch,studioSeed,setStudioSeed,roomSeed,setRoomSeed,toStudio,board,setBoard,trend,setTrend,collages,setCollages,saveCollage:(c,quiet)=>{setCollages(cs=>replaceCollage(cs,c));if(!quiet)toast('Collage saved',{label:'View',fn:()=>go('boards')})},syncCollagePhoto:(id,src,url)=>setCollages(cs=>cs.map(c=>c.id===id&&c.bg?.img===src?{...c,bg:{...c.bg,img:url}}:c)),setTarget:n=>{setTrayState(t=>({...t,projects:t.projects.map(p=>p.id===t.active?{...p,target:n}:p)}));toast(`Seat target for ${activeProject.name} set to ${n}`,{label:'Open tray',fn:()=>setTray(true)})}};
   const pages={inspo:Inspo,home:Home,discover:Discover,trend:Trend,studio:Studio,room:Room,boards:Boards,board:BoardDetail,profile:Profile,hub:Hub,trade:Trade,quiz:Quiz,account:Account,welcome:Welcome,admin:AdminPage,sourcing:Sourcing,'partner-terms':PartnerTerms};
   const Page=pages[route]||Home;
   // Keep persistence hooks alive while entry screens own the UI. Studio cleanup

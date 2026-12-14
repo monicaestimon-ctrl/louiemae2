@@ -1,3 +1,4 @@
+import { readHolmStyles } from './holm-css.mjs';
 /* global window, document */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
@@ -26,7 +27,7 @@ const app = await build({
           path: 'convex',
           namespace: 'fixture',
         }));
-        b.onResolve({ filter: /^\.\/app$/ }, () => ({ path: 'app', namespace: 'fixture' }));
+        b.onResolve({ filter: /^\.\/(app|PartnerHub|PartnerTerms|Turntable)$/ }, () => ({ path: 'app', namespace: 'fixture' }));
         b.onResolve({ filter: /contexts\/useRecoverableQuery$/ }, () => ({
           path: 'staff',
           namespace: 'fixture',
@@ -36,7 +37,7 @@ const app = await build({
           loader: 'js',
           contents:
             path === 'auth' ? `export const useAuthActions=()=>({signOut:()=>{window.writes++;throw Error('Forbidden fixture auth command')},signIn:()=>{window.writes++;throw Error('Forbidden fixture auth command')}});` : path === 'app'
-              ? `export const App=()=>null;export const PartnerTerms=()=>null;export const Turntable=()=>null;export const setProducts=()=>{};`
+              ? `export const App=()=>null;export const Hub=()=>null;export const PartnerTerms=()=>null;export const Turntable=()=>null;export const setProducts=()=>{};`
               : path === 'staff'
                 ? `import{getFunctionName}from'convex/server';const rows=[];export const useRecoverableQuery=(ref,args)=>{if(args!=='skip'&&['holm:catalogPage','holm:catalogItems'].includes(getFunctionName(ref)))window.catalogQueries++;return({status:'ready',data:rows,retry:()=>{}})};`
                 : `import{getFunctionName}from'convex/server';const rows=[];export const useConvexAuth=()=>({isLoading:false,isAuthenticated:window.me.signedIn});export const useQuery=(ref,args)=>{const name=getFunctionName(ref);if(args!=='skip'&&['holm:catalogPage','holm:catalogItems'].includes(name))window.catalogQueries++;return name==='holm:me'?window.me:name==='holm:signInOptions'?{google:true}:rows};export const usePaginatedQuery=(ref,args)=>{if(args!=='skip'&&['holm:catalogPage','holm:catalogItems'].includes(getFunctionName(ref)))window.catalogQueries++;return{results:rows,status:'Exhausted',loadMore:()=>{}}};export const useMutation=()=>()=>{window.writes++;throw Error('Forbidden fixture write')};`,
@@ -46,7 +47,7 @@ const app = await build({
   ],
 });
 const css =
-  (await readFile('trade/style.css', 'utf8')) + (await readFile('trade/admin/staff.css', 'utf8')) + (await readFile('components/account/credentials.css', 'utf8')) + (await readFile('components/performancePreferences.css', 'utf8'));
+  (await readHolmStyles()) + (await readFile('trade/admin/staff.css', 'utf8')) + (await readFile('components/account/credentials.css', 'utf8')) + (await readFile('components/performancePreferences.css', 'utf8'));
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', req.url === '/app.js' ? 'text/javascript' : 'text/html');
   res.end(

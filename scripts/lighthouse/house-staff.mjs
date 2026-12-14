@@ -1,4 +1,5 @@
-/* global window, document */
+import { EDITOR_ONLY_SELECTOR, editorStylesLoaded, readHolmStyles } from './holm-css.mjs';
+/* global window, document, getComputedStyle */
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer-core';
 import axe from 'axe-core';
@@ -42,7 +43,7 @@ const output = await build({
   ],
 });
 const css =
-  (await readFile('trade/style.css', 'utf8')) + (await readFile('trade/admin/staff.css', 'utf8'));
+  (await readHolmStyles()) + (await readFile('trade/admin/staff.css', 'utf8'));
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', req.url === '/app.js' ? 'text/javascript' : 'text/html');
   res.end(
@@ -101,6 +102,19 @@ try {
         assert.equal(cells[6], '—');
         assert.equal(cells[7], '—');
         assert.match(cells[9], /Cost review required/);
+        // The exclude dialog is a shared sheet (.sheet.share.manage) that must be styled by the
+        // startup stylesheets alone: this page never loads editors.css.
+        assert.equal(await page.evaluate(editorStylesLoaded, EDITOR_ONLY_SELECTOR), false, 'editors.css leaked into the staff fixture');
+        await click('Exclude from commission');
+        await page.waitForSelector('form.sheet.share');
+        const sheet = await page.$eval('form.sheet.share', (form) => {
+          const style = getComputedStyle(form);
+          return { padding: style.padding, display: style.display, width: form.getBoundingClientRect().width };
+        });
+        assert.deepEqual({ padding: sheet.padding, display: sheet.display }, { padding: '28px', display: 'grid' }, 'exclude dialog lost its sheet styles');
+        assert.ok(sheet.width <= 560, `exclude dialog is ${sheet.width}px wide`);
+        await click('Cancel');
+        await page.waitForFunction(() => !document.querySelector('form.sheet.share'));
       }
       if (tab === 'Asset readiness') {
         await click('Fixture chair');

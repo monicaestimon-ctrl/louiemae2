@@ -2,6 +2,18 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DiscoverCatalog } from './DiscoverCatalog';
 import { displayProduct } from './catalogLookup';
+
+vi.mock('./useDiscoveryPages', () => ({
+  useDiscoveryPages: () => ({
+    items: [],
+    pending: false,
+    error: null,
+    unavailable: false,
+    nextCursor: null,
+    loadMore: vi.fn(),
+    retry: vi.fn(),
+  }),
+}));
 const products = [
   { ...displayProduct(new Map(), 1), name: 'Sofa', line: 'Leather', type: 'sofa', mat: 'leather', tone: '#A0612F', price: 900, oos: false },
   { ...displayProduct(new Map(), 2), name: 'Lamp', line: 'Brass', type: 'lighting', mat: 'brass', tone: '#B58D52', price: 200, oos: true },
@@ -98,4 +110,68 @@ it('keeps unspecified pieces browsable without matching a known material or colo
   expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Lamp']);
   fireEvent.click(screen.getByRole('button', { name: 'Tan' }));
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
+});
+
+it('skips client-side filtering and sorting in server discovery mode and shows sourcing CTA when < 6 results', async () => {
+  const matchQuery = vi.fn(() => products);
+  const onSourcing = vi.fn();
+  render(
+    <DiscoverCatalog
+      serverViewerKey="anonymous"
+      products={products}
+      query=""
+      imageQuery={null}
+      types={{ sofa: 'Sofas' }}
+      materials={{ leather: 'Leather' }}
+      trends={[]}
+      matchQuery={matchQuery}
+      onQuery={() => {}}
+      onClearImage={() => {}}
+      onImage={() => {}}
+      onTrend={() => {}}
+      onSourcing={onSourcing}
+      renderProducts={() => null}
+    />
+  );
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), { target: { value: 'velvet' } });
+  fireEvent.change(screen.getByLabelText('Sort'), { target: { value: 'lo' } });
+  expect(matchQuery).not.toHaveBeenCalled();
+
+  const cta = await screen.findByRole('button', { name: 'Request sourcing' });
+  fireEvent.click(cta);
+  expect(onSourcing).toHaveBeenCalledOnce();
+});
+
+it('wraps palette and photo swatches in 44px swatch buttons and exposes photo-search loading state', () => {
+  render(
+    <DiscoverCatalog
+      products={products}
+      query="sofa"
+      imageQuery={{ src: 'photo', pal: ['#123456'] }}
+      imageSearching
+      types={{}}
+      materials={{}}
+      trends={[]}
+      matchQuery={() => products}
+      onQuery={() => {}}
+      onClearImage={() => {}}
+      onImage={() => {}}
+      onTrend={() => {}}
+      onSourcing={() => {}}
+      renderProducts={() => null}
+    />
+  );
+
+  expect(screen.getByRole('button', { name: 'Matching photo tones…' })).toBeDisabled();
+  expect(screen.getByText('Matching tones from your photo…')).toBeInTheDocument();
+
+  const photoSwatch = screen.getByRole('button', { name: 'Filter by #123456' });
+  expect(photoSwatch).toHaveClass('swatch-btn');
+  expect(photoSwatch.querySelector('.swatch-dot')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  const paletteSwatch = screen.getByRole('button', { name: 'Cognac' });
+  expect(paletteSwatch).toHaveClass('swatch-btn');
+  expect(paletteSwatch.querySelector('.swatch-dot')).toBeTruthy();
 });

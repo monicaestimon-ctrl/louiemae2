@@ -1,6 +1,8 @@
 /* eslint-disable */
 // @ts-nocheck
+import './editors.css';
 import { EditorNumberField } from './EditorNumberField';
+import { RoomWidthCalibration } from './RoomWidthCalibration';
 import { shareableBoard } from './shareableBoard';
 import { calibrationScale, renderPlannerLabels, renderAtRevision, usingDisposable, withRestoredVisibility } from './editorSafety';
 import { HouseStaffGate } from './admin/HouseStaffGate';
@@ -47,7 +49,8 @@ import { resolveProjectProduct, resolveProjectItems, sameProjectSelection, sameS
 import { SafeImage } from '../components/SafeImage';
 import DeliveryBoundary from '../components/delivery/DeliveryBoundary';
 import { validRoomPolygon, area as polyArea, inside as inPoly, centroid as polyCentre, bounds as polyBounds, setWallLength, classifyPlanReadFailure } from '../lib/holmPlan';
-import { html, MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims } from './editorShared';
+import { html, MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl } from './editorShared';
+import { LX, useThree, loadGLB, fitToDims } from './threeLoader';
 
 const editorIdentity=reference=>typeof reference==='number'?{pid:reference,...(has(reference)?{lid:byId(reference).lid,vid:byId(reference).vid}:{})}:{pid:reference.pid,lid:reference.lid,vid:reference.vid};
 
@@ -232,6 +235,7 @@ function Studio({ctx}){
   const {els,bg,mode,page,title}=doc;
   const addTabsId=useId();
   const [tab,setTab]=useState('pieces');const [pq,setPq]=useState('');const [pf,setPf]=useState('all');
+  const [units,setUnits]=useState(()=>load('units','m'));useEffect(()=>{store('units',units)},[units]);
   const syncRef=useRef(seed?.sync?.map(editorIdentity)||null);
   const savedCatalog=useProjectCatalog([...els.filter(e=>e.kind==='img'),...(syncRef.current||[]),...(tab==='boards'?ctx.boards.flatMap(b=>b.pins):[])],BY_ID);
   const geometry=studioGeometry(savedCatalog.products);
@@ -521,9 +525,7 @@ function Studio({ctx}){
         const fail=()=>{if(pick===bgPick.current)ctx.toast('That photo could not be opened. Try another.')};
         const r=new FileReader();r.onerror=fail;r.onload=()=>fitPhoto(r.result).then(img=>{if(pick!==bgPick.current)return;
           const d=docRef.current;commitDoc({...d,bg:{img,widthM:d.bg.widthM},mode:'room',els:d.els.map(x=>x.kind==='img'&&styleOf(x)!=='room'?restyle(x,'room'):x)})},fail);r.readAsDataURL(f)}}/>
-      ${bg.img&&html`<${React.Fragment}><label className="sx-col" style=${{gap:4}}><span className="sx-lbl">How wide is the wall in this photo?</span>
-          <span className="row" style=${{gap:8}}><input className="field num" style=${{height:38,width:110}} type="number" min="0.5" max="40" step="0.1" placeholder="e.g. 4.2" value=${bg.widthM||''} onChange=${e=>setBg({...bg,widthM:+e.target.value||undefined})} aria-label="Photo width in metres"/><span className="sx-note">metres</span></span>
-          <span className="sx-note">${bg.widthM?'Pieces in the room view are drawn at their real width.':'Give the width and pieces in the room view are drawn at true scale.'}</span></label>
+      ${bg.img&&html`<${React.Fragment}><${RoomWidthCalibration} widthM=${bg.widthM} units=${units} onUnitsChange=${setUnits} onChange=${widthM=>setBg({...bg,widthM})}/>
         <button className="lnk" style=${{justifySelf:'start'}} onClick=${()=>setBg({color:'#EFE6D8',grid:true})}>Remove photo</button><//>`}
       ${ctx.inspo.length>0&&html`<${React.Fragment}><span className="sx-lbl">From your inspo</span><div className="sx-grid three">${ctx.inspo.slice(0,9).map(x=>html`<button key=${x.id} className="sx-card" title=${'Use '+x.title} onClick=${()=>setBg({img:x.src})}><span className="sx-card-i photo"><img src=${x.src} alt=""/></span></button>`)}</div><//>`}
     <//>`}

@@ -2,48 +2,16 @@
 // @ts-nocheck
 import { HOLM_COLOR_WORDS, matchHolmQuery } from '../lib/holmDiscoveryMatch';
 import { HOLM_MATERIAL_LABELS, HOLM_TYPE_LABELS, toneDistance } from '../lib/holmCatalogFacets';
-import { HouseStaffGate } from './admin/HouseStaffGate';
-import { TradeAccount, TradeWelcome, TradeApplication, ProjectDeliveryPanel, ProductDeliveryEstimate, ProgramHubV2, TeamPanel } from './deferredFeatures';
-import { DeliveryCalculatorDisclosure } from './DeliveryCalculatorDisclosure';
-import { TradeNewsletter } from './TradeNewsletter';
-import { ProgressiveSections } from './ProgressiveSections';
 import { SaveBoardMenu } from './SaveBoardMenu';
 import { CatalogProductCard } from './CatalogProductCard';
-import { ProductPrice as Price } from './ProductPrice';
-import { formatHolmPrice as fmt } from './formatHolmPrice';
-import { products as PRODUCTS, productsById as BY_ID, catalogGeneration, useCatalogRevision } from './catalogStore';
-import { usePrivateIndexing } from '../components/usePrivateIndexing';
-import React, { useState, useEffect, useLayoutEffect, useRef, useId, useMemo, startTransition } from 'react';
+import { products as PRODUCTS, productsById as BY_ID } from './catalogStore';
+import React, { useEffect } from 'react';
 import htm from 'htm';
 import type { HolmProduct } from './catalog';
 import { displayProduct } from './catalogLookup';
-import { plannerGeometry, rugExtents as rugExt, clampRug as rugClamp } from './plannerGeometry';
-import { studioGeometry, studioStyle as styleOf, frameAspect as frameAR } from './studioGeometry';
-import { holmLegacyId } from '../lib/holmProductIdentity';
-import { editorSelections, reconcileEditorSelections, editorOrderQuantity } from './editorSelections';
-import { editorShortcutsBlocked } from './editorShortcuts';
-import { useProjectCatalog, projectResolutionMessage } from './useProjectCatalog';
-import { useSavedBoardShelf } from './useSavedBoardShelf';
-import { PlannerReview } from './PlannerReview';
-import { usePlannerPersistence } from './usePlannerPersistence';
-import { Modal } from '../components/Modal';
-import { useFormValidation } from '../components/forms/useFormValidation';
-import { ValidationSummary } from '../components/forms/ValidationSummary';
-import { customerMessage } from '../lib/errors';
-import { navigatePlainLink } from '../lib/navigation';
-import { useQuery, useMutation, useAction } from 'convex/react';
-import { SPLIT_MAY } from '../lib/customerCopy';
-import { partnerCopy, partnerTerms, rateRows } from '../lib/holmPartners';
-import { activeRef, captureRefFromUrl, pieceShareUrl, rememberRef, shareOrigin, visitorId } from '../lib/partnerLink';
-import { useAuthActions } from '@convex-dev/auth/react';
-import { api } from '../convex/_generated/api';
-import { phoneCut } from './phoneCut.mjs';
-import {LazyDeliveryQuoteAccess as DeliveryQuoteAccess} from '../components/delivery/LazyDeliveryQuoteAccess';
-import { projectLines } from './projectLines';
-import { resolveProjectProduct, resolveProjectItems, sameProjectSelection, sameSavedRow, restoreProjectItem, projectItemKey, mergeProjectItem } from './projectIdentity';
-import { SafeImage } from '../components/SafeImage';
-import DeliveryBoundary from '../components/delivery/DeliveryBoundary';
-import { area as polyArea, inside as inPoly, centroid as polyCentre, bounds as polyBounds, setWallLength } from '../lib/holmPlan';
+import { studioGeometry, studioStyle as styleOf } from './studioGeometry';
+import { pieceShareUrl, shareOrigin } from '../lib/partnerLink';
+import { projectItemKey } from './projectIdentity';
 
 export const html = htm.bind(React.createElement);
 
@@ -66,17 +34,6 @@ const pr = (p: HolmProduct, mode: string) => (mode === 'trade' ? tp(p) : p.price
 const cut = (id: number) => byId(id).cutout || byId(id).img;
 
 const pinItUrl=(media,desc,link='https://www.louiemae.com/retail-furniture')=>`https://www.pinterest.com/pin/create/button/?url=${encodeURIComponent(link)}&media=${encodeURIComponent(media)}&description=${encodeURIComponent(desc)}`;
-
-// three.js loads on demand, the first time a 3D view mounts, so other pages never pay for it.
-let threeP=null;
-
-const loadThree=()=>window.THREE?Promise.resolve(window.THREE):(threeP||=import('three').then(m=>(window.THREE=m),e=>{threeP=null;throw e}));
-
-// Light values below were tuned in three's legacy units; r155+ lights are physical, so they scale by pi.
-const LX=Math.PI;
-
-function useThree(){const [T,setT]=useState(()=>window.THREE||null);const [failed,setFailed]=useState(false);
-  useEffect(()=>{if(T)return;let live=true;loadThree().then(m=>live&&setT(m),()=>live&&setFailed(true));return()=>{live=false}},[]);return [T,failed]}
 
 
 import { HOLM_SPACES as SPACES } from '../lib/holmSpaces';
@@ -363,24 +320,7 @@ function dimsText(p){const m=String(p.facts||'').match(/(\d+(?:\.\d+)?)\s*[×x]\
 // Share links: one stable link per board and mode, tagged with the route it left through.
 const bundleUrl=(slug,ch)=>`${location.origin}/b/${slug}?c=${ch}`;
 
-// GLB pieces load on demand with Draco, Meshopt and KTX2 support, then are scaled to the
-// catalog's W × D × H exactly (whatever units the file was made in) with their base on the floor.
-let gltfP=null;
-
-function gltfLoader(renderer){return gltfP||=Promise.all([loadThree(),import('three/examples/jsm/loaders/GLTFLoader.js'),import('three/examples/jsm/loaders/DRACOLoader.js'),import('three/examples/jsm/loaders/KTX2Loader.js'),import('three/examples/jsm/libs/meshopt_decoder.module.js')]).then(([T,{GLTFLoader},{DRACOLoader},{KTX2Loader},{MeshoptDecoder}])=>{
-  const l=new GLTFLoader();const draco=new DRACOLoader();draco.setDecoderPath('/trade/decoders/draco/');l.setDRACOLoader(draco);l.setMeshoptDecoder(MeshoptDecoder);
-  if(renderer){const k=new KTX2Loader();k.setTranscoderPath('/trade/decoders/basis/');k.detectSupport(renderer);l.setKTX2Loader(k)}return l})}
-
-const glbCache=new Map();
-
-async function loadGLB(url,renderer){if(!glbCache.has(url))glbCache.set(url,gltfLoader(renderer).then(l=>l.loadAsync(url)).catch(e=>{glbCache.delete(url);throw e}));const g=await glbCache.get(url);return g.scene.clone(true)}
-
-// Scale a model so its bounding box is exactly w × d × h metres, centred, standing on y = 0.
-function fitToDims(T,obj,dims){const box=new T.Box3().setFromObject(obj);const size=box.getSize(new T.Vector3());
-  if(size.x>0&&size.y>0&&size.z>0)obj.scale.multiply(new T.Vector3(dims.w/100/size.x,dims.h/100/size.y,dims.d/100/size.z));
-  const b2=new T.Box3().setFromObject(obj);const c=b2.getCenter(new T.Vector3());obj.position.x-=c.x;obj.position.z-=c.z;obj.position.y-=b2.min.y;
-  obj.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true}});return obj}
-export { MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, threeP, loadThree, LX, useThree, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl, gltfP, gltfLoader, glbCache, loadGLB, fitToDims };
+export { MAT, TYPE, byId, has, tp, pr, cut, pinItUrl, SPACES, SPACE_KEYS, COMMUNITY, load, store, hex2rgb, cdist, uid, copyText, COLOR_WORDS, matchPrompt, ICONS, I, useOutside, SaveMenu, PinCard, BoardPin, Wall, GLOW_AT, ROOMS, TEX, rnd, texture, STUDY, FLOOR_TILE, PAGES, pageOf, borderOf, POLY0, BW, boardH, boardPath, maskOf, LAYOUTS, SLOTS, mkImg, mkText, toneF, cropStyle, ElView, blends, elStyle, bgStyle, BoardPreview, errText, dataUrlBlob, dimsText, bundleUrl };
 
 /** Put a saved collage first, dropping its previous copy by id. Never matches by title. */
 export const replaceCollage=(cs:any[],c:any)=>[c,...cs.filter(x=>x.id!==c.id)];

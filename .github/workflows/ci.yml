@@ -50,6 +50,9 @@ jobs:
       - name: Verify append-only ledger and audit tables
         run: npm run verify:append-only
 
+      - name: Verify HOLM stylesheet split (editor-only CSS, critical/app cascade)
+        run: npm run verify:holm-css-split
+
       - name: Verify no secrets or supplier data are tracked
         run: npm run verify:repo-secrets
 

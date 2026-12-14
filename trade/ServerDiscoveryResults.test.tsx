@@ -52,3 +52,33 @@ it('debounces typing without showing the previous search results', () => {
   act(() => vi.advanceTimersByTime(199)); expect(mock.read.mock.lastCall?.[2]).toBe(false);
   act(() => vi.advanceTimersByTime(1)); expect(mock.read.mock.lastCall?.[2]).toBe(true);
 });
+
+it('shows the sourcing CTA in server mode when settled results are fewer than 6 and hides it at 6+', () => {
+  const onSourcing = vi.fn();
+  mock.state.items = [row('a', 'Chair A'), row('b', 'Chair B')];
+  const view = render(
+    <ServerDiscoveryResults
+      request={request}
+      viewerKey="anonymous"
+      searching={false}
+      resetFilters={() => {}}
+      onSourcing={onSourcing}
+      renderProducts={items => <ul>{items.map(item => <li key={item.lid}>{item.full}</li>)}</ul>}
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Request sourcing' }));
+  expect(onSourcing).toHaveBeenCalledOnce();
+
+  mock.state.items = Array.from({ length: 6 }, (_, i) => row(`p${i}`, `Chair ${i}`));
+  view.rerender(
+    <ServerDiscoveryResults
+      request={request}
+      viewerKey="anonymous"
+      searching={false}
+      resetFilters={() => {}}
+      onSourcing={onSourcing}
+      renderProducts={items => <ul>{items.map(item => <li key={item.lid}>{item.full}</li>)}</ul>}
+    />
+  );
+  expect(screen.queryByRole('button', { name: 'Request sourcing' })).toBeNull();
+});

@@ -12,3 +12,9 @@ export const TeamPanel = deferredFeature(() => import('../components/partner/Pro
 export const ProductRetailReferral = deferredFeature(() => import('../components/partner/ProductRetailReferral'), 'Retail referrals');
 
 export const TradeAccount = deferredFeature(() => import('./TradeAccount').then(m => ({ default: m.TradeAccount })), 'Account');
+export const Hub = deferredFeature(() => import('./PartnerHub').then(m => ({ default: m.Hub })), 'Trade Hub');
+export const PartnerTerms = deferredFeature(() => import('./PartnerTerms').then(m => ({ default: m.PartnerTerms })), 'Partner terms');
+export const Turntable = deferredFeature(() => import('./Turntable').then(m => ({ default: m.Turntable })), '3D preview');
+export const RoomStudy = deferredFeature(() => import('./RoomStudyFallback').then(m => ({ default: m.RoomStudy })), 'Room study');
+export const SharedBoard = deferredFeature(() => import('./SharedBoard').then(m => ({ default: m.SharedBoard })), 'Shared board');
+export const Sourcing = deferredFeature(() => import('./SourcingPage').then(m => ({ default: m.Sourcing })), 'Sourcing requests');
