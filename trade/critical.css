@@ -203,7 +203,6 @@ header.top.over{text-shadow:0 1px 12px rgba(10,6,4,.35)}
 .hf-cue i{position:absolute;left:0;top:-40%;width:100%;height:40%;background:var(--hero-fg);animation:cue 1.8s var(--ease) infinite}
 .hf-cue.gone{opacity:0}
 @keyframes cue{to{top:100%}}
-.rh-card h3{font-size:30px;margin-top:0}
 @media (max-width:760px){
   .hf-copy{max-width:none;right:20px;top:84px}
   .hf-copy h1{font-size:40px}

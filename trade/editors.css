@@ -9,19 +9,11 @@
 .layer .ib{width:26px;height:26px}.layer .ib svg{width:14px;height:14px}
 
 .el.sel{outline:1.5px solid var(--cognac);outline-offset:3px}
-.el .h{position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid var(--cognac);touch-action:none}
+/* Handles always carry h-rs or h-rot; naming those keeps the bare .h (also a hero window mullion) out of startup screens. */
+.el .h-rs,.el .h-rot{position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid var(--cognac);touch-action:none}
 .el .h-rs{right:-11px;bottom:-11px;cursor:nwse-resize}
 .el .h-rot{left:50%;top:-30px;transform:translateX(-50%);cursor:grab}
 .el .h-rot::after{content:"";position:absolute;left:50%;top:14px;width:1.5px;height:14px;background:var(--cognac)}
-
-/* share modal */
-.share{width:min(560px,100%);padding:28px;display:grid;gap:18px}
-
-.modecards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.modecard{border:1px solid var(--line2);border-radius:16px;padding:14px;text-align:left;display:grid;gap:6px}
-.modecard.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
-.modecard b{font-size:15px}
-.modecard p{font-size:12.5px;color:var(--mute)}
 
 /* ---------- Space Planner ---------- */
 .pl{display:grid;grid-template-columns:290px minmax(0,1fr) 320px;height:calc(100svh - 67px);min-height:640px}
@@ -115,7 +107,6 @@
 .sx-pop-sec:last-child{border-bottom:0}
 .sx-pop .pop-item{font-size:13px;padding:8px;gap:10px}
 .sx-lbl{font-size:13px;font-weight:500;color:var(--mute)}
-.sx-note{font-size:13px;color:var(--mute);margin:0}
 .sx-chips{display:flex;gap:6px;flex-wrap:wrap}
 .sx-chips.scroll-x{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
 .sx-chips .chip{height:30px;font-size:13px;padding:0 12px}
@@ -206,8 +197,6 @@
 .sx-drafts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .sx-draft{display:grid;gap:6px;font-size:13px;color:var(--mute);text-align:center;border-radius:14px;padding:6px;transition:box-shadow .24s var(--sx-ease)}
 .sx-draft.on{box-shadow:0 0 0 2px var(--cognac);color:var(--ink)}
-.sx-preview{width:100%;pointer-events:none;box-shadow:0 12px 30px -20px rgba(30,20,12,.5)}
-.sx-preview .el{cursor:default}
 @media (max-width:760px){
   .sx{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) calc(56px + env(safe-area-inset-bottom,0px));height:calc(100svh - 67px)}
   .sx-top{flex-wrap:wrap;height:auto;padding:8px 10px;row-gap:6px}
