@@ -41,16 +41,14 @@ export function extractImagePalette(img: HTMLImageElement): string[] {
 
 /**
  * Read a user-selected image file into a data URL and dominant 5-tone hex palette.
- * Rejects with a user-facing message on FileReader errors, decode errors, or unsupported HEIC/HEIF files.
+ * HEIC/HEIF is attempted like any photo (Safari 17+ decodes it); only when the browser can't read or
+ * decode it does it reject, with the HEIC conversion hint instead of the generic message.
  */
 export function readPhotoSearchPalette(file: File): Promise<{ src: string; pal: string[] }> {
-  if (isHeicPhoto(file)) {
-    return Promise.reject(new Error(HEIC_UNSUPPORTED_MESSAGE));
-  }
-
+  const heic = isHeicPhoto(file);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error(PHOTO_READ_ERROR_MESSAGE));
+    reader.onerror = () => reject(new Error(heic ? HEIC_UNSUPPORTED_MESSAGE : PHOTO_READ_ERROR_MESSAGE));
     reader.onload = () => {
       const src = typeof reader.result === 'string' ? reader.result : '';
       if (!src) {
@@ -58,7 +56,7 @@ export function readPhotoSearchPalette(file: File): Promise<{ src: string; pal: 
         return;
       }
       const img = new Image();
-      img.onerror = () => reject(new Error(isHeicPhoto(file) ? HEIC_UNSUPPORTED_MESSAGE : PHOTO_DECODE_ERROR_MESSAGE));
+      img.onerror = () => reject(new Error(heic ? HEIC_UNSUPPORTED_MESSAGE : PHOTO_DECODE_ERROR_MESSAGE));
       img.onload = () => {
         try {
           const pal = extractImagePalette(img);

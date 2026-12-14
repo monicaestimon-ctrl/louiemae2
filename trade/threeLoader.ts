@@ -78,6 +78,10 @@ export function gltfLoader(renderer?: THREE.WebGLRenderer): Promise<LoaderInstan
       loader.setKTX2Loader(ktx2);
     }
     return loader;
+  }).catch((err) => {
+    // A failed chunk or decoder import must not poison every later GLB load: retry next time.
+    gltfPromise = null;
+    throw err;
   }));
 }
 

@@ -14,7 +14,9 @@ export function Turntable({
 }) {
   const cv = useRef<ComponentRef<'canvas'>>(null);
   const [three, failed] = useThree();
-  const [err, setErr] = useState('');
+  // The error belongs to the model that failed, so a different url starts clean.
+  const [failure, setFailure] = useState<{ url: string; message: string } | null>(null);
+  const err = failure?.url === url ? failure.message : '';
 
   useEffect(() => {
     if (!three || !url || !cv.current) return;
@@ -69,7 +71,7 @@ export function Turntable({
         raf = window.requestAnimationFrame(tick);
       },
       () => {
-        if (live) setErr('This model could not be read.');
+        if (live) setFailure({ url, message: 'This model could not be read.' });
       }
     );
 

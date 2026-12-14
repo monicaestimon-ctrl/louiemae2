@@ -144,6 +144,20 @@ describe('startFilmScrollLoop', () => {
     expect(ioDisconnect).toHaveBeenCalledOnce();
   });
 
+  it('re-applies the resting frame when the video loads, seeks or pauses (iOS warm-up), without a rAF loop', () => {
+    const section = document.createElement('section');
+    const video = new window.EventTarget();
+    const onFrame = vi.fn();
+    const stop = startFilmScrollLoop({ section, getTarget: () => 3, onFrame, video, prefersReducedMotion: () => false });
+    onFrame.mockClear();
+    for (const type of ['loadedmetadata', 'seeked', 'pause']) video.dispatchEvent(new Event(type));
+    expect(onFrame.mock.calls).toEqual([[3], [3], [3]]);
+    expect(rafSpy).not.toHaveBeenCalled();
+    stop();
+    video.dispatchEvent(new Event('pause'));
+    expect(onFrame).toHaveBeenCalledTimes(3);
+  });
+
   it('honors prefers-reduced-motion by snapping directly to target without easing frames', () => {
     const section = document.createElement('section');
     let target = 0;

@@ -5,7 +5,10 @@ export interface FilmScrollLoopOptions {
   getTarget: () => number;
   /** Apply the current smoothed position (seconds) to video and UI state. */
   onFrame: (current: number) => void;
-  /** Optional video element; re-syncs once when metadata arrives or a seek finishes. */
+  /**
+   * Optional video element; re-syncs once when metadata arrives, a seek finishes, or playback
+   * pauses (the iOS play()+pause() warm-up advances currentTime without a seek).
+   */
   video?: {
     addEventListener: (type: string, listener: () => void) => void;
     removeEventListener: (type: string, listener: () => void) => void;
@@ -99,6 +102,7 @@ export function startFilmScrollLoop(options: FilmScrollLoopOptions): () => void 
   window.addEventListener('resize', kick, { passive: true });
   options.video?.addEventListener('loadedmetadata', syncVideo);
   options.video?.addEventListener('seeked', syncVideo);
+  options.video?.addEventListener('pause', syncVideo);
 
   return () => {
     disposed = true;
@@ -108,5 +112,6 @@ export function startFilmScrollLoop(options: FilmScrollLoopOptions): () => void 
     window.removeEventListener('resize', kick);
     options.video?.removeEventListener('loadedmetadata', syncVideo);
     options.video?.removeEventListener('seeked', syncVideo);
+    options.video?.removeEventListener('pause', syncVideo);
   };
 }

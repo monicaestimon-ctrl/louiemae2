@@ -3,6 +3,8 @@ import { feetInchesToMeters, metersToFeetInches, type CalibrationUnits } from '.
 
 const MIN_WIDTH_M = 0.5;
 const MAX_WIDTH_M = 40;
+const inRange = (m: number | undefined): m is number =>
+  m !== undefined && Number.isFinite(m) && m >= MIN_WIDTH_M && m <= MAX_WIDTH_M;
 
 export interface RoomWidthCalibrationProps {
   widthM?: number;
@@ -21,36 +23,68 @@ export function RoomWidthCalibration({
   const initialImperial = widthM ? metersToFeetInches(widthM) : { feet: 0, inches: 0 };
   const [feetDraft, setFeetDraft] = useState<string>(widthM ? String(initialImperial.feet) : '');
   const [inchesDraft, setInchesDraft] = useState<string>(widthM ? String(initialImperial.inches) : '');
+  // Metres keep their own draft too, so a partial entry such as "0" on the way to "0.8" stays
+  // on screen instead of being replaced by the last committed width.
+  const [metresDraft, setMetresDraft] = useState<string>(widthM ? String(widthM) : '');
+  const [outOfRange, setOutOfRange] = useState(false);
   const [syncedWidthM, setSyncedWidthM] = useState<number | undefined>(widthM);
 
   if (syncedWidthM !== widthM) {
     setSyncedWidthM(widthM);
+    setOutOfRange(false);
     if (widthM && Number.isFinite(widthM) && widthM > 0) {
       const next = metersToFeetInches(widthM);
       setFeetDraft(String(next.feet));
       setInchesDraft(String(next.inches));
+      setMetresDraft(String(widthM));
     } else {
       setFeetDraft('');
       setInchesDraft('');
+      setMetresDraft('');
     }
   }
+
+  /** Commit a width only when it is a real wall width; anything else stays a draft with a note. */
+  const commit = (nextMeters: number | undefined, from: CalibrationUnits) => {
+    if (!inRange(nextMeters)) {
+      setOutOfRange(true);
+      return;
+    }
+    setOutOfRange(false);
+    // Keep the other unit's fields in step with the committed width.
+    if (from === 'ft') setMetresDraft(String(nextMeters));
+    else {
+      const imperial = metersToFeetInches(nextMeters);
+      setFeetDraft(String(imperial.feet));
+      setInchesDraft(String(imperial.inches));
+    }
+    setSyncedWidthM(nextMeters);
+    onChange(nextMeters);
+  };
+
+  const clear = () => {
+    setOutOfRange(false);
+    setFeetDraft('');
+    setInchesDraft('');
+    setMetresDraft('');
+    setSyncedWidthM(undefined);
+    onChange(undefined);
+  };
+
+  const updateMetres = (raw: string) => {
+    if (raw.trim() === '') return clear();
+    setMetresDraft(raw);
+    commit(Number(raw), 'm');
+  };
 
   const updateImperial = (nextFeetStr: string, nextInchesStr: string) => {
     setFeetDraft(nextFeetStr);
     setInchesDraft(nextInchesStr);
-    if (nextFeetStr.trim() === '' && nextInchesStr.trim() === '') {
-      setSyncedWidthM(undefined);
-      onChange(undefined);
-      return;
-    }
+    if (nextFeetStr.trim() === '' && nextInchesStr.trim() === '') return clear();
     const f = nextFeetStr.trim() === '' ? 0 : Number(nextFeetStr);
     const i = nextInchesStr.trim() === '' ? 0 : Number(nextInchesStr);
-    if ((nextFeetStr.trim() !== '' && (!Number.isFinite(f) || f < 0)) || (nextInchesStr.trim() !== '' && (!Number.isFinite(i) || i < 0))) {
-      return;
-    }
-    const nextMeters = feetInchesToMeters(f, i);
-    setSyncedWidthM(nextMeters);
-    onChange(nextMeters);
+    if (!Number.isFinite(f) || f < 0 || !Number.isFinite(i) || i < 0) return commit(undefined, 'ft');
+    commit(feetInchesToMeters(f, i), 'ft');
   };
 
   return (
@@ -85,18 +119,8 @@ export function RoomWidthCalibration({
             max={MAX_WIDTH_M}
             step={0.1}
             placeholder="e.g. 4.2"
-            value={widthM ?? ''}
-            onChange={(e) => {
-              const raw = e.target.value;
-              if (raw === '') {
-                onChange(undefined);
-                return;
-              }
-              const parsed = Number(raw);
-              if (Number.isFinite(parsed) && parsed > 0) {
-                onChange(parsed);
-              }
-            }}
+            value={metresDraft}
+            onChange={(e) => updateMetres(e.target.value)}
             aria-label="Photo width in metres"
           />
           <span className="sx-note">metres</span>
@@ -136,10 +160,12 @@ export function RoomWidthCalibration({
         </span>
       )}
 
-      <span className="sx-note">
-        {widthM
-          ? 'Pieces in the room view are drawn at their real width.'
-          : 'Give the width and pieces in the room view are drawn at true scale.'}
+      <span className="sx-note" aria-live="polite" style={outOfRange ? { color: 'var(--bad)' } : undefined}>
+        {outOfRange
+          ? 'Use a wall width from 0.5 to 40 m (about 1 ft 8 in to 131 ft).'
+          : widthM
+            ? 'Pieces in the room view are drawn at their real width.'
+            : 'Give the width and pieces in the room view are drawn at true scale.'}
       </span>
     </div>
   );

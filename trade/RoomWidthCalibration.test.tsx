@@ -51,4 +51,39 @@ describe('RoomWidthCalibration', () => {
     fireEvent.change(screen.getByLabelText('Photo width in metres'), { target: { value: '' } });
     expect(screen.getByTestId('width-m')).toHaveTextContent('none');
   });
+
+  it('keeps a partial metres entry while typing after a clear', () => {
+    render(<Harness initialWidthM={4.2} initialUnits="m" />);
+    const input = screen.getByLabelText('Photo width in metres');
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.change(input, { target: { value: '0' } });
+    expect(input).toHaveValue(0);
+    expect(screen.getByTestId('width-m')).toHaveTextContent('none');
+    fireEvent.change(input, { target: { value: '0.8' } });
+    expect(input).toHaveValue(0.8);
+    expect(screen.getByTestId('width-m')).toHaveTextContent('0.8');
+  });
+
+  it('commits only wall widths from 0.5 to 40 m in either unit and says why', () => {
+    render(<Harness initialWidthM={4.2} initialUnits="m" />);
+    const metres = screen.getByLabelText('Photo width in metres');
+    fireEvent.change(metres, { target: { value: '55' } });
+    expect(screen.getByTestId('width-m')).toHaveTextContent('4.2');
+    expect(screen.getByText(/from 0\.5 to 40 m/)).toBeInTheDocument();
+    fireEvent.change(metres, { target: { value: '40' } });
+    expect(screen.getByTestId('width-m')).toHaveTextContent('40');
+    expect(screen.queryByText(/from 0\.5 to 40 m/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Feet & inches' }));
+    const feet = screen.getByLabelText('Photo width feet');
+    const inches = screen.getByLabelText('Photo width inches');
+    fireEvent.change(feet, { target: { value: '0' } });
+    fireEvent.change(inches, { target: { value: '6' } });
+    expect(screen.getByTestId('width-m')).toHaveTextContent('40');
+    expect(screen.getByText(/from 0\.5 to 40 m/)).toBeInTheDocument();
+    fireEvent.change(feet, { target: { value: '200' } });
+    expect(screen.getByTestId('width-m')).toHaveTextContent('40');
+    fireEvent.change(feet, { target: { value: '10' } });
+    expect(screen.getByTestId('width-m')).toHaveTextContent('3.2');
+  });
 });
