@@ -76,7 +76,10 @@ export function ProductGallery({
   const revealThumbs = () => {
     if (!deferredThumbsReady) setDeferredThumbsReady(true);
   };
-  const go = (next: number) => setPicked({ lead, index: (next + count) % count });
+  const go = (next: number) => {
+    revealThumbs();
+    setPicked({ lead, index: (next + count) % count });
+  };
   const start = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
   const label = count > 1 ? `${alt}, image ${index + 1} of ${count}` : alt;
@@ -190,10 +193,7 @@ export function ProductGallery({
                   type="button"
                   aria-label={`Show image ${i + 1} of ${count}`}
                   aria-current={i === index ? 'true' : undefined}
-                  onClick={() => {
-                    revealThumbs();
-                    go(i);
-                  }}
+                  onClick={() => go(i)}
                   className={`block h-16 w-16 overflow-hidden bg-[#f3efe8] border transition motion-reduce:transition-none md:h-20 md:w-20 ${i === index ? 'border-earth' : 'border-earth/15 hover:border-earth/40'}`}
                 >
                   {showImage ? (

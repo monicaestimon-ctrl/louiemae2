@@ -123,10 +123,10 @@ export function LiveShell() {
   if (accountPending || me === undefined) {
     if (timedOut) return <Recovery retry={() => window.location.reload()} />;
     // On first public load of catalog routes (e.g. /trade/), subscribe to the anonymous
-    // catalog in parallel with holm.me so both resolve in a single WebSocket round trip.
+    // catalog in parallel with holm.me once auth confirms the visitor is not signed in.
     // CatalogShell withholds installing/rendering until accountReady is confirmed, and
     // any signed-in viewer remounts under its own viewerKey with a fresh pagination id.
-    if (!settledOnce && !independent && !auth.isAuthenticated) {
+    if (!settledOnce && !independent && !auth.isLoading && !auth.isAuthenticated && me === undefined) {
       return <ViewerRoutes key="anonymous:false" me={undefined} accountReady={false} route={entryRoute} />;
     }
     return document.getElementById('holm-shell') ? null : <main className="holm-boot" aria-busy="true"><p role="status">Verifying account access…</p></main>;

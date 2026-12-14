@@ -336,3 +336,52 @@ it('subscribes to the anonymous home catalog in parallel with holm.me while with
   expect(screen.getByText('Verified catalog')).toBeTruthy();
   expect(document.getElementById('holm-shell')).toBeNull();
 });
+
+it('does not start catalog queries while auth is still loading on home', () => {
+  mocks.authLoading = true;
+  mocks.authenticated = false;
+  mocks.me = undefined;
+  mocks.rows = [{ id: 'anon-row' }];
+  mocks.status = 'Exhausted';
+  render(<LiveShell />);
+  expect(mocks.catalogQueries).not.toHaveBeenCalled();
+  expect(mocks.install).not.toHaveBeenCalled();
+  expect(screen.queryByText('Verified catalog')).toBeNull();
+});
+
+it('never installs pre-settle anonymous rows when a signed-in trade viewer resolves and resubscribes under the new key', () => {
+  mocks.authLoading = false;
+  mocks.authenticated = false;
+  mocks.me = undefined;
+  mocks.rows = [{ id: 'anon-pre-settle' }];
+  mocks.status = 'Exhausted';
+  mocks.curated = [];
+  const view = render(<LiveShell />);
+  expect(mocks.catalogQueries).toHaveBeenCalledTimes(1);
+  expect(mocks.install).not.toHaveBeenCalled();
+  expect(screen.queryByText('Verified catalog')).toBeNull();
+
+  // Auth resolves as a signed-in verified trade account: pre-settle rows must never be installed,
+  // and ViewerRoutes must remount under the trade viewer key with a fresh catalog subscription.
+  mocks.authenticated = true;
+  mocks.me = { signedIn: true, verified: true, email: 'trade@studio.test' };
+  mocks.rows = [{ id: 'trade-priced' }];
+  view.rerender(<LiveShell />);
+
+  expect(mocks.catalogQueries.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(mocks.install.mock.calls.some(([rows]) => Array.isArray(rows) && rows.some((r: { id?: string }) => r.id === 'anon-pre-settle'))).toBe(false);
+  expect(mocks.install).toHaveBeenLastCalledWith([{ id: 'trade-priced' }]);
+  expect(screen.getByText('Verified catalog')).toBeTruthy();
+});
+
+it.each(['hub', 'admin', 'partner-terms'])('issues zero catalog queries before settle on independent route #%s', (route) => {
+  window.history.replaceState(null, '', `/trade/#${route}`);
+  mocks.authLoading = false;
+  mocks.authenticated = false;
+  mocks.me = undefined;
+  mocks.rows = [{ id: 'should-not-query' }];
+  mocks.status = 'Exhausted';
+  render(<LiveShell />);
+  expect(mocks.catalogQueries).not.toHaveBeenCalled();
+  expect(mocks.install).not.toHaveBeenCalled();
+});

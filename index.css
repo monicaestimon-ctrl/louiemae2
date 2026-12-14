@@ -333,12 +333,18 @@ html::-webkit-scrollbar-corner,
 }
 
 /* Sections well below the first screen: the browser skips their layout and painting until
-   they come near the viewport, which keeps the app's first render light. Keep the intrinsic
-   height at or above the tallest section across desktop and mobile widths so skipped sections
-   never report descendant bounding rects overlapping the next section's interactive targets. */
+   they come near the viewport, which keeps the app's first render light. */
 .below-fold {
   content-visibility: auto;
-  contain-intrinsic-size: auto 1800px;
+  contain-intrinsic-size: auto 900px;
+}
+
+/* Tall homepage sections (Recommended Products ~1,383px mobile, Kids ~1,717px mobile):
+   sized above their measured heights with margin so skipped sections never report
+   descendant bounding rects overlapping the next section's interactive targets. */
+.below-fold-tall {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1850px;
 }
 
 html :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }

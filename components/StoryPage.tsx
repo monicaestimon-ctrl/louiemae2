@@ -82,7 +82,7 @@ export const StoryPage: React.FC = () => {
             <div className="space-y-24 md:space-y-36">
 
                {/* Chapter 1 — The Heart Behind the Name */}
-               <FadeIn delay={100} className="below-fold relative z-10">
+               <FadeIn delay={100} className="relative z-10">
                   <div className="text-center mb-10">
                      <span className="text-bronze font-serif italic text-xl mb-3 block">Chapter I</span>
                      <h2 className="font-serif text-3xl md:text-5xl text-earth mb-6">{story.chapters.oneTitle}</h2>
@@ -154,7 +154,7 @@ export const StoryPage: React.FC = () => {
                   </div>
 
                   {/* Manifesto Box */}
-                  <div className="my-20 p-10 md:p-14 bg-earth text-cream text-center rounded-sm relative shadow-xl max-w-2xl mx-auto">
+                  <div className="mt-20 p-10 md:p-14 bg-earth text-cream text-center rounded-sm relative shadow-xl max-w-2xl mx-auto">
                      <div className="absolute top-3 left-3 right-3 bottom-3 border border-white/10"></div>
                      <p className="font-serif text-3xl md:text-4xl italic mb-6 leading-tight">
                         "We're more than a brand—<br />we're a story."
@@ -169,7 +169,7 @@ export const StoryPage: React.FC = () => {
                </FadeIn>
 
                {/* Sign off */}
-               <FadeIn delay={500} className="below-fold mt-16 pt-12 flex flex-col items-center text-center gap-6 relative z-10">
+               <FadeIn delay={500} className="mt-16 pt-12 flex flex-col items-center text-center gap-6 relative z-10">
                   <p className="text-[10px] uppercase tracking-[0.3em] text-bronze">With deep gratitude</p>
                   <div className="flex flex-col items-center">
                      <h3 className="font-serif text-3xl md:text-4xl font-medium text-earth mb-2 tracking-tight">Monica Alexandra Estimon</h3>

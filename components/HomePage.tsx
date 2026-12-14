@@ -284,7 +284,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* 3. Recommended Products */}
-      <section className="below-fold py-20 px-4 md:px-12 bg-cream-dark/30">
+      <section className="below-fold-tall py-20 px-4 md:px-12 bg-cream-dark/30">
         <div className="container mx-auto">
           <FadeIn className="mb-12 text-center">
             <h2 className="font-serif text-3xl md:text-5xl text-earth leading-tight max-w-5xl mx-auto mb-6">
@@ -299,7 +299,7 @@ export const HomePage: React.FC = () => {
       </section>
 
       {/* 4. Kids Categories (Detailed - Updated Asymmetrical Grid) */}
-      <section className="below-fold py-24 bg-white px-4 md:px-12">
+      <section className="below-fold-tall py-24 bg-white px-4 md:px-12">
         <div className="container mx-auto">
           <FadeIn className="text-center mb-16">
             <h2 className="font-serif text-3xl md:text-5xl text-earth leading-tight mb-4">Louie Kids & Co.</h2>
