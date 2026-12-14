@@ -1,17 +1,42 @@
-import React from 'react';
-import { createRoot } from 'react-dom/client';
-import { ConvexReactClient } from 'convex/react';
-import { ConvexAuthProvider } from '@convex-dev/auth/react';
-import './app.css';
-import { LiveShell, TradeBoundary } from './LiveShell';
+import { showStartupFailure } from '../lib/moduleRecovery';
+import { yieldToMain } from '../lib/yieldToMain';
 
-const client = new ConvexReactClient(import.meta.env.VITE_CONVEX_URL);
-createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <TradeBoundary>
-      <ConvexAuthProvider client={client}>
-        <LiveShell />
-      </ConvexAuthProvider>
-    </TradeBoundary>
-  </React.StrictMode>
-);
+async function start() {
+  // Load secondary HOLM stylesheet in parallel without blocking WebSocket/app boot:
+  // critical.css is already inlined for the header, hero film, and mobile tab bar.
+  void import('./app.css');
+
+  const reactPromise = import('react');
+  const reactDomPromise = import('react-dom/client');
+  const convexPromise = import('../lib/convexBoot');
+  const shellPromise = import('./LiveShell');
+
+  const [{ StrictMode, createElement, startTransition }, { createRoot }] = await Promise.all([
+    reactPromise,
+    reactDomPromise,
+  ]);
+  await yieldToMain();
+
+  const { createConvexClient, ConvexAuthProvider } = await convexPromise;
+  const client = createConvexClient();
+  await yieldToMain();
+
+  const { LiveShell, TradeBoundary } = await shellPromise;
+  await yieldToMain();
+
+  startTransition(() => {
+    createRoot(document.getElementById('root')!).render(
+      createElement(
+        StrictMode,
+        null,
+        createElement(
+          TradeBoundary,
+          null,
+          createElement(ConvexAuthProvider, { client, children: createElement(LiveShell) })
+        )
+      )
+    );
+  });
+}
+
+void start().catch(showStartupFailure);

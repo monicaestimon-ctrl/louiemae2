@@ -322,3 +322,17 @@ it('does not drain the catalog for server discovery, but preserves legacy fallba
   mocks.discovery = { ready: false }; view.rerender(<LiveShell />);
   expect(mocks.loadMore).toHaveBeenCalledWith(24);
 });
+
+it('subscribes to the anonymous home catalog in parallel with holm.me while withholding install until account settles', () => {
+  mocks.me = undefined; mocks.rows = [{ id: 'first' }]; mocks.status = 'CanLoadMore'; mocks.curated = [];
+  const view = render(<LiveShell />);
+  expect(mocks.catalogQueries).toHaveBeenCalled();
+  expect(mocks.install).not.toHaveBeenCalled();
+  expect(screen.queryByText('Verified catalog')).toBeNull();
+  expect(document.getElementById('holm-shell')).not.toBeNull();
+  mocks.me = { signedIn: false };
+  view.rerender(<LiveShell />);
+  expect(mocks.install).toHaveBeenLastCalledWith(mocks.rows);
+  expect(screen.getByText('Verified catalog')).toBeTruthy();
+  expect(document.getElementById('holm-shell')).toBeNull();
+});
