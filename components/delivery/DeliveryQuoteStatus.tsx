@@ -1,3 +1,4 @@
+import { formatPrice } from '../../lib/formatPrice';
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import { api } from '../../convex/_generated/api';
@@ -7,7 +8,7 @@ import { customerMessage } from '../../lib/errors';
 import { SPLIT_MAY } from '../../lib/customerCopy';
 import { useAuthToken } from '@convex-dev/auth/react';
 import { usePendingTimeout } from '../../contexts/usePendingTimeout';
-const money = (n: number) => `$${(n / 100).toFixed(2)}`;
+const money = (n: number) => formatPrice(n / 100, 'USD', true);
 import { quoteAccessFromUrl, type QuoteAccess } from '../../lib/delivery/quoteAccess';
 import { CheckoutPolicyNotice } from '../checkout/CheckoutPolicyNotice';
 export type { QuoteAccess } from '../../lib/delivery/quoteAccess';

@@ -1,3 +1,4 @@
+import { formatPrice } from '../../lib/formatPrice';
 import React, { useRef } from 'react';
 import { Minus, Plus, Trash2 } from 'lucide-react';
 import { useCart, CartItem as CartItemType } from '../../contexts/CartContext';
@@ -48,7 +49,7 @@ export const CartItem: React.FC<CartItemProps> = ({ item, review }) => {
                 <p className="text-[10px] uppercase tracking-widest text-muted-earth mt-1">
                     {product.category}
                 </p>
-                <p className="text-sm text-earth mt-1">${displayPrice.toFixed(2)}</p>
+                <p className="text-sm text-earth mt-1">{formatPrice(displayPrice, 'USD', true)}</p>
             </div>
         </div>
 
@@ -88,13 +89,13 @@ export const CartItem: React.FC<CartItemProps> = ({ item, review }) => {
             {review.status === 'error' && <p>Current details could not be checked. Retry below or remove this item.</p>}
             {review.status === 'unavailable' && <p>This option cannot currently be purchased. Your saved item is retained; remove it to continue with other items.</p>}
             {review.status === 'changed' && review.product && review.variant && <>
-                <p>Review updated price and order details: ${currentPrice!.toFixed(2)} {rules?.piecesPerPack ? 'per pack' : 'each'}; ${(currentPrice! * quantity).toFixed(2)} for quantity {quantity}.</p>
-                {(product.deliveryFee ?? 0) !== (review.product.deliveryFee ?? 0) && <p>Economy delivery per quantity: ${(product.deliveryFee ?? 0).toFixed(2)} → ${(review.product.deliveryFee ?? 0).toFixed(2)}.</p>}
+                <p>Review updated price and order details: {formatPrice(currentPrice!, 'USD', true)} {rules?.piecesPerPack ? 'per pack' : 'each'}; {formatPrice((currentPrice! * quantity), 'USD', true)} for quantity {quantity}.</p>
+                {(product.deliveryFee ?? 0) !== (review.product.deliveryFee ?? 0) && <p>Economy delivery per quantity: {formatPrice((product.deliveryFee ?? 0), 'USD', true)} → {formatPrice((review.product.deliveryFee ?? 0), 'USD', true)}.</p>}
                 <button type="button" className="min-h-11 underline" onClick={() => { titleRef.current?.focus(); acceptCurrentItem(product.id, selectedVariant?.id, review.product!, review.variant!); }}>Accept updated details for {itemLabel}</button>
             </>}
             {review.status === 'quantity' && <>
                 <p>Quantity {quantity} does not meet the current order rules. Choose a quantity to continue.</p>
-                {review.choices.map(choice => <button key={choice} type="button" className="min-h-11 mr-3 underline" onClick={() => { titleRef.current?.focus(); updateQuantity(product.id, choice, selectedVariant?.id); }}>Choose {choice} · ${(currentPrice! * choice).toFixed(2)}</button>)}
+                {review.choices.map(choice => <button key={choice} type="button" className="min-h-11 mr-3 underline" onClick={() => { titleRef.current?.focus(); updateQuantity(product.id, choice, selectedVariant?.id); }}>Choose {choice} · {formatPrice((currentPrice! * choice), 'USD', true)}</button>)}
                 {!review.choices.length && <p>Please contact us for a project quote.</p>}
             </>}
         </div>

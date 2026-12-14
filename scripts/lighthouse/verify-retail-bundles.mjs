@@ -27,8 +27,9 @@ for (const route of routes) {
     'lib/quality/fieldBootstrap.ts',
     'components/cart/CartDrawer.tsx',
     'components/ConciergePanel.tsx',
-    'components/HomeProductPreview.tsx',
-    'components/CollectionProductPreview.tsx',
+    'components/ProductQuickView.tsx',
+    'components/ProductLightbox.tsx',
+    'components/RelatedPieces.tsx',
   ]) {
     assert.ok(!seen.has(deferred), `${deferred} leaked into the initial ${route} graph`);
   }

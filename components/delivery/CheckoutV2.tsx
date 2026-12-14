@@ -1,3 +1,4 @@
+import { formatPrice } from '../../lib/formatPrice';
 import './forms.css';
 import { useFormValidation } from '../forms/useFormValidation';
 import { ValidationSummary } from '../forms/ValidationSummary';
@@ -19,7 +20,7 @@ import { checkoutDraftOwner } from '../../lib/delivery/checkoutDraft';
 import type { CheckoutDraftRef } from '../../lib/delivery/checkoutDraft';
 import { CheckoutPolicyNotice } from '../checkout/CheckoutPolicyNotice';
 
-const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
+const money = (minor: number) => formatPrice(minor / 100, 'USD', true);
 const STATES =
   'AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(
     ' '

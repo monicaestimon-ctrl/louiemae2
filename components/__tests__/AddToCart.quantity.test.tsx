@@ -31,7 +31,7 @@ afterEach(() => {
 it('discloses the minimum pack count, physical basis and merchandise amount before adding', () => {
   render(<AddToCartButton product={product} selectedVariant={variant} />);
   fireEvent.click(
-    screen.getByRole('button', { name: /Add 3 packs \(2 pieces per pack\) to Cart · \$330.00/ })
+    screen.getByRole('button', { name: /Add 3 packs \(2 pieces per pack\) to Cart · \$330$/ })
   );
   expect(add).toHaveBeenCalledWith(product, 3, variant);
 });
@@ -49,4 +49,10 @@ it('requires selection when multiple options need an explicit choice', () => {
   render(<AddToCartButton product={product} variantRequired />);
   expect(screen.getByRole('button', { name: 'Select Option First' })).toBeDisabled();
   expect(add).not.toHaveBeenCalled();
+});
+it('uses a compact label without price or pieces breakdown in the sticky bar', () => {
+  render(<AddToCartButton product={product} selectedVariant={variant} compact />);
+  const button = screen.getByRole('button', { name: 'Add 3 packs' });
+  expect(button).toHaveClass('px-4');
+  expect(button.querySelector('svg')).toHaveClass('shrink-0');
 });

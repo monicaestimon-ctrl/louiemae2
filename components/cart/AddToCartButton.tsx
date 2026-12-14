@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ShoppingBag, Check } from 'lucide-react';
 import { useCart } from '../../contexts/CartContext';
 import { Product, ProductVariant } from '../../types';
-import { publicQuantityRules } from '../../lib/orderQuantity';
+import { publicQuantityRules, validOrderQuantity } from '../../lib/orderQuantity';
+import { formatPrice } from '../../lib/formatPrice';
 import { TrendsiRequestButton } from '../TrendsiRequestButton';
 
 interface AddToCartButtonProps {
@@ -11,6 +12,10 @@ interface AddToCartButtonProps {
   variantRequired?: boolean; // True if product has variants and selection is required
   className?: string;
   variant?: 'primary' | 'secondary' | 'icon';
+  /** Requested quantity; anything outside the option's selling rules falls back to its minimum. */
+  quantity?: number;
+  /** Compact single-line label for tight sticky bars where price is shown separately. */
+  compact?: boolean;
 }
 
 export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
@@ -19,6 +24,8 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
   variantRequired = false,
   className = '',
   variant = 'primary',
+  quantity,
+  compact = false,
 }) => {
   const { addToCart, items = [] } = useCart();
   const [pendingAdd, setPendingAdd] = useState<{
@@ -55,9 +62,18 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
       suppliedRules.piecesPerPack
     );
   const quantityUnavailable = !rules;
-  const addLabel =
-    rules && (rules.minimum > 1 || rules.piecesPerPack)
-      ? `Add ${rules.minimum}${rules.piecesPerPack ? ` ${rules.minimum === 1 ? 'pack' : 'packs'} (${rules.piecesPerPack} pieces per pack)` : ''} to Cart · $${((product.price + (option?.priceAdjustment ?? 0)) * rules.minimum).toFixed(2)}`
+  const amount =
+    rules && quantity !== undefined && validOrderQuantity(quantity, rules)
+      ? quantity
+      : (rules?.minimum ?? 1);
+  const addLabel = compact
+    ? rules && rules.piecesPerPack
+      ? `Add ${amount} ${amount === 1 ? 'pack' : 'packs'}`
+      : rules && amount > 1
+        ? `Add ${amount} to Cart`
+        : 'Add to Cart'
+    : rules && (amount > 1 || rules.piecesPerPack)
+      ? `Add ${amount}${rules.piecesPerPack ? ` ${amount === 1 ? 'pack' : 'packs'} (${rules.piecesPerPack} pieces per pack)` : ''} to Cart · ${formatPrice((product.price + (option?.priceAdjustment ?? 0)) * amount)}`
       : 'Add to Cart';
   const comingSoon =
     product.fulfillmentProvider !== 'ashcroft' && product.fulfillmentProvider !== 'zuo';
@@ -79,9 +95,9 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
     setPendingAdd({
       previous: items,
       variantId: option?.id,
-      quantity: (previous?.quantity ?? 0) + rules!.minimum,
+      quantity: (previous?.quantity ?? 0) + amount,
     });
-    addToCart(product, rules!.minimum, option);
+    addToCart(product, amount, option);
 
     // Reset after animation
     clearTimeout(resetTimer.current);
@@ -134,14 +150,14 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
       >
         {isAdded ? (
           <>
-            <Check className="w-4 h-4" />
+            <Check className="w-4 h-4 shrink-0" />
             Added!
           </>
         ) : buttonText ? (
           buttonText
         ) : (
           <>
-            <ShoppingBag className="w-4 h-4" />
+            <ShoppingBag className="w-4 h-4 shrink-0" />
             {addLabel}
           </>
         )}
@@ -154,18 +170,18 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
     <button
       onClick={handleClick}
       disabled={isDisabled}
-      className={`w-full bg-earth text-cream py-4 text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${className}`}
+      className={`w-full bg-earth text-cream px-4 py-4 text-[10px] uppercase tracking-[0.2em] hover:bg-bronze transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 ${className}`}
     >
       {isAdded ? (
         <>
-          <Check className="w-4 h-4" />
-          Added to Cart!
+          <Check className="w-4 h-4 shrink-0" />
+          {compact ? 'Added!' : 'Added to Cart!'}
         </>
       ) : buttonText ? (
         buttonText
       ) : (
         <>
-          <ShoppingBag className="w-4 h-4" />
+          <ShoppingBag className="w-4 h-4 shrink-0" />
           {addLabel}
         </>
       )}

@@ -2,8 +2,7 @@ import React, { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import { Modal } from './Modal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { loadModule } from '../lib/moduleRecovery';
-const HomePreview = lazy(() => loadModule(() => import('./HomeProductPreview')));
-const CollectionPreview = lazy(() => loadModule(() => import('./CollectionProductPreview')));
+const QuickView = lazy(() => loadModule(() => import('./ProductQuickView')));
 /** Suspense can remove the focused fallback without rerendering its parent modal. */
 function RestoreDialogFocus({ children }: { children: React.ReactNode }) {
   const anchor = useRef<globalThis.HTMLSpanElement>(null);
@@ -46,32 +45,28 @@ function LoadState({ failed = false, onClose }: { failed?: boolean; onClose: () 
     </div>
   );
 }
+/** Quick View for any product card; the component loads on first open. */
 export function LazyProductPreview({
   productId,
   onClose,
-  presentation = 'home',
-  collectionTitle = '',
+  collectionTitle,
   initialVariantId,
 }: {
   productId: string | null;
   onClose: () => void;
-  presentation?: 'home' | 'collection';
   collectionTitle?: string;
   initialVariantId?: string;
 }) {
   if (!productId) return null;
-  const content =
-    presentation === 'collection' ? (
-      <CollectionPreview
-        key={`${productId}:${initialVariantId ?? ''}`}
-        productId={productId}
-        collectionTitle={collectionTitle}
-        initialVariantId={initialVariantId}
-        onClose={onClose}
-      />
-    ) : (
-      <HomePreview key={productId} productId={productId} onClose={onClose} />
-    );
+  const content = (
+    <QuickView
+      key={`${productId}:${initialVariantId ?? ''}`}
+      productId={productId}
+      collectionTitle={collectionTitle}
+      initialVariantId={initialVariantId}
+      onClose={onClose}
+    />
+  );
   return (
     <Modal open label="Product details" onClose={onClose}>
       <ErrorBoundary key={productId} fallback={<LoadState failed onClose={onClose} />}>

@@ -4,7 +4,6 @@ import { navigatePlainLink } from '../lib/navigation';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FadeIn } from './FadeIn';
-import { GlassButton } from './ui/GlassButton';
 import { FASHION_CATEGORIES, KIDS_CATEGORIES, INITIAL_SITE_CONTENT } from '../constants';
 import { useSite } from '../contexts/BlogContext';
 import { useNewsletter } from '../contexts/NewsletterContext';
@@ -15,6 +14,7 @@ import { HomeCustomSections } from './HomeCustomSections';
 import { responsiveImage } from '../lib/responsiveImage';
 
 const DEFAULT_HERO_IMAGE = INITIAL_SITE_CONTENT.home.hero.image;
+const homeCta = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-sm border px-6 py-3 text-xs uppercase tracking-[0.2em] motion-safe:transition-colors';
 const heroShell = () => document.getElementById('lm-shell');
 const furnitureFallback: CollectionConfig = { id: 'furniture', title: 'Furniture', subtitle: '', heroImage: '', subcategories: [] };
 
@@ -110,11 +110,11 @@ export const HomePage: React.FC = () => {
               <span className="italic">{home.hero.titleLine2}</span>
             </h1>
             <div className="motion-safe:animate-hero-in [animation-delay:300ms]">
-              <GlassButton
-                onClick={() => navigateTo('#collection/new')}
+              <a href="/#collection/new" onClick={event => navigatePlainLink(event, '#collection/new', navigateTo)}
+                className={homeCta + ' border-cream/70 bg-earth/65 text-cream hover:bg-earth'}
               >
                 New Collection
-              </GlassButton>
+              </a>
             </div>
           </div>
         </section>
@@ -186,7 +186,7 @@ export const HomePage: React.FC = () => {
               <img
                 loading="lazy"
                 decoding="async"
-                {...responsiveImage(home.categoryImages.fashion, '(min-width: 1024px) 50vw, 100vw')}
+                {...responsiveImage(home.categoryImages.fashion, '(min-width: 768px) 33vw, 100vw')}
                 alt=""
                 className="w-full h-full object-cover object-top transition-transform duration-[1.5s] group-hover:scale-105"
               />
@@ -205,7 +205,7 @@ export const HomePage: React.FC = () => {
               <img
                 loading="lazy"
                 decoding="async"
-                {...responsiveImage(home.categoryImages.kids, '(min-width: 1024px) 50vw, 100vw')}
+                {...responsiveImage(home.categoryImages.kids, '(min-width: 768px) 33vw, 100vw')}
                 alt=""
                 className="w-full h-full object-cover object-top transition-transform duration-[1.5s] group-hover:scale-105"
               />
@@ -224,7 +224,7 @@ export const HomePage: React.FC = () => {
               <img
                 loading="lazy"
                 decoding="async"
-                {...responsiveImage(home.categoryImages.journal, '(min-width: 1024px) 50vw, 100vw')}
+                {...responsiveImage(home.categoryImages.journal, '(min-width: 768px) 33vw, 100vw')}
                 alt=""
                 className="w-full h-full object-cover transition-transform duration-[1.5s] group-hover:scale-105"
               />
@@ -245,12 +245,11 @@ export const HomePage: React.FC = () => {
             Shop The Mae Collective
           </h2>
           <div className="flex justify-center">
-            <GlassButton
-              onClick={() => navigateTo('#collection/fashion')}
-              variant="dark"
+            <a href="/#collection/fashion" onClick={event => navigatePlainLink(event, '#collection/fashion', navigateTo)}
+              className={homeCta + ' border-earth text-earth hover:bg-earth hover:text-cream'}
             >
               Shop All
-            </GlassButton>
+            </a>
           </div>
         </FadeIn>
 
@@ -265,7 +264,7 @@ export const HomePage: React.FC = () => {
                   <img
                     loading="lazy"
                     decoding="async"
-                    {...responsiveImage(cat.image, '(min-width: 1024px) 50vw, 100vw')}
+                    {...responsiveImage(cat.image, '(min-width: 768px) 25vw, 50vw')}
                     alt={cat.title}
                     className="w-full h-full object-cover transition-transform duration-[1.5s] group-hover:scale-105"
                   />
@@ -326,7 +325,8 @@ export const HomePage: React.FC = () => {
                     <picture>
                       <source
                         media="(max-width: 767px)"
-                        srcSet="/images/brand/girls-dress1.png"
+                        srcSet={responsiveImage('/images/brand/girls-dress1.png').srcSet}
+                        sizes="100vw"
                       />
                       <img
                         {...responsiveImage(cat.image, '(min-width: 1024px) 50vw, 100vw')}
@@ -441,13 +441,13 @@ export const HomePage: React.FC = () => {
 
             <p role="status" className="min-h-6 text-sm text-cream">{subMessage}</p>
             <div className="flex justify-center pt-2">
-              <GlassButton
+              <button
                 type="submit"
-                variant="dark"
+                className={homeCta + ' border-cream/70 bg-cream text-earth hover:bg-cream-dark disabled:opacity-70'}
                 disabled={subStatus === 'loading' || subStatus === 'success'}
               >
                 {subStatus === 'loading' ? 'Joining...' : subStatus === 'success' ? <><Check className="w-4 h-4" /> Joined</> : 'Submit'}
-              </GlassButton>
+              </button>
             </div>
           </form>
         </FadeIn>

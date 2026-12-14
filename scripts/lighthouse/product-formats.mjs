@@ -264,13 +264,17 @@ try {
             ? ['/images/product-unavailable.svg']
             : imageEntry.widths.map((w) => `${imageEntry.base}-${w}.webp`);
       const layoutWidth = await page.evaluate(() => document.body.getBoundingClientRect().width);
+      // Match ProductPage / serverProductDocument geometry: px-5 md:px-10, max-w-7xl, md:grid-cols-12 md:gap-10 lg:gap-16, md:col-span-7.
+      const horizontalPadding = width >= 768 ? 80 : 40;
+      const containerWidth = Math.min(layoutWidth - horizontalPadding, 1280);
+      const gridGap = width >= 1024 ? 64 : 40;
+      const expectedWidth =
+        width >= 768 ? ((containerWidth - 11 * gridGap) / 12) * 7 + 6 * gridGap : containerWidth;
       for (const image of [first, last]) {
         assert.ok(
           expectedPaths.includes(new URL(image.src).pathname),
           JSON.stringify({ mode, image, expectedPaths })
         );
-        const expectedWidth =
-          width >= 768 ? (Math.min(layoutWidth - 48, 1152) - 32) / 2 : layoutWidth - 48;
         assert.ok(
           image.width > 0 &&
             image.height > 0 &&

@@ -3,6 +3,7 @@ import { useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import type { Product, ProductVariant } from '../types';
+import { formatPrice } from '../lib/formatPrice';
 import { Modal } from './Modal';
 
 export function TrendsiRequestButton({
@@ -106,8 +107,8 @@ export function TrendsiRequestButton({
             }}
           >
             <p>
-              {product.name} · {option?.name} · $
-              {(product.price + (option?.priceAdjustment ?? 0)).toFixed(2)} each
+              {product.name} · {option?.name} ·{' '}
+              {formatPrice(product.price + (option?.priceAdjustment ?? 0))} each
             </p>
             <p className="text-sm">
               Delivery and applicable tax are confirmed separately. Availability remains subject to

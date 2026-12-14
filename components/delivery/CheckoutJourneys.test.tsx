@@ -128,7 +128,7 @@ describe('checkout and receipt UI journeys (mixed cart, guest, signed-in, trade)
     fillAddress('guest@example.com');
     fireEvent.click(screen.getByRole('button', { name: 'Review delivery and total' }));
 
-    const payButton = await screen.findByRole('button', { name: 'Pay $1230.86' });
+    const payButton = await screen.findByRole('button', { name: 'Pay $1,230.86' });
     expect(screen.getByText('Supplier standard delivery + Parcel delivery')).toBeInTheDocument();
     expect(screen.getByText('$78.99')).toBeInTheDocument();
     const breakdown = screen.getByRole('list', { name: 'Delivery breakdown by shipment' });

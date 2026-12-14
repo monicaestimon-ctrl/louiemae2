@@ -9,28 +9,97 @@ import { MAX_ORDER_QUANTITY, publicQuantityRules } from '../lib/orderQuantity';
 import { v } from 'convex/values';
 import { viewer } from './holmAccess';
 import { reserveCredit } from './holmCredit';
-import { internalMutation, internalQuery, query } from './_generated/server';
+import { internalMutation, internalQuery, query, type QueryCtx } from './_generated/server';
+import type { Doc } from './_generated/dataModel';
 import { paginationOptsValidator } from 'convex/server';
 import { checkQuantity } from '../lib/commerce';
 import { launchPrice, retailDelivery, retailDescription } from '../lib/retailLaunch';
-import { retailDetail, storefrontListing, currentZuoStorefrontListing, zuoRetailEnabled } from './retailStorefront';
+import { isLighting } from '../lib/catCategory';
+import {
+  retailDetail,
+  storefrontListing,
+  currentZuoStorefrontListing,
+  zuoRetailEnabled,
+  type AshcroftReviewEvidence,
+} from './retailStorefront';
 import { resolveAttribution } from './holmPartners';
+
+async function currentRetailListing(
+  ctx: QueryCtx,
+  listing: Doc<'commerceListings'>,
+  evidence?: AshcroftReviewEvidence
+) {
+  const product = await ctx.db.get(listing.productId);
+  if (product?.provider === 'ashcroft') return storefrontListing(ctx, listing, evidence);
+  if (product?.provider === 'zuo' && zuoRetailEnabled()) {
+    const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
+    return currentZuoStorefrontListing(ctx, listing, meta?.commissionCategory === 'decor' ? 'decor' : 'furniture', evidence?.now);
+  }
+  return null;
+}
 
 export const storefrontPage = query({
   args: { paginationOpts: paginationOptsValidator },
   handler: async (ctx, args) => {
     const batch = await ctx.db.query('commerceListings').withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true)).paginate(args.paginationOpts);
-    const page = await Promise.all(batch.page.map(async listing => {
-      const product = await ctx.db.get(listing.productId);
-      if (product?.provider === 'ashcroft') return storefrontListing(ctx, listing);
-      // v2 Zuo listings appear only once Zuo retail checkout is switched on.
-      if (product?.provider === 'zuo' && zuoRetailEnabled()) {
-        const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
-        return currentZuoStorefrontListing(ctx, listing, meta?.commissionCategory === 'decor' ? 'decor' : 'furniture');
-      }
-      return null;
-    }));
+    const evidence: AshcroftReviewEvidence = { feed: await latestFeed(ctx), now: Date.now() };
+    const page = await Promise.all(batch.page.map(listing => currentRetailListing(ctx, listing, evidence)));
     return { ...batch, page: page.filter(p => p !== null) };
+  },
+});
+
+const RELATED_SCAN_LIMIT = 48;
+const RELATED_RESULT_LIMIT = 4;
+
+/** Scan a bounded window of live public listings for one collection, preferring the same category. */
+export const relatedPieces = query({
+  args: { id: v.string(), collection: v.union(v.literal('furniture'), v.literal('decor')), category: v.string() },
+  handler: async (ctx, { id, collection, category }) => {
+    const candidates = await ctx.db.query('commerceListings')
+      .withIndex('by_channel_published', q => q.eq('channel', 'retail').eq('published', true))
+      .take(RELATED_SCAN_LIMIT);
+    const evidence: AshcroftReviewEvidence = { feed: await latestFeed(ctx), now: Date.now() };
+    type RelatedCard = {
+      _id: Doc<'commerceListings'>['productId'];
+      name: string;
+      images: string[];
+      imageMedia: Doc<'commerceListings'>['snapshot']['imageMedia'];
+      price: number;
+    };
+    const sameCategory: RelatedCard[] = [];
+    const sameCollection: RelatedCard[] = [];
+    for (const listing of candidates) {
+      if (listing.productId === id) continue;
+      const sameCategoryCandidate = listing.snapshot.category === category;
+      if (!sameCategoryCandidate && sameCategory.length + sameCollection.length >= RELATED_RESULT_LIMIT)
+        continue;
+      const product = await ctx.db.get(listing.productId);
+      if (!product) continue;
+      let row = null;
+      if (product.provider === 'ashcroft') {
+        const s = listing.snapshot;
+        let listingCollection: 'furniture' | 'decor' = isLighting(`${s.category} ${s.name}`)
+          ? 'decor'
+          : 'furniture';
+        if (listingCollection !== 'decor' && listing.pricingMode === 'approved_v2') {
+          const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', listing.productId)).unique();
+          if (meta?.commissionCategory === 'decor') listingCollection = 'decor';
+        }
+        if (listingCollection !== collection) continue;
+        row = await storefrontListing(ctx, listing, evidence);
+      } else if (product.provider === 'zuo' && zuoRetailEnabled()) {
+        const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', product._id)).first();
+        const listingCollection = meta?.commissionCategory === 'decor' ? 'decor' : 'furniture';
+        if (listingCollection !== collection) continue;
+        row = await currentZuoStorefrontListing(ctx, listing, listingCollection, evidence.now);
+      }
+      if (!row || row.collection !== collection) continue;
+      const card: RelatedCard = { _id: row._id, name: row.name, images: row.images, imageMedia: row.imageMedia, price: row.price };
+      if (row.category === category) sameCategory.push(card);
+      else sameCollection.push(card);
+      if (sameCategory.length >= RELATED_RESULT_LIMIT) break;
+    }
+    return [...sameCategory, ...sameCollection].slice(0, RELATED_RESULT_LIMIT);
   },
 });
 
