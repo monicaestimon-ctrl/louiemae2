@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* global BodyInit, TextEncoder, ReadableStream */
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
@@ -9,10 +10,15 @@ import { blankCommerceDraft } from '../lib/commerce';
 import * as holmSync from './holmSync';
 import * as holmStudioUploads from './holmStudioUploads';
 import {
+  REFERENCE_READ_BUDGET,
   SHARED_BOARD_READ_CAP,
+  STUDIO_PHOTO_MAX_BYTES,
+  STUDIO_UPLOAD_DAILY_LIMIT,
   STUDIO_UPLOAD_DEFER_MS,
   STUDIO_UPLOAD_TTL_MS,
   STUDIO_UPLOAD_USER_BATCH,
+  collectStorageRefs,
+  sniffPhotoType,
 } from './holmStudioUploads';
 
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
@@ -32,11 +38,24 @@ const collage = (id: string, img: string) => ({ id, title: 'Living room', els: [
 // convex-test derives a file's URL from its content hash, so every test photo gets distinct bytes
 // (real storage URLs are unique per file).
 let photoSeq = 0;
-const photo = (type = 'image/jpeg', size = 512) => {
-  const bytes = new Uint8Array(size);
-  if (size >= 4) new DataView(bytes.buffer).setUint32(0, ++photoSeq);
-  return { bytes: bytes.buffer, type };
+const MAGIC: Record<string, number[]> = {
+  'image/jpeg': [0xff, 0xd8, 0xff],
+  'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  'image/webp': [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50],
 };
+/** Bytes that start with the real signature of `kind` (JPEG unless given). */
+const photoBytes = (kind = 'image/jpeg', size = 512) => {
+  const bytes = new Uint8Array(size);
+  bytes.set((MAGIC[kind] ?? []).slice(0, size));
+  if (size >= 20) new DataView(bytes.buffer).setUint32(16, ++photoSeq);
+  return bytes;
+};
+const ORIGIN = 'https://www.louiemae.com';
+const post = (body: BodyInit | null, type = 'image/jpeg', headers: Record<string, string> = {}): RequestInit => ({
+  method: 'POST',
+  headers: { Origin: ORIGIN, 'Content-Type': type, ...headers },
+  body,
+});
 
 function setup() {
   const t = convexTest(schema, modules);
@@ -46,7 +65,12 @@ function setup() {
     return {
       userId,
       as,
-      upload: () => as.action(api.holmSync.uploadStudioPhoto, photo()),
+      /** Uploads through POST /holm/studio-photo, as the Studio does. */
+      upload: async () => {
+        const response = await as.fetch('/holm/studio-photo', post(photoBytes()));
+        expect(response.status).toBe(200);
+        return (await response.json()) as { storageId: Id<'_storage'>; url: string };
+      },
       saveCollages: (value: unknown) => as.mutation(api.holmSync.save, { key: 'collages', value }),
     };
   };
@@ -70,7 +94,7 @@ function setup() {
 }
 
 describe('Studio photo provenance', () => {
-  it('records only photos the upload action stored itself, due 30 days later', async () => {
+  it('records only photos the upload route stored itself, due 30 days later', async () => {
     const { user, exists, claims } = setup();
     const designer = await user('designer@studio.com');
     const { storageId, url } = await designer.upload();
@@ -81,13 +105,122 @@ describe('Studio photo provenance', () => {
     ]);
   });
 
-  it('refuses unsupported, empty or oversized photos and signed-out callers without recording anything', async () => {
+  it('requires a signed-in caller and an allowed origin', async () => {
     const { t, user, claims } = setup();
     const designer = await user('designer@studio.com');
-    for (const bad of [photo('image/svg+xml'), photo('image/gif'), photo('image/jpeg', 0), photo('image/png', holmSync.MAX_PHOTO_BYTES + 1)])
-      await expect(designer.as.action(api.holmSync.uploadStudioPhoto, bad)).rejects.toThrow(/could not be used/);
-    await expect(t.action(api.holmSync.uploadStudioPhoto, photo())).rejects.toThrow(/Sign in/);
+    const anonymous = await t.fetch('/holm/studio-photo', post(photoBytes()));
+    expect(anonymous.status).toBe(401);
+    expect(await anonymous.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+    expect(anonymous.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    const foreign = await designer.as.fetch('/holm/studio-photo', post(photoBytes(), 'image/jpeg', { Origin: 'https://evil.example' }));
+    expect(foreign.status).toBe(403);
+    expect(foreign.headers.get('access-control-allow-origin')).toBeNull();
     expect(await claims()).toHaveLength(0);
+    expect(await t.run((ctx) => ctx.db.system.query('_storage').collect())).toHaveLength(0);
+  });
+
+  it('refuses unsupported, empty, oversized or mislabelled photos without storing or recording anything', async () => {
+    const { t, user, claims } = setup();
+    const designer = await user('designer@studio.com');
+    const refusals: [RequestInit, number][] = [
+      [post(photoBytes('image/svg+xml'), 'image/svg+xml'), 415],
+      [post(photoBytes('image/gif'), 'image/gif'), 415],
+      [post(new Uint8Array(0)), 415],
+      [post(null), 415],
+      // The declared type must match the file's first bytes.
+      [post(photoBytes('image/png'), 'image/jpeg'), 415],
+      [post(photoBytes('image/jpeg'), 'image/webp'), 415],
+      [post(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/png'), 415],
+      // Too large by its Content-Length, and by its actual bytes when the header understates it.
+      [post(photoBytes('image/png', 64), 'image/png', { 'Content-Length': String(STUDIO_PHOTO_MAX_BYTES + 1) }), 413],
+      [post(photoBytes('image/png', STUDIO_PHOTO_MAX_BYTES + 1), 'image/png'), 413],
+    ];
+    for (const [init, status] of refusals) {
+      const response = await designer.as.fetch('/holm/studio-photo', init);
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status,
+        body: { code: status === 413 ? 'PHOTO_TOO_LARGE' : 'UNSUPPORTED_PHOTO', error: expect.stringMatching(/could not be used/) },
+      });
+    }
+    expect(await claims()).toHaveLength(0);
+    expect(await t.run((ctx) => ctx.db.system.query('_storage').collect())).toHaveLength(0);
+    for (const kind of ['image/png', 'image/webp']) {
+      const ok = await designer.as.fetch('/holm/studio-photo', post(photoBytes(kind), kind));
+      expect(ok.status).toBe(200);
+    }
+    expect(sniffPhotoType(photoBytes('image/webp'))).toBe('image/webp');
+    expect(sniffPhotoType(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]))).toBeNull();
+  });
+
+  it('answers a narrow CORS preflight for the site origins only', async () => {
+    const { t } = setup();
+    const preflight = (origin: string) =>
+      t.fetch('/holm/studio-photo', {
+        method: 'OPTIONS',
+        headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization, content-type' },
+      });
+    const ok = await preflight(ORIGIN);
+    expect(ok.status).toBe(204);
+    expect(ok.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    expect(ok.headers.get('access-control-allow-methods')).toBe('POST, OPTIONS');
+    expect(ok.headers.get('access-control-allow-headers')).toBe('Authorization, Content-Type');
+    expect(ok.headers.get('vary')).toBe('Origin');
+    const denied = await preflight('https://evil.example');
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('caps each account at the daily limit over a rolling 24 hours, checked before storing', async () => {
+    const { t, user, claims } = setup();
+    const designer = await user('designer@studio.com');
+    const other = await user('other@studio.com');
+    for (let i = 0; i < STUDIO_UPLOAD_DAILY_LIMIT; i++) {
+      at(T0 + i * 60_000);
+      await designer.upload();
+    }
+    const stored = async () => (await t.run((ctx) => ctx.db.system.query('_storage').collect())).length;
+    const before = await stored();
+    const limited = await designer.as.fetch('/holm/studio-photo', post(photoBytes()));
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ code: 'RATE_LIMITED', error: expect.stringMatching(/tomorrow/) });
+    expect(await stored()).toBe(before);
+    // Another account is not affected, and the first upload leaving the window frees one slot.
+    await other.upload();
+    at(T0 + DAY + 1);
+    await designer.upload();
+    expect((await designer.as.fetch('/holm/studio-photo', post(photoBytes()))).status).toBe(429);
+    expect(await claims()).toHaveLength(STUDIO_UPLOAD_DAILY_LIMIT + 2);
+  });
+
+  it('deletes the stored file when recording fails (a parallel upload reached the limit first)', async () => {
+    const { t, user, claims } = setup();
+    const designer = await user('designer@studio.com');
+    const files = async () => (await t.run((ctx) => ctx.db.system.query('_storage').collect())).length;
+    // The body is read after the pre-check passes; while it streams, other uploads fill the day's limit.
+    const fillWhileStreaming = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await t.run(async (ctx) => {
+          for (let i = 0; i < STUDIO_UPLOAD_DAILY_LIMIT; i++) {
+            const storageId = await ctx.storage.store(new Blob([photoBytes()], { type: 'image/jpeg' }));
+            await ctx.db.insert('holmStudioUploads', {
+              userId: designer.userId,
+              storageId,
+              url: `https://convex.test/api/storage/parallel-${i}`,
+              createdAt: T0,
+              sweepAfter: T0 + STUDIO_UPLOAD_TTL_MS,
+            });
+          }
+        });
+        controller.enqueue(photoBytes());
+        controller.close();
+      },
+    });
+    const response = await designer.as.fetch('/holm/studio-photo', { ...post(fillWhileStreaming), duplex: 'half' } as RequestInit);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ code: 'RATE_LIMITED' });
+    // Only the parallel uploads' files remain: the route's own file was deleted.
+    expect(await files()).toBe(STUDIO_UPLOAD_DAILY_LIMIT);
+    expect(await claims()).toHaveLength(STUDIO_UPLOAD_DAILY_LIMIT);
   });
 
   it('exposes no public way to enroll an arbitrary storage id', () => {
@@ -96,14 +229,14 @@ describe('Studio photo provenance', () => {
       (entry): entry is [string, object] =>
         typeof entry[1] === 'function' && ('isPublic' in entry[1] || 'isInternal' in entry[1])
     );
-    expect(registered.map(([name]) => name).sort()).toEqual(['record', 'sweep']);
+    expect(registered.map(([name]) => name).sort()).toEqual(['canUpload', 'record', 'sweep']);
     for (const [name, fn] of registered) expect({ name, isPublic: 'isPublic' in fn }).toEqual({ name, isPublic: false });
   });
 
   it('never records or sweeps photos from the older upload-URL path (deploy-skew fallback)', async () => {
     const { t, user, exists, claims, sweep } = setup();
     const designer = await user('designer@studio.com');
-    // What a client does against a server without uploadStudioPhoto: store, then ask for the URL.
+    // What a client does against a server without the studio-photo route: store, then ask for the URL.
     const fileId = await t.run((ctx) => ctx.storage.store(new Blob([new Uint8Array(512)], { type: 'image/jpeg' })));
     await t.run((ctx) => (ctx.db as unknown as { patch(id: unknown, v: object): Promise<void> }).patch(fileId, { contentType: 'image/jpeg' }));
     expect(await designer.as.mutation(api.holmSync.inspoUploadUrl, {})).toEqual(expect.any(String));
@@ -214,13 +347,47 @@ describe('Studio photo deletion rule', () => {
   });
 });
 
+describe('Studio photo sweep read budget', () => {
+  it('counts object keys as well as values', () => {
+    expect(collectStorageRefs({ ['k'.repeat(5000)]: 1 }, new Set())).toBeGreaterThanOrEqual(5000);
+  });
+
+  it('defers instead of deleting when collage and board text (items included) exceed the read budget', async () => {
+    const { t, user, exists, claim, sweep, product } = setup();
+    const designer = await user('designer@studio.com');
+    const { storageId } = await designer.upload();
+    const productId = await product();
+    const note = 'n'.repeat(700_000);
+    const boards = Math.ceil(REFERENCE_READ_BUDGET / note.length) + 1;
+    expect(boards).toBeLessThan(SHARED_BOARD_READ_CAP);
+    await t.run(async (ctx) => {
+      for (let i = 0; i < boards; i++)
+        await ctx.db.insert('holmSharedBoards', {
+          slug: `board${String(i).padStart(7, '0')}`,
+          ownerId: designer.userId,
+          title: 'Board',
+          mode: 'presentation',
+          by: 'Designer',
+          items: [{ productId, note }],
+          createdAt: T0 - i,
+        });
+    });
+    at(T0 + 2 * DAY);
+    await designer.saveCollages([collage('c1', 'data:image/png;base64,AA')]);
+    const now = T0 + 31 * DAY;
+    expect(await sweep(now)).toMatchObject({ deleted: 0, deferred: 1 });
+    expect(await exists(storageId)).toBe(true);
+    expect((await claim(storageId))?.sweepAfter).toBe(now + STUDIO_UPLOAD_DEFER_MS);
+  });
+});
+
 describe('Studio photo adoption by exact URL', () => {
   it('adopts the right claim among more than 100 pending ones', async () => {
     const { user, claims } = setup();
     const designer = await user('designer@studio.com');
     const uploads = [];
     for (let i = 0; i < 120; i++) {
-      at(T0 + i * 1000);
+      at(T0 + i * 30 * 60_000);
       uploads.push(await designer.upload());
     }
     const last = uploads.at(-1)!;
@@ -276,14 +443,19 @@ describe('Studio photo sweep is bounded', () => {
     const other = await user('other@studio.com');
     // The owner has more claims than one batch and no later save: all deferred, none deleted.
     const owned = [];
-    for (let i = 0; i < STUDIO_UPLOAD_USER_BATCH + 5; i++) owned.push(await owner.upload());
+    // Spaced out so the uploads stay under the daily limit.
+    for (let i = 0; i < STUDIO_UPLOAD_USER_BATCH + 5; i++) {
+      at(T0 + i * 30 * 60_000);
+      owned.push(await owner.upload());
+    }
     // The other user's photo is provably unused.
     at(T0 + 1000);
     const theirs = await other.upload();
     at(T0 + 2 * DAY);
     await other.saveCollages([collage('c1', 'data:image/png;base64,AA')]);
 
-    const now = T0 + 31 * DAY;
+    // Every owner claim (the last uploaded about 27 hours after the first) is due by now.
+    const now = T0 + 32 * DAY;
     const first = await sweep(now);
     expect(first).toEqual({ userId: owner.userId, deleted: 0, adopted: 0, deferred: STUDIO_UPLOAD_USER_BATCH });
     await t.finishAllScheduledFunctions(vi.runAllTimers);

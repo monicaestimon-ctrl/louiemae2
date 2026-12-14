@@ -1,14 +1,16 @@
-import { v } from 'convex/values';
-import { internalMutation, type MutationCtx } from './_generated/server';
+import { ConvexError, v } from 'convex/values';
+import { getAuthUserId } from '@convex-dev/auth/server';
+import { httpAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 
 /**
  * Studio room photos go to file storage before any collage is saved, so a photo the Studio drops
  * (replaced, removed, tab closed) would otherwise stay stored forever. Only photos stored by
- * holmSync.uploadStudioPhoto get a row here: the server stores the bytes and records the row in
- * the same call, so no caller can enroll any other file. Files without a row (inspiration images,
- * covers, photos from the older upload-URL path) are never touched.
+ * the POST /holm/studio-photo route (studioPhotoUpload below) get a row here: the server stores the
+ * request body and records the row in the same request, so no caller can enroll any other file.
+ * Files without a row (inspiration images, covers, photos from the older upload-URL path) are
+ * never touched.
  *
  * The rule is "when in doubt, keep the file". A photo is deleted only with positive proof that
  * nothing uses it anymore:
@@ -23,6 +25,10 @@ import type { Doc, Id } from './_generated/dataModel';
  * that it never managed to save (offline, or over the size limit) for more than 30 days while
  * another device keeps saving collages without it, the photo is removed and that device's
  * unsaved collage loses its background.
+ *
+ * Accepted limit: Undo can bring back a photo the Studio replaced. If that photo was never in a
+ * saved collage or shared board and the sweep has since removed it (30+ days after upload, after
+ * later collage saves without it), the restored background no longer loads.
  */
 const DAY = 86_400_000;
 export const STUDIO_UPLOAD_TTL_MS = 30 * DAY;
@@ -33,9 +39,13 @@ export const STUDIO_UPLOAD_USER_BATCH = 50;
 /** Each continuation handles one user, so this caps the users handled per daily run. */
 export const MAX_STUDIO_UPLOAD_SWEEP_CONTINUATIONS = 200;
 /** Shared boards read for one user; a user with more is deferred, never deleted from. */
-export const SHARED_BOARD_READ_CAP = 100;
-/** Approximate characters of collage and board text read for one user before deferring. */
-export const REFERENCE_READ_BUDGET = 4_000_000;
+export const SHARED_BOARD_READ_CAP = 50;
+/**
+ * Approximate characters (keys and values) of collage and board documents read for one user before
+ * deferring. Even at 3 bytes a character plus one more 1 MiB board read past the budget, the sweep
+ * stays far below Convex's 16 MiB read limit per transaction.
+ */
+export const REFERENCE_READ_BUDGET = 2_000_000;
 /** Storage URLs looked up when a collage or board is saved; any beyond are still checked by the sweep. */
 export const ADOPT_LOOKUP_CAP = 200;
 
@@ -73,7 +83,10 @@ export function collectStorageRefs(value: unknown, refs: Set<string>) {
       for (const child of item) stack.push(child);
     } else if (item && typeof item === 'object') {
       size += 8;
-      for (const child of Object.values(item)) stack.push(child);
+      for (const [key, child] of Object.entries(item)) {
+        size += key.length;
+        stack.push(child);
+      }
     } else size += 8;
   }
   return size;
@@ -82,13 +95,35 @@ export function collectStorageRefs(value: unknown, refs: Set<string>) {
 const isReferenced = (row: Doc<'holmStudioUploads'>, refs: Set<string>) =>
   refs.has(row.url) || refs.has(row.storageId) || refs.has(storagePath(row.url) ?? row.url);
 
-/** Records a photo that holmSync.uploadStudioPhoto just stored, and returns its public URL. */
+/** Studio photos one account may store in any rolling 24 hours. */
+export const STUDIO_UPLOAD_DAILY_LIMIT = 50;
+
+const uploadsInLastDay = (ctx: QueryCtx, userId: Id<'users'>, now: number) =>
+  ctx.db
+    .query('holmStudioUploads')
+    .withIndex('by_user_created', (q) => q.eq('userId', userId).gt('createdAt', now - DAY))
+    .take(STUDIO_UPLOAD_DAILY_LIMIT)
+    .then((rows) => rows.length);
+
+/** Whether the user may store another Studio photo now; checked before the route stores anything. */
+export const canUpload = internalQuery({
+  args: { userId: v.id('users') },
+  handler: async (ctx, a) => (await uploadsInLastDay(ctx, a.userId, Date.now())) < STUDIO_UPLOAD_DAILY_LIMIT,
+});
+
+/**
+ * Records a photo that the studio-photo route just stored, and returns its public URL. The daily
+ * limit is checked again here, in the same transaction as the insert, so parallel uploads cannot
+ * pass it together; the route then deletes the stored file.
+ */
 export const record = internalMutation({
   args: { userId: v.id('users'), storageId: v.id('_storage') },
   handler: async (ctx, a): Promise<string> => {
+    const now = Date.now();
+    if ((await uploadsInLastDay(ctx, a.userId, now)) >= STUDIO_UPLOAD_DAILY_LIMIT)
+      throw new ConvexError({ code: 'RATE_LIMITED' });
     const url = await ctx.storage.getUrl(a.storageId);
     if (!url) throw new Error('The photo did not upload. Try again.');
-    const now = Date.now();
     await ctx.db.insert('holmStudioUploads', {
       userId: a.userId,
       storageId: a.storageId,
@@ -146,8 +181,8 @@ async function savedReferences(ctx: MutationCtx, userId: Id<'users'>) {
       complete = false;
       break;
     }
-    read += collectStorageRefs(board.doc ?? null, refs);
-    if (board.coverId) refs.add(board.coverId);
+    // The whole board counts toward the budget (items included); its doc and cover hold the refs.
+    read += collectStorageRefs(board, refs);
   }
   if (read > REFERENCE_READ_BUDGET) complete = false;
   return { refs, lastCollagesSave: collages?.updatedAt ?? null, complete };
@@ -216,4 +251,120 @@ export const sweep = internalMutation({
       await ctx.scheduler.runAfter(0, internal.holmStudioUploads.sweep, { now, continuationsRemaining: remaining - 1 });
     return result;
   },
+});
+
+// ---------- POST /holm/studio-photo ----------
+// The photo travels as the raw request body, never as a function argument.
+
+/** Largest Studio photo accepted; the client re-encodes larger ones before sending. */
+export const STUDIO_PHOTO_MAX_BYTES = 8 * 1024 * 1024;
+export const STUDIO_PHOTO_PATH = '/holm/studio-photo';
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+type PhotoType = (typeof PHOTO_TYPES)[number];
+const ORIGINS = new Set(['https://louiemae.com', 'https://www.louiemae.com', 'http://localhost:3000', 'http://localhost:5173']);
+
+/** The image type a file's first bytes prove, or null: JPEG FF D8 FF, PNG's 8-byte signature, RIFF....WEBP. */
+export function sniffPhotoType(bytes: Uint8Array): PhotoType | null {
+  const at = (offset: number, sig: number[]) => sig.every((b, i) => bytes[offset + i] === b);
+  if (at(0, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (at(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (at(0, [0x52, 0x49, 0x46, 0x46]) && at(8, [0x57, 0x45, 0x42, 0x50])) return 'image/webp';
+  return null;
+}
+
+const corsOrigin = (request: Request) => {
+  const origin = request.headers.get('origin');
+  return origin && ORIGINS.has(origin) ? origin : null;
+};
+
+const reply = (status: number, origin: string | null, body: Record<string, unknown>) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      Vary: 'Origin',
+      ...(origin ? { 'Access-Control-Allow-Origin': origin } : {}),
+    },
+  });
+
+const RATE_LIMITED = 'You have saved a lot of room photos today. This one stays on this device; try again tomorrow.';
+const UNUSABLE = 'This photo could not be used. Try a JPEG, PNG or WebP under 8 MB.';
+
+/** Reads at most `max` bytes of the body; null when it is longer. */
+async function readBounded(request: Request, max: number) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+export const studioPhotoOptions = httpAction(async (_ctx, request) => {
+  const origin = corsOrigin(request);
+  if (!origin) return reply(403, null, { code: 'FORBIDDEN', error: 'Origin not allowed.' });
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Max-Age': '600',
+      'Cache-Control': 'no-store',
+      Vary: 'Origin',
+    },
+  });
+});
+
+/**
+ * Stores a signed-in user's Studio room photo and records it, so the daily sweep only ever covers
+ * files this route stored. Answers { storageId, url }, or { code, error } with a 4xx/5xx status.
+ */
+export const studioPhotoUpload = httpAction(async (ctx, request) => {
+  const origin = corsOrigin(request);
+  if (request.headers.has('origin') && !origin) return reply(403, null, { code: 'FORBIDDEN', error: 'Origin not allowed.' });
+  const userId = await getAuthUserId(ctx);
+  if (!userId) return reply(401, origin, { code: 'UNAUTHENTICATED', error: 'Sign in to keep this photo with your collage.' });
+  const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (!(PHOTO_TYPES as readonly string[]).includes(type)) return reply(415, origin, { code: 'UNSUPPORTED_PHOTO', error: UNUSABLE });
+  const declared = request.headers.get('content-length');
+  if (declared !== null && !(Number(declared) <= STUDIO_PHOTO_MAX_BYTES))
+    return reply(413, origin, { code: 'PHOTO_TOO_LARGE', error: UNUSABLE });
+  if (!(await ctx.runQuery(internal.holmStudioUploads.canUpload, { userId })))
+    return reply(429, origin, { code: 'RATE_LIMITED', error: RATE_LIMITED });
+  const bytes = await readBounded(request, STUDIO_PHOTO_MAX_BYTES);
+  if (!bytes) return reply(413, origin, { code: 'PHOTO_TOO_LARGE', error: UNUSABLE });
+  if (!bytes.byteLength || sniffPhotoType(bytes) !== type) return reply(415, origin, { code: 'UNSUPPORTED_PHOTO', error: UNUSABLE });
+
+  const storageId = await ctx.storage.store(new Blob([bytes], { type }));
+  try {
+    const url: string = await ctx.runMutation(internal.holmStudioUploads.record, { userId, storageId });
+    return reply(200, origin, { storageId, url });
+  } catch (error) {
+    try {
+      await ctx.storage.delete(storageId);
+    } catch {
+      // The file stays unrecorded; nothing references it. The answer below still goes out.
+    }
+    if (error instanceof ConvexError && (error.data as { code?: unknown } | null)?.code === 'RATE_LIMITED')
+      return reply(429, origin, { code: 'RATE_LIMITED', error: RATE_LIMITED });
+    return reply(503, origin, { code: 'UNAVAILABLE', error: 'The photo could not be saved right now. Try again.' });
+  }
 });

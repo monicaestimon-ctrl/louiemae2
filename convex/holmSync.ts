@@ -119,30 +119,6 @@ export const inspoUrl = mutation({
   },
 });
 
-/**
- * Stores a Studio room photo on the server and records it in the same call, so the daily sweep of
- * unused Studio photos only ever covers files this action stored. Returns the photo's public URL.
- * Clients talking to a server without this action fall back to inspoUploadUrl + inspoUrl, whose
- * files are never recorded and so never swept.
- */
-export const uploadStudioPhoto = action({
-  args: { bytes: v.bytes(), type: v.string() },
-  handler: async (ctx, a): Promise<{ storageId: Id<'_storage'>; url: string }> => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) throw new Error('Sign in to keep this photo with your collage.');
-    if (!/^image\/(jpeg|png|webp)$/.test(a.type) || !a.bytes.byteLength || a.bytes.byteLength > MAX_PHOTO_BYTES)
-      throw new Error('This photo could not be used. Try a JPEG, PNG or WebP under 8 MB.');
-    const storageId = await ctx.storage.store(new Blob([a.bytes], { type: a.type }));
-    try {
-      const url: string = await ctx.runMutation(internal.holmStudioUploads.record, { userId, storageId });
-      return { storageId, url };
-    } catch (error) {
-      await ctx.storage.delete(storageId);
-      throw error;
-    }
-  },
-});
-
 // ---------- shared boards ----------
 function boardSlug() {
   const abc = 'abcdefghijkmnopqrstuvwxyz23456789';
