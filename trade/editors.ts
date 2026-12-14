@@ -10,6 +10,7 @@ import { TradeAccount, TradeWelcome, TradeApplication, ProjectDeliveryPanel, Pro
 import { DeliveryCalculatorDisclosure } from './DeliveryCalculatorDisclosure';
 import { TradeNewsletter } from './TradeNewsletter';
 import { ProgressiveSections } from './ProgressiveSections';
+import { uploadStudioPhoto } from './studioPhotoUpload';
 import { DiscoverCatalog } from './DiscoverCatalog';
 import { SaveBoardMenu } from './SaveBoardMenu';
 import { CatalogProductCard } from './CatalogProductCard';
@@ -277,7 +278,7 @@ function Studio({ctx}){
   // A photo of the space goes to account file storage, like Inspo uploads, so the collage keeps it on every device.
   const bgUploadUrl = useMutation(api.holmSync.inspoUploadUrl);
   const bgUrlOf = useMutation(api.holmSync.inspoUrl);
-  const bgClaim = useMutation(api.holmSync.claimStudioUpload);
+  const bgStore = useAction(api.holmSync.uploadStudioPhoto);
   const [bgSync, setBgSync] = useState('');
   const [bgTry, setBgTry] = useState(0);
   const bgPick = useRef(0);
@@ -301,15 +302,7 @@ function Studio({ctx}){
         // A photo saved before uploads were checked (a GIF, HEIC or very large file) is re-encoded first.
         if (!bgUsable(blob)) blob = await dataUrlBlob(await fitPhoto(src));
         if (!bgUsable(blob)) throw new Error('Unsupported photo');
-        const response = await fetch(await bgUploadUrl(), { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob, signal: abort.signal });
-        if (!response.ok) throw new Error('Photo upload failed');
-        const { storageId } = await response.json();
-        if (abort.signal.aborted) throw new Error('Replaced');
-        // The server answers null when it refuses the file. The claim lets the server clear the photo
-        // if no saved collage ever uses it; it is best effort, so a server without it changes nothing.
-        const [url] = await Promise.all([bgUrlOf({ fileId: storageId }), bgClaim({ fileId: storageId }).catch(() => false)]);
-        if (!url) throw new Error('Photo refused');
-        return url;
+        return uploadStudioPhoto(blob, { store: bgStore, uploadUrl: bgUploadUrl, urlOf: bgUrlOf }, abort.signal);
       })();
       const entry = { url, abort };
       job = entry;

@@ -359,18 +359,21 @@ export const holmTables = {
     createdAt: v.number(),
   }).index('by_storage', ['storageId']),
 
-  // Studio room photos claimed by holmSync.claimStudioUpload. A photo no saved collage ever uses is
-  // removed by the daily holmStudioUploads.sweep after 7 days; files not listed here are never touched.
+  // Studio room photos stored by holmSync.uploadStudioPhoto (never any other file). The daily
+  // holmStudioUploads.sweep deletes one only with proof nothing uses it; see holmStudioUploads.ts.
   holmStudioUploads: defineTable({
     userId: v.id('users'),
     storageId: v.id('_storage'),
     url: v.string(),
     createdAt: v.number(),
+    // When the sweep may next look at this photo: 30 days after upload, pushed ahead on each deferral.
+    sweepAfter: v.number(),
     adoptedAt: v.optional(v.number()),
   })
     .index('by_storage', ['storageId'])
-    .index('by_user_adopted', ['userId', 'adoptedAt'])
-    .index('by_adopted_created', ['adoptedAt', 'createdAt']),
+    .index('by_url', ['url'])
+    .index('by_adopted_sweep', ['adoptedAt', 'sweepAfter'])
+    .index('by_user_adopted_sweep', ['userId', 'adoptedAt', 'sweepAfter']),
 
   // What each product needs to work everywhere: true dimensions, a seamless cutout and a 3D model.
   // One row per product (variantId empty) or per colour variant when materials differ.

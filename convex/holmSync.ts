@@ -5,7 +5,7 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { requireUser, viewer } from './holmAccess';
 import { insertClick } from './holmPartners';
-import { adoptStudioUploads, claimStudioUploadFor } from './holmStudioUploads';
+import { adoptStudioUploads } from './holmStudioUploads';
 
 // Projects, boards, collages, inspiration and quiz results follow the account across devices.
 const KEYS = ['tray', 'boards', 'collages', 'inspo', 'quiz'] as const;
@@ -84,7 +84,7 @@ export const save = mutation({
     if (row) await ctx.db.patch(row._id, patch);
     else await ctx.db.insert('holmUserState', { userId: me.userId, key: a.key, ...patch });
     // A saved collage keeps its Studio room photo from the daily sweep of unused uploads.
-    if (a.key === 'collages') await adoptStudioUploads(ctx, me.userId, a.value);
+    if (a.key === 'collages') await adoptStudioUploads(ctx, a.value);
     return { ok: true as const, version };
   },
 });
@@ -120,14 +120,26 @@ export const inspoUrl = mutation({
 });
 
 /**
- * Records a Studio room photo the caller just uploaded, so the daily sweep can remove it if no saved
- * collage ever uses it. Best effort: without this record (older clients) the photo is kept, as before.
+ * Stores a Studio room photo on the server and records it in the same call, so the daily sweep of
+ * unused Studio photos only ever covers files this action stored. Returns the photo's public URL.
+ * Clients talking to a server without this action fall back to inspoUploadUrl + inspoUrl, whose
+ * files are never recorded and so never swept.
  */
-export const claimStudioUpload = mutation({
-  args: { fileId: v.id('_storage') },
-  handler: async (ctx, a) => {
-    const me = await requireUser(ctx);
-    return claimStudioUploadFor(ctx, me.userId, a.fileId, MAX_PHOTO_BYTES);
+export const uploadStudioPhoto = action({
+  args: { bytes: v.bytes(), type: v.string() },
+  handler: async (ctx, a): Promise<{ storageId: Id<'_storage'>; url: string }> => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error('Sign in to keep this photo with your collage.');
+    if (!/^image\/(jpeg|png|webp)$/.test(a.type) || !a.bytes.byteLength || a.bytes.byteLength > MAX_PHOTO_BYTES)
+      throw new Error('This photo could not be used. Try a JPEG, PNG or WebP under 8 MB.');
+    const storageId = await ctx.storage.store(new Blob([a.bytes], { type: a.type }));
+    try {
+      const url: string = await ctx.runMutation(internal.holmStudioUploads.record, { userId, storageId });
+      return { storageId, url };
+    } catch (error) {
+      await ctx.storage.delete(storageId);
+      throw error;
+    }
   },
 });
 
@@ -210,7 +222,7 @@ export const shareBoard = mutation({
     // Presentation links never carry a partner code.
     const refCode = a.mode === 'shop' && me.profile?.partnerStatus === 'active' ? me.profile.refCode : undefined;
     const now = Date.now();
-    if (a.doc !== undefined) await adoptStudioUploads(ctx, me.userId, a.doc);
+    if (a.doc !== undefined) await adoptStudioUploads(ctx, a.doc);
     const existing = a.boardKey
       ? await ctx.db
           .query('holmSharedBoards')
