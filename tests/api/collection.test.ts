@@ -5,13 +5,21 @@ vi.mock('node:fs/promises', async original => {
   const readFile = vi.fn().mockResolvedValue('<html><head><title>Home</title><meta name="description" content="Home"><meta property="og:image" content="home"><link rel="canonical" href="https://www.louiemae.com"></head><body><!--home-document-start-->Home hero<!--home-document-end--><!--product-document--><div id="root"></div></body></html>');
   return { ...actual, readFile, default: { ...actual, readFile } };
 });
+const policy = vi.hoisted(() => ({ comingSoon: new Set<string>() }));
+// Kids root machinery stays for when clothing launches; most tests run it with an empty Coming
+// Soon set, and the launch test at the end uses the real policy.
+vi.mock('../../lib/purchasePolicy.js', async original => ({
+  ...(await original<typeof import('../../lib/purchasePolicy.js')>()),
+  isComingSoonCollection: (id: string) => policy.comingSoon.has(id),
+}));
 import { readFile } from 'node:fs/promises';
 import handler from '../../api/collection';
+import { COMING_SOON_COLLECTIONS } from '../../lib/purchasePolicy.js';
 const fetchMock = vi.fn();
 const site = { navLinks: [], home: {}, story: {}, privateCost: 98765, collections: [{ id: 'furniture', title: 'Furniture & objects', subtitle: 'Thoughtful <pieces>', heroImage: '/images/brand/DINNERTABLE.png', subcategories: [{ id: 'chairs', title: 'Chairs', image: '/images/brand/furniture-chair.png' }] }] };
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock); vi.stubEnv('VITE_CONVEX_URL', 'https://public-fixture.convex.cloud');
-  vi.stubEnv('VITE_PRELAUNCH_MODE', 'false'); fetchMock.mockReset();
+  vi.stubEnv('VITE_PRELAUNCH_MODE', 'false'); fetchMock.mockReset(); policy.comingSoon = new Set();
   fetchMock.mockImplementation(async (_url, options) => {
     const request = JSON.parse(options.body);
     expect(options.headers.Authorization).toBeUndefined();
@@ -166,4 +174,19 @@ it('keeps a configured category social image without querying product previews',
   const document=new globalThis.DOMParser().parseFromString(result.body,'text/html');
   expect(document.querySelector('meta[property="og:image"]')?.getAttribute('content')).toContain('/images/brand/furniture-chair.png');
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it.each([{ id: 'kids' }, { id: 'fashion', view: 'products' }])('renders Coming Soon clothing collections without product cards or inventory queries: %j', async query => {
+  policy.comingSoon = new Set(COMING_SOON_COLLECTIONS);
+  fetchMock.mockImplementation(async (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (body.path === 'siteContent:get') return { ok: true, json: async () => ({ status: 'success', value: { ...site, collections: [{ ...site.collections[0], id: query.id }] } }) };
+    return { ok: true, json: async () => ({ status: 'success', value: { page: [{ _id: 'dress', name: 'Dress', collection: query.id, images: [], price: 32 }] } }) };
+  });
+  const result = await request(query);
+  expect(result.code).toBe(200);
+  expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body).path)).toEqual(['siteContent:get']);
+  expect(result.body).not.toContain('/products/');
+  expect(result.body).toContain('Coming Soon.');
+  expect(result.body).not.toContain('Loading current collection options');
 });

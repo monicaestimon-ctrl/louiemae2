@@ -13,6 +13,7 @@ import {
   shipmentStatus,
 } from '../lib/trendsiManual';
 import { sourcePropertyEntries } from '../lib/sourceProperties';
+import { isComingSoonProduct } from '../lib/purchasePolicy';
 const properties = (p: Parameters<typeof sourcePropertyEntries>[0]) =>
   Object.fromEntries(sourcePropertyEntries(p).map((e) => [e.key, e.value]));
 
@@ -113,6 +114,9 @@ export const submit = mutation({
       const props = properties(p?.sourceProperties);
       if (!p || p.storefrontStatus !== 'published' || props.supplier !== 'Trendsi' || !option)
         throw Error('This selection is unavailable.');
+      // Clothing is Coming Soon at launch (lib/purchasePolicy.ts): no requests, whatever the flag says.
+      if (isComingSoonProduct({ collection: p.collection, variants: [{ id: s.variantId }] }))
+        throw Error('This item is Coming Soon.');
       let variants: { id: number; sku: string }[];
       try {
         variants = JSON.parse(props.supplierVariants || '[]');
@@ -280,6 +284,9 @@ export const claimPayment = internalMutation({
     const actor = await requireCjAdminIdentity(ctx),
       o = await ctx.db.get(a.id);
     if (!o || o.revision !== a.revision) throw Error('Reload before creating payment.');
+    // Requests saved before clothing went Coming Soon must not become payments either.
+    if (o.items.some((item) => isComingSoonProduct({ variants: [{ id: item.variantId }] })))
+      throw Error('Clothing is Coming Soon; payment links are paused.');
     if (o.status === 'payment_pending') return o;
     if (!canPreparePayment(o, Date.now()))
       throw Error('Reconfirm supplier stock and shipping before creating payment.');

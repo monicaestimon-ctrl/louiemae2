@@ -4,6 +4,7 @@ import { navigatePlainLink } from '../lib/navigation';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FadeIn } from './FadeIn';
+import { isComingSoonCollection } from '../lib/purchasePolicy';
 import { FASHION_CATEGORIES, KIDS_CATEGORIES, INITIAL_SITE_CONTENT } from '../constants';
 import { useSite } from '../contexts/BlogContext';
 import { useNewsletter } from '../contexts/NewsletterContext';
@@ -193,6 +194,7 @@ export const HomePage: React.FC = () => {
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent group-hover:opacity-80 transition-opacity duration-500"></div>
               <div className="absolute bottom-6 left-6 md:bottom-8 md:left-8 transform transition-transform duration-500 group-hover:-translate-y-2">
                 <h3 className="font-serif text-2xl md:text-3xl text-white drop-shadow-md">The Mae Collective</h3>
+                {isComingSoonCollection('fashion') && <p className="mt-1 text-xs uppercase tracking-widest text-white drop-shadow-md">Coming Soon</p>}
               </div>
             </a>
 
@@ -212,6 +214,7 @@ export const HomePage: React.FC = () => {
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent group-hover:opacity-80 transition-opacity duration-500"></div>
               <div className="absolute bottom-6 left-6 md:bottom-8 md:left-8 transform transition-transform duration-500 group-hover:-translate-y-2">
                 <h3 className="font-serif text-2xl md:text-3xl text-white drop-shadow-md">Louie Kids & Co.</h3>
+                {isComingSoonCollection('kids') && <p className="mt-1 text-xs uppercase tracking-widest text-white drop-shadow-md">Coming Soon</p>}
               </div>
             </a>
 
@@ -242,13 +245,14 @@ export const HomePage: React.FC = () => {
       <section className="below-fold py-20 px-4 md:px-12 bg-white">
         <FadeIn className="text-center mb-12">
           <h2 className="font-serif text-3xl md:text-5xl text-earth leading-tight mb-6">
-            Shop The Mae Collective
+            {isComingSoonCollection('fashion') ? 'The Mae Collective' : 'Shop The Mae Collective'}
           </h2>
+          {isComingSoonCollection('fashion') && <p className="font-sans text-earth/80 text-sm tracking-widest uppercase mb-6">Coming Soon</p>}
           <div className="flex justify-center">
             <a href="/#collection/fashion" onClick={event => navigatePlainLink(event, '#collection/fashion', navigateTo)}
               className={homeCta + ' border-earth text-earth hover:bg-earth hover:text-cream'}
             >
-              Shop All
+              {isComingSoonCollection('fashion') ? 'View Collection' : 'Shop All'}
             </a>
           </div>
         </FadeIn>
@@ -304,7 +308,7 @@ export const HomePage: React.FC = () => {
           <FadeIn className="text-center mb-16">
             <h2 className="font-serif text-3xl md:text-5xl text-earth leading-tight mb-4">Louie Kids & Co.</h2>
             <p className="font-sans text-earth/80 text-sm tracking-widest uppercase">
-              Shop Our Curated Kids Selection
+              {isComingSoonCollection('kids') ? 'Coming Soon' : 'Shop Our Curated Kids Selection'}
             </p>
           </FadeIn>
 

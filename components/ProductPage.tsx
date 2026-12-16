@@ -4,6 +4,7 @@ import { useStorefrontProductDetail } from './useStorefrontProductDetail';
 import { VariantSelector, NO_IMAGE_KEY } from './VariantSelector';
 import { isPlanningOnlyZuo } from '../lib/planningOnlyZuo';
 import { AddToCartButton } from './cart/AddToCartButton';
+import { isPurchasableProduct } from '../lib/purchasePolicy';
 import { ProductGallery } from './ProductGallery';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Modal } from './Modal';
@@ -164,15 +165,15 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
           ? groupSelectable[0]
           : undefined;
   const invalidVariant = Boolean(variantId && product && !requested);
-  const confirmedByTeam = Boolean(
-    product?.variants?.some((option) => option.id.startsWith('trendsi-'))
-  );
+  // Clothing (and anything outside Ashcroft/Zuo furniture and decor) is Coming Soon at launch.
+  const comingSoon = Boolean(product) && !isPurchasableProduct(product);
   const needsSelection = Boolean(
     product?.variants?.some((option) => option.inStock) && (!selected || selected.inStock === false)
   );
   const price = (product?.price ?? 0) + (selected?.priceAdjustment ?? 0);
   const purchasable = Boolean(
-    (product?.fulfillmentProvider === 'ashcroft' || product?.fulfillmentProvider === 'zuo') &&
+    product &&
+    isPurchasableProduct(product) &&
     product.inStock &&
     !invalidVariant &&
     (!product.variants?.length || selected?.inStock === true)
@@ -244,7 +245,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
     product &&
     buyAbove &&
     !footerInView &&
-    (purchasable || (product.fulfillmentProvider && needsSelection))
+    (purchasable || (!comingSoon && product.fulfillmentProvider && needsSelection))
   );
   const crumbs = product ? productBreadcrumbs(id, product) : [];
   const crumbKey = JSON.stringify(crumbs);
@@ -471,11 +472,11 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                   )}
                 </div>
                 <p className="mt-6 mb-4 flex items-center gap-2 text-sm">
-                  {(purchasable || (confirmedByTeam && !invalidVariant)) && (
+                  {purchasable && (
                     <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#4f7a52]" />
                   )}
-                  {confirmedByTeam && !invalidVariant
-                    ? 'Availability confirmed by our team'
+                  {comingSoon
+                    ? 'Coming Soon'
                     : needsSelection
                       ? 'Select an available option to check ordering and delivery.'
                       : purchasable
@@ -622,7 +623,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
               </section>
             </div>
             <div ref={relatedRef}>
-              {relatedNear && product.collection && (
+              {relatedNear && product.collection && !comingSoon && (
                 <ErrorBoundary fallback={<></>}>
                   <Suspense fallback={null}>
                     <RelatedPieces

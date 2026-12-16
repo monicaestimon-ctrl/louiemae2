@@ -6,6 +6,8 @@ import { ArrowRight } from 'lucide-react';
 import { GlassButton } from './ui/GlassButton';
 import { ShoppableCard } from './ShoppableCard';
 import { LazyProductPreview } from './LazyProductPreview';
+import { ComingSoonCard } from './ComingSoonCard';
+import { isComingSoonCollection } from '../lib/purchasePolicy';
 
 // Collection config for display
 const COLLECTIONS = [
@@ -31,7 +33,21 @@ const CollectionRow: React.FC<{
     accent: string;
     index: number;
     onOpen: (id: string) => void;
-}> = ({ title, subtitle, products, route, index, onOpen }) => {
+    comingSoon?: boolean;
+}> = ({ title, subtitle, products, route, index, onOpen, comingSoon = false }) => {
+    if (comingSoon) {
+        return (
+            <FadeIn delay={index * 150}>
+                <section className="mb-20 md:mb-28 px-6 md:px-12">
+                    <div className="container mx-auto">
+                        <p className="text-[10px] uppercase tracking-[0.3em] text-bronze/70 mb-2">{subtitle}</p>
+                        <h2 className="font-serif text-3xl md:text-5xl text-earth">{title}</h2>
+                        <ComingSoonCard category={subtitle} heading="h3" />
+                    </div>
+                </section>
+            </FadeIn>
+        );
+    }
     if (products.length === 0) return null;
 
     return (
@@ -123,7 +139,8 @@ export const NewArrivalsPage: React.FC = () => {
                 <div className="flex flex-wrap justify-center gap-3 px-6 mb-16">
                     {COLLECTIONS.map((col) => {
                         const count = collectionProducts[col.id]?.length || 0;
-                        if (count === 0) return null;
+                        const soon = isComingSoonCollection(col.id);
+                        if (count === 0 && !soon) return null;
                         return (
                             <button
                                 key={col.id}
@@ -134,7 +151,7 @@ export const NewArrivalsPage: React.FC = () => {
                                 className="flex items-center gap-2 px-5 py-2.5 border border-earth/10 rounded-full text-[10px] uppercase tracking-widest text-earth/60 hover:text-earth hover:border-earth/30 hover:bg-white/50 transition-all"
                             >
                                 {col.title}
-                                <span aria-label={`${count} featured arrivals`} className="bg-earth/5 px-2 py-0.5 rounded-full text-[9px] text-earth/40">{count}</span>
+                                <span aria-label={soon ? 'Coming Soon' : `${count} featured arrivals`} className="bg-earth/5 px-2 py-0.5 rounded-full text-[9px] text-earth/40">{soon ? 'Coming Soon' : count}</span>
                             </button>
                         );
                     })}
@@ -152,6 +169,7 @@ export const NewArrivalsPage: React.FC = () => {
                         accent={col.accent}
                         index={idx}
                         onOpen={setPreviewId}
+                        comingSoon={isComingSoonCollection(col.id)}
                     />
                 </div>
             ))}

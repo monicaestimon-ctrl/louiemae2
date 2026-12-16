@@ -18,8 +18,16 @@ vi.mock('stripe', () => ({
     };
   },
 }));
+const policy = vi.hoisted(() => ({ clothingComingSoon: false }));
+// The manual flow stays in place for when clothing launches; these tests run it with clothing open,
+// and the launch test below uses the real Coming Soon rule.
+vi.mock('../lib/purchasePolicy', async (original) => {
+  const actual = await original<typeof import('../lib/purchasePolicy')>();
+  return { ...actual, isComingSoonProduct: (p: Parameters<typeof actual.isComingSoonProduct>[0]) => policy.clothingComingSoon && actual.isComingSoonProduct(p) };
+});
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
 beforeEach(() => {
+  policy.clothingComingSoon = false;
   vi.stubEnv('TRENDSI_MANUAL_ENABLED', 'true');
   vi.stubEnv('CJ_ADMIN_EMAILS', 'owner@example.com');
   vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_mock');
@@ -112,6 +120,20 @@ async function paymentFixture() {
   return { ...s, paid };
 }
 describe('Trendsi request, payment and manual fulfillment', () => {
+  it('refuses clothing requests while clothing is Coming Soon, even with the flag on', async () => {
+    const s = await fixture();
+    policy.clothingComingSoon = true;
+    await expect(
+      s.t.mutation(api.trendsiManual.submit, { ...s.input, token: 'coming-soon-token-123456' })
+    ).rejects.toThrow('Coming Soon');
+    expect(await s.t.run((ctx) => ctx.db.query('trendsiOrders').collect())).toHaveLength(1);
+    // The request saved before launch cannot be turned into a payment link.
+    await s.confirm();
+    await expect(
+      s.admin.action(api.trendsiPayments.createLink, { id: s.id, revision: 2 })
+    ).rejects.toThrow('Coming Soon');
+    expect(stripe.create).not.toHaveBeenCalled();
+  });
   it('snapshots server prices and exact supplier options, and makes identical requests idempotent', async () => {
     const s = await fixture();
     await s.t.mutation(api.trendsiManual.submit, s.input);

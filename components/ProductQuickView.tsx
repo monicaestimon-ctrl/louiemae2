@@ -5,6 +5,7 @@ import { useStorefrontProductDetail } from './useStorefrontProductDetail';
 import { VariantSelector, NO_IMAGE_KEY } from './VariantSelector';
 import { isPlanningOnlyZuo } from '../lib/planningOnlyZuo';
 import { AddToCartButton } from './cart/AddToCartButton';
+import { isPurchasableProduct } from '../lib/purchasePolicy';
 import { ProductGallery } from './ProductGallery';
 import ProductDeliveryEstimate from './delivery/ProductDeliveryEstimate';
 import { navigatePlainLink } from '../lib/navigation';
@@ -39,8 +40,7 @@ export default function ProductQuickView({
             variant.id === selectedVariantId && (planningOnlyZuo || variant.inStock !== false)
         );
   const price = (product?.price ?? 0) + (selectedVariant?.priceAdjustment ?? 0);
-  const confirmedByTeam = product?.variants?.some((option) => option.id.startsWith('trendsi-'));
-  const comingSoon = !confirmedByTeam && !(product?.fulfillmentProvider && product.inStock);
+  const comingSoon = !isPurchasableProduct(product) || !product?.inStock;
   const details = productUrl(productId, selectedVariant?.id);
   const closeButton = useRef<HTMLButtonElement>(null);
   const hasProduct = Boolean(product);
@@ -142,7 +142,7 @@ export default function ProductQuickView({
             ) : (
               <p className="mb-6 flex items-center gap-2 text-xs text-earth">
                 <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[#4f7a52]" />
-                {confirmedByTeam ? 'Availability confirmed by our team' : 'Available to order'}
+                Available to order
               </p>
             )}
             <div className="mt-auto">

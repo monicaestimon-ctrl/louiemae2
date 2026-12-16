@@ -20,11 +20,6 @@ vi.mock('../RelatedPieces', () => ({
 }));
 vi.mock('../useStorefrontProductDetail', () => ({ useStorefrontProductDetail: () => state }));
 vi.mock('../../contexts/CartContext', () => ({ useCart: () => ({ addToCart: state.add }) }));
-vi.mock('../TrendsiRequestButton', () => ({
-  TrendsiRequestButton: ({ option }: { option?: { id: string } }) => (
-    <button type="button">{option ? 'Request availability' : 'Select a size and color'}</button>
-  ),
-}));
 vi.mock('../delivery/ProductDeliveryEstimate', () => ({
   default: ({
     variantId,
@@ -197,7 +192,7 @@ it('shows the mobile sticky bar only after the inline CTA scrolls above the view
   }
 });
 
-it('shows team-confirmed availability for Trendsi items instead of unavailable', () => {
+it('shows clothing (Trendsi) items as Coming Soon with no way to request or buy them', () => {
   state.product = {
     ...product,
     collection: 'fashion',
@@ -205,9 +200,11 @@ it('shows team-confirmed availability for Trendsi items instead of unavailable',
     variants: [{ id: 'trendsi-1', name: 'Ivory / S', inStock: true, priceAdjustment: 0 }],
   };
   render(<ProductPage id="stable-id" />);
-  expect(screen.getByText('Availability confirmed by our team')).toBeInTheDocument();
-  expect(screen.queryByText('Currently unavailable to order')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Request availability' })).toBeInTheDocument();
+  expect(screen.getAllByText('Coming Soon').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Availability confirmed by our team')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Request availability' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Add to Cart/ })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Related Pieces')).not.toBeInTheDocument();
 });
 
 it('caps Ashcroft quantity at 20, validates stored quantity against live rules, and syncs delivery packs', async () => {

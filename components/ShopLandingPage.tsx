@@ -4,6 +4,7 @@ import { FadeIn } from './FadeIn';
 import { useSite } from '../contexts/BlogContext';
 import { ArrowUpRight } from 'lucide-react';
 import { responsiveImage } from '../lib/responsiveImage';
+import { isComingSoonCollection } from '../lib/purchasePolicy';
 
 export const ShopLandingPage: React.FC = () => {
    const { siteContent } = useSite();
@@ -78,7 +79,7 @@ export const ShopLandingPage: React.FC = () => {
 
                            {/* Content */}
                            <div className="absolute bottom-0 left-0 right-0 p-8 md:p-10 flex flex-col justify-end items-start transform transition-transform duration-700 group-hover:-translate-y-3 z-30">
-                              <span className="text-[10px] uppercase tracking-[0.3em] text-white/80 mb-2 drop-shadow-sm">{cat.subtitle}</span>
+                              <span className="text-[10px] uppercase tracking-[0.3em] text-white/80 mb-2 drop-shadow-sm">{cat.subtitle}{isComingSoonCollection(cat.id) ? ' · Coming Soon' : ''}</span>
                               <div className="flex items-center justify-between w-full">
                                  <h3 className="font-serif text-3xl md:text-5xl text-white leading-none drop-shadow-md">{cat.title}</h3>
                                  <div className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-500 transform translate-x-4 group-hover:translate-x-0 shadow-lg">

@@ -1,4 +1,5 @@
 import { isCollectionId } from './collectionId.js';
+import { isComingSoonProduct } from './purchasePolicy.js';
 
 export const STOREFRONT_ORIGIN = 'https://www.louiemae.com';
 /** Gallery width on the product page; the server preload uses the same candidates. */
@@ -15,7 +16,7 @@ export function publicProductImage(value: string) {
 }
 
 type MetadataProduct = {
-  name: string; description: string; price: number; images: string[]; inStock?: boolean;
+  name: string; description: string; price: number; images: string[]; inStock?: boolean; collection?: string;
   variants?: { id: string; image?: string; priceAdjustment?: number; inStock?: boolean }[];
 };
 
@@ -33,7 +34,7 @@ export function productStructuredData(id: string, product: MetadataProduct, vari
     description: product.description, image: image ? [image] : [], url,
     ...(!product.variants?.length || selected ? { offers: {
       '@type': 'Offer', priceCurrency: 'USD', price,
-      availability: product.inStock === true && selected?.inStock !== false ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock', url,
+      availability: product.inStock === true && selected?.inStock !== false && !isComingSoonProduct(product) ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock', url,
     } } : {}),
   };
 }

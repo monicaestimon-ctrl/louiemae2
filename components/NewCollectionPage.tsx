@@ -5,6 +5,8 @@ import { useNewsletter } from '../contexts/NewsletterContext';
 import { ArrowRight, Check } from 'lucide-react';
 import { SafeImage } from './SafeImage';
 import { LazyProductPreview } from './LazyProductPreview';
+import { ComingSoonCard } from './ComingSoonCard';
+import { isComingSoonCollection } from '../lib/purchasePolicy';
 import { responsiveImage } from '../lib/responsiveImage';
 import { formatPrice } from '../lib/formatPrice';
 import { navigatePlainLink } from '../lib/navigation';
@@ -82,7 +84,19 @@ const LuxuryCategorySection: React.FC<{
     products: CatalogPreviewProduct[];
     route: string;
     onOpen: (id: string) => void;
-}> = ({ title, subtitle, products, route, onOpen }) => {
+    comingSoon?: boolean;
+}> = ({ title, subtitle, products, route, onOpen, comingSoon = false }) => {
+    if (comingSoon) {
+        return (
+            <section className="py-12 md:py-20 border-b border-stone-200/40 last:border-0 relative">
+                <div className="container mx-auto px-6 md:px-12 text-center">
+                    <h2 className="font-serif text-4xl md:text-6xl lg:text-7xl text-earth mb-4 tracking-tight italic font-light">{title}</h2>
+                    <p className="text-[10px] text-muted-earth uppercase tracking-[0.3em] leading-relaxed">{subtitle}</p>
+                    <ComingSoonCard category={title} heading="h3" />
+                </div>
+            </section>
+        );
+    }
     if (products.length === 0) return null;
 
     return (
@@ -217,6 +231,7 @@ export const NewCollectionPage: React.FC = () => {
                         products={dropProducts[section.id] || []}
                         route={section.route}
                         onOpen={setPreviewId}
+                        comingSoon={isComingSoonCollection(section.id)}
                     />
                 ))}
             </div>

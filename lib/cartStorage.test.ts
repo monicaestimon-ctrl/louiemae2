@@ -116,3 +116,15 @@ it('combines legacy and explicit rows by their effective option identity', () =>
 it('preserves v2 checkout routing through saved-cart restoration', () => {
   expect(restoreCart(JSON.stringify([{ ...line, product: { ...line.product, checkoutMode: 'v2' } }])).items[0].product.checkoutMode).toBe('v2');
 });
+it('never restores or accepts clothing, even when labelled with a furniture supplier', () => {
+  expect(savedCartItem({ ...line, product: { ...line.product, collection: 'fashion' } })).toBeNull();
+  expect(savedCartItem({ ...line, product: { ...line.product, collection: 'kids' } })).toBeNull();
+  expect(
+    savedCartItem({ ...line, selectedVariant: { ...line.selectedVariant, id: 'trendsi-9' } })
+  ).toBeNull();
+  const restored = restoreCart(
+    JSON.stringify([line, { ...line, product: { ...line.product, id: 'dress', collection: 'fashion' } }])
+  );
+  expect(restored.items.map((item) => item.product.id)).toEqual(['chair']);
+  expect(restored.recoveryNotice).toBeTruthy();
+});
