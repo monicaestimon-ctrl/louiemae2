@@ -1,3 +1,4 @@
+import { furnitureCategory } from '../lib/retailFurniture';
 import type { Doc } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';
 import { isProductVisibleOnStorefront } from '../lib/storefrontVisibility';
@@ -25,7 +26,7 @@ export function listingSearchProjection(
   return {
     sourceKey: `listing:${listing._id}`,
     productId: listing.productId,
-    text: text(listing.snapshot.name, listing.snapshot.category),
+    text: text(listing.snapshot.name, furnitureCategory(listing.snapshot)),
   };
 }
 /** Compare the stored public fields without treating unrelated source changes as index changes. */

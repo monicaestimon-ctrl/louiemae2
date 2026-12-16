@@ -17,13 +17,13 @@ describe('approved product price presentation', () => {
     const view = render(<ProductPrice p={{ price: 199, trade: null }} mode="trade" />);
     expect(view.container.textContent).toBe('$199.00 $199');
   });
-  it('multiplies the supplied price by quantity and retains the existing whole-dollar display', () => {
+  it('multiplies the supplied price by quantity and retains cents', () => {
     const view = render(<ProductPrice p={{ price: 199, trade: 189.05 }} mode="trade" qty={3} />);
-    expect(view.container.textContent).toBe('$567 $597');
+    expect(view.container.textContent).toBe('$567.15 $597');
   });
   it('keeps large presentation free of the comparison line', () => {
     const view = render(<ProductPrice p={{ price: 199, trade: 189.05 }} mode="trade" big />);
-    expect(view.container.textContent).toBe('$189');
+    expect(view.container.textContent).toBe('$189.05');
     expect(view.container.querySelector('s')).toBeNull();
   });
   it('shows unavailable non-finite amounts without displaying a false zero', () => {

@@ -10,7 +10,7 @@ import type { MutationCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
 import { claimKey, setKeyResult, bumpMetric } from './sysCore';
 import { computeEstimate, cartHash, type LineInput } from './dlvEngine';
-import { viewer, isVerified } from './holmAccess';
+import { approvedTradeBuyer, viewer, isVerified } from './holmAccess';
 import { requireFlag } from '../lib/flags';
 import { CommerceError } from '../lib/errors';
 import { addressKey } from '../lib/delivery/destination';
@@ -332,6 +332,8 @@ export const attachSession = internalMutation({
     const i = await ctx.db.get(a.intentId);
     if (!i || (i.status !== 'created' && i.status !== 'session_open'))
       throw new CommerceError('QUOTE_EXPIRED');
+    if (i.channel === 'trade' && (i.expiresAt <= Date.now() || !(await approvedTradeBuyer(ctx, i.buyer.userId))))
+      return { denied: true };
     if (i.stripeSessionId && i.stripeSessionId !== a.sessionId)
       throw new CommerceError(
         'PAYMENT_RECONCILIATION_REQUIRED',

@@ -113,7 +113,7 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
   const product = await ctx.db.get(listing.productId);
   if (!product || !listing.published || listing.channel !== 'house') return null;
   const s = listing.snapshot;
-  let variants: { id: string; name: string; image?: string; minimum: number; increment: number; retail: number | null; trade: number | null }[] = [];
+  let variants: { id: string; name: string; image?: string; minimum: number; increment: number; retail: number | null; trade: number | null; displayTrade: number | null }[] = [];
   let inStock = true;
   if (product.provider === 'zuo') {
     if (!flag('TRADE_CHECKOUT_V2_ENABLED')) return null;
@@ -127,7 +127,7 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
         if (cv.productId !== product._id ||
           !isCurrentPrice(approved, id, 'trade', now) || approved.packPriceMinor !== option.price) continue;
         variants.push({ id, name: option.name, image: option.image, minimum: cv.orderMinimumPacks,
-          increment: cv.orderIncrementPacks, retail: isCurrentPrice(retail, id, 'retail', now) ? retail.packPriceMinor : null, trade: trade ? approved.packPriceMinor : null });
+          increment: cv.orderIncrementPacks, retail: isCurrentPrice(retail, id, 'retail', now) ? retail.packPriceMinor : null, displayTrade: approved.packPriceMinor, trade: trade ? approved.packPriceMinor : null });
       } catch (error) {
         if (!isCommerceError(error)) throw error;
       }
@@ -137,7 +137,14 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
     if (!priced) return null;
     inStock = priced.inStock;
     variants = priced.variants.map(x => ({ id: x.id, name: x.name, image: x.image,
-      minimum: x.minimum, increment: x.increment, retail: x.retail, trade: trade ? x.trade : null }));
+      minimum: x.minimum, increment: x.increment, retail: x.retail > 0 ? x.retail : null,
+      // Legacy Ashcroft uses the supplier's 120% wholesale advertising floor.
+      // Landed cost includes freight, so this check is conservative.
+      // Suppress the comparison when a cost-derived floor sets the exact price.
+      displayTrade: product.provider === 'ashcroft' && listing.pricingMode !== 'approved_v2'
+        ? (x.trade > x.floor && x.trade >= Math.ceil(x.cost * 120 / 100) ? x.trade : null)
+        : x.trade,
+      trade: trade ? x.trade : null }));
   }
   if (!variants.length) return null;
   const imageMedia = s.imageMedia?.filter(m => m.variantIds.some(id => variants.some(v => v.id === id)));

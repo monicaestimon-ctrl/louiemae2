@@ -98,3 +98,14 @@ it('rejects derived-price drift and conflicting legacy display identities', asyn
   await t.run(async ctx => { await syncDiscoveryOffers(ctx, source.sources[0].listingId); await ctx.db.insert('holmCatalogIdentities', { ...source.sources[1], legacyId: holmLegacyId(source.sources[0].productId) }); });
   expect((await all(t, base)).map(item => item.name)).not.toContain('Ivory Fabric Chair');
 });
+
+it('separates the House comparison from the price available to a pending applicant', async () => {
+  const t = convexTest(schema, modules);
+  await seed(t);
+  access.me = { userId: 'applicant', profile: { tradeStatus: 'pending' } };
+  const items = await all(t, base);
+  expect(items.flatMap(item => item.variants)).toContainEqual(expect.objectContaining({
+    retail: 10000, displayTrade: 7500, trade: null,
+  }));
+  await expect(t.query(api.holmDiscoveryQuery.page, { request: { ...base, channel: 'trade' }, cursor: null, pageSize: 1 })).rejects.toThrow('Trade pricing');
+});

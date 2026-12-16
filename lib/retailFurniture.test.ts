@@ -32,6 +32,9 @@ describe('retail furniture', () => {
     ['furniture', 'Bramwell Brown Leather Sofa', 'Sofas'],
     ['Sofas', 'Osborne Velvet Sectional Sofa Left Facing', 'Sectionals'],
     ['Seating', 'Corbin Sofa', 'Sofas'],
+    ['Sofas', 'Kensley Ivory Boucle Corner Sofa', 'Sectionals'],
+    ['Seating', 'Leather Sofa in Olive', 'Sofas'],
+    ['furniture', 'Sofa Table', 'furniture'],
     ['Seating', 'Dining Chair', 'Seating'],
     ['Tables', 'Sofa Table', 'Tables'],
   ])('classifies %s / %s for browsing only', (category, name, expected) => {

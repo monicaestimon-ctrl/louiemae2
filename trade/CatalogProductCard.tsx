@@ -3,7 +3,7 @@ import { SafeImage } from '../components/SafeImage';
 import type { HolmProduct } from './catalog';
 import { sameProjectSelection, type SavedProductIdentity } from './projectIdentity';
 import type { SaveBoard } from './SaveBoardMenu';
-import { formatHolmPrice } from './formatHolmPrice';
+import { formatPrice } from '../lib/formatPrice';
 
 type Props = {
   product: HolmProduct;
@@ -155,8 +155,11 @@ export function CatalogProductCard({
           </span>
         </b>
         <span className="p">
-          {Number.isFinite(price) ? formatHolmPrice(price) : 'Price on request'}
+          {!tradePriced && Number.isFinite(price) && 'Retail '}{Number.isFinite(price) ? formatPrice(price) : 'Price on request'}
           {tradePriced && <em className="pin-trade">Trade price</em>}
+          {mode === 'retail' && p.displayTrade != null && p.displayTrade > 0 && (!Number.isFinite(p.price) || p.displayTrade < p.price) && (
+            <em className="pin-trade">Trade {formatPrice(p.displayTrade)} with approval</em>
+          )}
         </span>
       </div>
     </div>

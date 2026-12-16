@@ -11,6 +11,15 @@ function stripeClient(requireSending = false) {
     throw new Error('Sending new commercial invoices is not enabled in this deployment.');
   return new Stripe(process.env.STRIPE_SECRET_KEY);
 }
+export const expireTradeSession = internalAction({
+  args: { sessionId: v.string() },
+  handler: async (_ctx, { sessionId }) => {
+    const stripe = stripeClient();
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    if (session.status === 'open') await stripe.checkout.sessions.expire(sessionId);
+  },
+});
+
 export const reconcileReversal = internalAction({
   args: { paymentIntentId: v.string() },
   handler: async (ctx, a) => {

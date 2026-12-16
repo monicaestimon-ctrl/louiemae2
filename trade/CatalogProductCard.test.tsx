@@ -94,21 +94,23 @@ describe('typed catalog product controls', () => {
   });
   it('always shows the approved price in the caption, marking trade pricing only when it applies', () => {
     const props = setup();
-    const retail = screen.getByText('$199');
+    const retail = screen.getByText('Retail $199');
     expect(retail.closest('.pin-meta')).not.toBeNull();
     expect(retail.closest('.pin-ov')).toBeNull();
     expect(screen.queryByText('Trade price')).toBeNull();
+    props.rerender(<CatalogProductCard {...props} product={{ ...p, trade: null, displayTrade: 179.1 }} />);
+    expect(screen.getByText('Trade $179.10 with approval')).toBeInTheDocument();
     props.rerender(<CatalogProductCard {...props} mode="trade" />);
-    expect(screen.getByText('$179').closest('.pin-meta')).not.toBeNull();
+    expect(screen.getByText('$179.10').closest('.pin-meta')).not.toBeNull();
     expect(screen.getByText('Trade price')).toBeInTheDocument();
     props.rerender(<CatalogProductCard {...props} mode="trade" product={{ ...p, trade: undefined }} />);
-    expect(screen.getByText('$199')).toBeInTheDocument();
+    expect(screen.getByText('Retail $199')).toBeInTheDocument();
     expect(screen.queryByText('Trade price')).toBeNull();
     props.rerender(<CatalogProductCard {...props} product={{ ...p, price: Number.NaN }} />);
     expect(screen.getByText('Price on request')).toBeInTheDocument();
     // Trade-only listings carry no retail amount: the shown amount is still marked as the trade price.
     props.rerender(<CatalogProductCard {...props} mode="trade" product={{ ...p, price: Number.NaN }} />);
-    expect(screen.getByText('$179')).toBeInTheDocument();
+    expect(screen.getByText('$179.10')).toBeInTheDocument();
     expect(screen.getByText('Trade price')).toBeInTheDocument();
   });
   it('keeps the board picker and every card action reachable as named controls', () => {

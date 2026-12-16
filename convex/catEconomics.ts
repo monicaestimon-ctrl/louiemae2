@@ -66,7 +66,9 @@ export async function pricingInput(ctx: Ctx, cv: Doc<'catVariants'>, o: Opts = {
       assumptions,
       maxCommissionBps,
       marginBps: margin.targetBps,
-      tradeDiscountBps: cv.marginPolicyKey === 'zuo-approved-5' && tradeRule.approvedExceptionBps ? tradeRule.approvedExceptionBps : tradeRule.defaultBps,
+      // The 306-product exception sets a margin target, not a reduced trade
+      // discount. Fund the supplier schedule independently of that target.
+      tradeDiscountBps: tradeRule.defaultBps,
     },
   };
 }

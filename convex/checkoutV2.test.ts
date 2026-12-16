@@ -3442,7 +3442,7 @@ describe('approved Ashcroft checkout lifecycle', () => {
     expect(await s.t.run(ctx => ctx.db.query('ordPaidExceptions').collect())).toHaveLength(0);
   });
 
-  it('uses authenticated approved trade prices and never creates retail referral earnings', async () => {
+  it.each([false, true])('requires trade approval at payment and never creates retail referral earnings (revoked: %s)', async revoked => {
     const s = await approvedAshcroftSetup();
     const userId = await s.t.run(async ctx => {
       const userId = await ctx.db.insert('users', { email: 'approved-trade@example.com' });
@@ -3467,10 +3467,15 @@ describe('approved Ashcroft checkout lifecycle', () => {
     expect(snapshot.channel).toBe('trade');
     expect(snapshot.lineSnapshot[0]).toMatchObject({ unitPackMinor: 60000, variantId: s.ashVariantId, costRevisionId: s.ashCostId });
     await s.t.mutation(internal.ordCheckout.attachSession, { intentId: intent.intentId, sessionId: 'cs_trade_fixture' });
+    if (revoked) await s.t.run(async ctx => {
+      const profile = await ctx.db.query('holmProfiles').withIndex('by_user', q => q.eq('userId', userId)).unique();
+      await ctx.db.patch(profile!._id, { tradeStatus: 'rejected' });
+    });
     await s.t.mutation(internal.ordPayments.receive, { eventId: 'evt_trade_fixture', type: 'checkout.session.completed', livemode: false, payloadHash: 'fixture',
       payload: { id: 'cs_trade_fixture', intentId: intent.intentId, payment_status: 'paid', amount_total: intent.totalMinor, currency: 'usd', payment_intent: 'pi_trade_fixture', email: 'approved-trade@example.com', shipping: ADDRESS } });
     await processEvents(s.t);
-    expect(await s.t.run(ctx => ctx.db.query('ordOrders').collect())).toHaveLength(1);
+    expect(await s.t.run(ctx => ctx.db.query('ordOrders').collect())).toHaveLength(revoked ? 0 : 1);
+    if (revoked) expect(await s.t.run(ctx => ctx.db.query('ordPaidExceptions').first())).toMatchObject({ reason: 'policy_changed' });
     expect(await s.t.run(ctx => ctx.db.query('prgAttributionSnapshots').collect())).toHaveLength(0);
     expect(await s.t.run(ctx => ctx.db.query('ldgObligations').collect())).toHaveLength(0);
   });

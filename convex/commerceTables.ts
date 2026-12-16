@@ -111,6 +111,7 @@ export const commerceTables = {
     projectId: v.id('commerceProjects'),
   }).index('by_payment', ['paymentIntentId']),
   commerceProjects: defineTable({
+    tradeBuyerId: v.optional(v.id('users')),
     token: v.string(),
     creditCents: v.optional(v.number()), // store credit held for this quote; comes off the invoice as its own line
     channel,

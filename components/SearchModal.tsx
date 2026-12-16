@@ -229,7 +229,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onPro
                                                 {product.category}
                                             </p>
                                             <div className="flex items-center justify-between mt-3 pt-3 border-t border-white/10">
-                                                <span className="text-[#D6B99C] font-serif italic text-base">{formatPrice(product.price)}</span>
+                                                <span className="text-[#D6B99C] font-serif italic text-base"><span className="text-xs">Retail </span>{formatPrice(product.price)}</span>
                                                 <ArrowRight className="w-4 h-4 text-muted-cream group-hover:text-[#D6B99C] group-hover:translate-x-1 transition-all duration-300" />
                                             </div>
                                         </div>

@@ -48,7 +48,7 @@ export function furnitureCollections(collections: CollectionConfig[]): Collectio
 // Supplier categories still determine freight. Only normalize the browsing label.
 export function furnitureCategory({ category, name }: { category: string; name: string }) {
   if (!/^(furniture|seating|sofas?|sectionals?)$/i.test(category)) return category;
-  if (/^sectionals?$/i.test(category) || /\bsectionals?\b/i.test(name)) return 'Sectionals';
-  if (/^sofas?$/i.test(category) || /\b(sofas?|loveseats?)$/i.test(name.trim())) return 'Sofas';
+  if (/^sectionals?$/i.test(category) || /\b(sectionals?|corner sofas?)\b/i.test(name)) return 'Sectionals';
+  if (/^sofas?$/i.test(category) || /\b(sofas?|loveseats?)\b(?!\s+(tables?|covers?|pillows?|slipcovers?))/i.test(name.trim())) return 'Sofas';
   return category;
 }

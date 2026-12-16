@@ -51,6 +51,7 @@ export function resolveProjectProduct(
     ...product,
     vid: variant.id,
     price: variant.retail === null ? Number.NaN : variant.retail / 100,
+    displayTrade: variant.displayTrade == null ? null : variant.displayTrade / 100,
     trade: variant.trade === null ? null : variant.trade / 100,
     minimum: variant.minimum,
     increment: variant.increment,
