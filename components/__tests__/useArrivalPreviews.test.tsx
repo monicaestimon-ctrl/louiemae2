@@ -42,7 +42,8 @@ it('skips unavailable catalogs, exposes loading separately, and keeps one cutoff
   expect(view.result.current.unavailable).toBe(true);
   mocks.ready = { ready: true }; view.rerender();
   const first = mocks.pages.mock.calls.filter(call => call[1] !== 'skip').map(call => call[1]);
-  expect(first.map(args => args.collection)).toEqual(['fashion', 'kids', 'furniture', 'decor']);
+  // Clothing collections are Coming Soon, so their previews are never queried.
+  expect(first.map(args => args.collection)).toEqual(['furniture', 'decor']);
   const cutoff = first[0].since;
   time.mockReturnValue(1_900_000_000_000); view.rerender();
   expect(mocks.pages.mock.calls.filter(call => call[1] !== 'skip').every(call => call[1].since === cutoff)).toBe(true);
@@ -89,7 +90,7 @@ it('loads collection drop previews independently and skips unavailable catalogs'
   expect(view.result.current.loading).toBe(true);
   expect(mocks.pages.mock.calls.every(call => call[1] === 'skip')).toBe(true);
   mocks.ready = { ready: true }; view.rerender();
-  expect(mocks.pages.mock.calls.slice(-4).map(call => call[1].collection)).toEqual(['fashion', 'kids', 'furniture', 'decor']);
+  expect(mocks.pages.mock.calls.slice(-4).map(call => call[1] === 'skip' ? 'skip' : call[1].collection)).toEqual(['skip', 'skip', 'furniture', 'decor']);
   expect(mocks.pages.mock.calls.every(call => getFunctionName(call[0]) === 'catalog:dropPage')).toBe(true);
   mocks.ready = { ready: false }; view.rerender();
   expect(view.result.current.unavailable).toBe(true);

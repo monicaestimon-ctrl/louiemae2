@@ -7,6 +7,7 @@ import { collectionDocument, type PublicCollectionDocument } from '../lib/server
 import { buildCatalogCategoryFilter, matchesCatalogCategoryFilter } from '../lib/productCategories.js';
 import type { CollectionConfig } from '../types';
 import { kidsInitialPreview } from '../lib/kidsInitialPreview.js';
+import { isComingSoonCollection } from '../lib/purchasePolicy.js';
 import { publicSiteData } from '../lib/publicInitialData.js';
 import { withPublicInitialData } from '../lib/serverPublicInitialData.js';
 import { applyPublicCacheControl, NO_STORE_CACHE_CONTROL } from '../lib/serverCachePolicy.js';
@@ -51,9 +52,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!collection.subcategories.every(value => { const item = record(value); return item && typeof item.id === 'string' && typeof item.title === 'string'; })) throw new Error('Invalid category configuration');
     const filter = typeof category === 'string' && category && category !== 'All' ? buildCatalogCategoryFilter(category, collection as unknown as CollectionConfig) : undefined;
     const isRoot = !filter && req.query.view !== 'products';
-    const isKidsRoot = id === 'kids' && isRoot;
+    // Clothing collections are Coming Soon: no product cards, matching the interactive view.
+    const comingSoon = isComingSoonCollection(id);
+    const isKidsRoot = id === 'kids' && isRoot && !comingSoon;
     // Category-only roots match the interactive view and need no unrelated product preview.
-    const needsProducts = !isRoot || isKidsRoot;
+    const needsProducts = !comingSoon && (!isRoot || isKidsRoot);
     const [legacyValue, retailValue] = await Promise.all([
       !needsProducts ? Promise.resolve({ page: [] }) : isKidsRoot ? query(origin, 'catalog:kidsRootPreview', {}) : query(origin, 'catalog:storefrontPage', { collection: id, categoryFilter: filter, sort: 'newest', paginationOpts: { numItems: 12, cursor: null } }),
       needsProducts && ['furniture', 'decor'].includes(id) ? query(origin, 'retailLaunch:storefrontPage', { paginationOpts: { numItems: 12, cursor: null } }) : Promise.resolve({ page: [] }),

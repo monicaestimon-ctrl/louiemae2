@@ -1,6 +1,7 @@
 import { MAX_ORDER_QUANTITY, publicQuantityRules } from './orderQuantity';
 import type { Product, ProductVariant } from '../types';
 import type { CartItem } from '../contexts/CartContext';
+import { isPurchasableProduct } from './purchasePolicy';
 
 export const effectiveVariantId = (item: CartItem) =>
   item.selectedVariant?.id ?? item.product.variants?.[0]?.id;
@@ -93,6 +94,9 @@ export function savedCartItem(value: unknown): CartItem | null {
     ...(variants ? { variants } : {}),
     ...(money(p.deliveryFee) && p.deliveryFee >= 0 ? { deliveryFee: p.deliveryFee } : {}),
   };
+  // Clothing and other Coming Soon items never enter (or survive in) the cart.
+  if (!isPurchasableProduct({ ...product, variants: [...(variants ?? []), ...(selectedVariant ? [selectedVariant] : [])] }))
+    return null;
   return { product, quantity: row.quantity, ...(selectedVariant ? { selectedVariant } : {}) };
 }
 export function restoreCart(raw: string | null): { items: CartItem[]; recoveryNotice: string } {

@@ -197,7 +197,7 @@ it('shows the mobile sticky bar only after the inline CTA scrolls above the view
   }
 });
 
-it('shows team-confirmed availability for Trendsi items instead of unavailable', () => {
+it('shows clothing (Trendsi) items as Coming Soon with no way to request or buy them', () => {
   state.product = {
     ...product,
     collection: 'fashion',
@@ -205,9 +205,26 @@ it('shows team-confirmed availability for Trendsi items instead of unavailable',
     variants: [{ id: 'trendsi-1', name: 'Ivory / S', inStock: true, priceAdjustment: 0 }],
   };
   render(<ProductPage id="stable-id" />);
-  expect(screen.getByText('Availability confirmed by our team')).toBeInTheDocument();
-  expect(screen.queryByText('Currently unavailable to order')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Request availability' })).toBeInTheDocument();
+  expect(screen.getAllByText('Coming Soon').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Availability confirmed by our team')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Request availability' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Add to Cart/ })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Related Pieces')).not.toBeInTheDocument();
+});
+
+it('keeps an Ashcroft-labelled item in a clothing collection Coming Soon', () => {
+  state.product = {
+    ...product,
+    collection: 'kids',
+    fulfillmentProvider: 'ashcroft',
+    variants: [
+      { id: 'ash-1', name: 'Natural', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 0 },
+    ],
+  };
+  render(<ProductPage id="stable-id" />);
+  expect(screen.queryByRole('button', { name: /Add to Cart/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Coming Soon' })[0]);
+  expect(state.add).not.toHaveBeenCalled();
 });
 
 it('caps Ashcroft quantity at 20, validates stored quantity against live rules, and syncs delivery packs', async () => {

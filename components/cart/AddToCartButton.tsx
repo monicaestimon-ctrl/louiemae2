@@ -4,7 +4,7 @@ import { useCart } from '../../contexts/CartContext';
 import { Product, ProductVariant } from '../../types';
 import { publicQuantityRules, validOrderQuantity } from '../../lib/orderQuantity';
 import { formatPrice } from '../../lib/formatPrice';
-import { TrendsiRequestButton } from '../TrendsiRequestButton';
+import { isPurchasableProduct } from '../../lib/purchasePolicy';
 
 interface AddToCartButtonProps {
   product: Product;
@@ -75,8 +75,8 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
     : rules && (amount > 1 || rules.piecesPerPack)
       ? `Add ${amount}${rules.piecesPerPack ? ` ${amount === 1 ? 'pack' : 'packs'} (${rules.piecesPerPack} pieces per pack)` : ''} to Cart · ${formatPrice((product.price + (option?.priceAdjustment ?? 0)) * amount)}`
       : 'Add to Cart';
-  const comingSoon =
-    product.fulfillmentProvider !== 'ashcroft' && product.fulfillmentProvider !== 'zuo';
+  // Only Ashcroft/Zuo furniture and decor can be bought at launch; clothing is Coming Soon.
+  const comingSoon = !isPurchasableProduct(product);
   const isDisabled =
     comingSoon ||
     !product.inStock ||
@@ -114,9 +114,6 @@ export const AddToCartButton: React.FC<AddToCartButtonProps> = ({
   };
 
   const buttonText = getButtonText();
-
-  if (product.variants?.some(v => v.id.startsWith('trendsi-')))
-    return <TrendsiRequestButton product={product} option={option} />;
 
   if (comingSoon)
     return (

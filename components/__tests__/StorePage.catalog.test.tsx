@@ -5,8 +5,11 @@ import { StorePage } from '../StorePage';
 import { getFunctionName } from 'convex/server';
 import type { Product } from '../../types';
 import { CATALOG_VERSION } from '../../lib/catalogVersion';
-const mocks = vi.hoisted(() => ({ detailProduct: null as Product | null, detailFailed: false, previewFailed: false, previewVersion: 0, addToCart: vi.fn(), ready: true as boolean | undefined, complete: false, products: [] as unknown[], load: vi.fn(), detail: vi.fn(), query: vi.fn() }));
+const mocks = vi.hoisted(() => ({ comingSoon: new Set<string>(), detailProduct: null as Product | null, detailFailed: false, previewFailed: false, previewVersion: 0, addToCart: vi.fn(), ready: true as boolean | undefined, complete: false, products: [] as unknown[], load: vi.fn(), detail: vi.fn(), query: vi.fn() }));
 vi.mock('../../contexts/useRecoverableQuery', () => ({ useRecoverableQuery: (...args: unknown[]) => { mocks.query(...args); const preview = getFunctionName(args[0] as Parameters<typeof getFunctionName>[0]) === 'catalog:kidsRootPreview'; return preview && mocks.previewFailed && args[1] !== 'skip' ? { status: 'unavailable', data: undefined } : args[1] === 'skip' ? { status: 'idle', data: undefined } : { status: mocks.ready === undefined ? 'loading' : 'ready', data: mocks.ready === undefined ? undefined : { ready: mocks.ready, version: mocks.previewVersion, products: mocks.products.map(p => { const { id, ...rest } = p as Product; return { ...rest, _id: id }; }) } }; } }));
+// The catalog machinery stays in place for when clothing launches; these tests exercise it with an
+// empty Coming Soon set, and the Coming Soon suite below uses the launch policy.
+vi.mock('../../lib/purchasePolicy', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/purchasePolicy')>()), isComingSoonCollection: (collection: string) => mocks.comingSoon.has(collection) }));
 vi.mock('../../contexts/BlogContext', () => ({ useSite: () => ({ isLoading: false, siteContentStatus: 'ready', siteContent: { collections: ['kids', 'furniture', 'decor', 'fashion'].map(id => ({
   id, title: id === 'kids' ? 'Kids' : id, subtitle: '', heroImage: '', subcategories: [{ id: 'dresses', title: 'Dresses', image: '' }],
 })) } }) }));
@@ -22,7 +25,7 @@ vi.mock('../useStoreCatalog', () => ({
 vi.mock('../useStoreCategoryOptions', () => ({
   useStoreCategoryOptions: () => ({ categories: ['All', 'Dresses', 'Legacy beyond first page'], canLoadMore: true, loading: false, loadMore: mocks.load }),
 }));
-beforeEach(() => { vi.clearAllMocks(); mocks.detailProduct = null; mocks.detailFailed = false; mocks.previewFailed = false; mocks.previewVersion = CATALOG_VERSION; mocks.ready = true; mocks.complete = false; mocks.products = []; });
+beforeEach(() => { vi.clearAllMocks(); mocks.comingSoon = new Set(); mocks.detailProduct = null; mocks.detailFailed = false; mocks.previewFailed = false; mocks.previewVersion = CATALOG_VERSION; mocks.ready = true; mocks.complete = false; mocks.products = []; });
 afterEach(cleanup);
 describe('store catalog integration', () => {
   it('keeps the Kids document until its atomic preview resolves, then handles withdrawal and recovery', () => {
@@ -221,4 +224,37 @@ it('hands category navigation focus to the destination filter across a route rem
  render(<StorePage collection="kids" initialCategory="Dresses" forceProductView />);
  expect(screen.getByRole('button',{name:'Dresses',pressed:true})).toHaveFocus();
  window.history.replaceState({}, '', '/');
+});
+
+describe('Coming Soon clothing collections', () => {
+  beforeEach(async () => {
+    const { COMING_SOON_COLLECTIONS } = await vi.importActual<typeof import('../../lib/purchasePolicy')>('../../lib/purchasePolicy');
+    mocks.comingSoon = new Set(COMING_SOON_COLLECTIONS);
+    mocks.products = [{ id: 'dress', name: 'Linen dress', images: ['image'], price: 48, category: 'Dresses', variantCount: 1, inStock: true }];
+    mocks.complete = true;
+  });
+  it.each(['fashion', 'kids'] as const)('shows %s as Coming Soon at every level without loading products', (collection) => {
+    const views: React.ReactElement[] = [
+      <StorePage key="root" collection={collection} />,
+      <StorePage key="category" collection={collection} initialCategory="Dresses" />,
+      <StorePage key="all" collection={collection} initialCategory="All" forceProductView />,
+      <StorePage key="leaf" collection={collection} initialCategory="Dresses" forceProductView />,
+    ];
+    for (const view of views) {
+      const rendered = render(view);
+      expect(screen.getAllByTestId('coming-soon-card').length).toBeGreaterThan(0);
+      expect(screen.queryByText('Linen dress')).toBeNull();
+      expect(screen.queryByRole('button', { name: /Quick View/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Load more products' })).toBeNull();
+      expect(screen.queryByLabelText('Sort products')).toBeNull();
+      rendered.unmount();
+    }
+    expect(mocks.query.mock.calls.filter(call => call[1] !== 'skip')).toEqual([]);
+    expect(mocks.addToCart).not.toHaveBeenCalled();
+  });
+  it('still sells furniture and decor', () => {
+    render(<StorePage collection="decor" initialCategory="All" forceProductView />);
+    expect(screen.queryByTestId('coming-soon-card')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Quick View Linen dress' })).toBeInTheDocument();
+  });
 });

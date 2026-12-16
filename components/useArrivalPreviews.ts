@@ -3,6 +3,7 @@ import { usePaginatedQuery, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
 import type { Product } from '../types';
 import { usePendingTimeout } from '../contexts/usePendingTimeout';
+import { isComingSoonCollection } from '../lib/purchasePolicy';
 
 export type CatalogPreviewProduct = Pick<Product, 'id' | 'name' | 'price' | 'images' | 'category' | 'collection' | 'isNew'>;
 const previewProduct = (row: Omit<CatalogPreviewProduct, 'id'> & { _id: string }): CatalogPreviewProduct => ({
@@ -45,8 +46,8 @@ export function useArrivalPreviews() {
   const ready = readiness?.ready === true;
   // One cutoff for this visit: rerenders must not restart every pagination query.
   const [since] = useState(() => Date.now() - 30 * 24 * 60 * 60 * 1000);
-  const fashion = useCollectionArrivalPreview('fashion', since, ready);
-  const kids = useCollectionArrivalPreview('kids', since, ready);
+  const fashion = useCollectionArrivalPreview('fashion', since, ready && !isComingSoonCollection('fashion'));
+  const kids = useCollectionArrivalPreview('kids', since, ready && !isComingSoonCollection('kids'));
   const furniture = useCollectionArrivalPreview('furniture', since, ready);
   const decor = useCollectionArrivalPreview('decor', since, ready);
   const pending = readiness === undefined || fashion.loading || kids.loading || furniture.loading || decor.loading;
@@ -72,8 +73,8 @@ export function useCollectionDropPreview(collection: string, ready: boolean) {
 export function useDropPreviews() {
   const readiness = useQuery(api.catalogReadiness.status, {});
   const ready = readiness?.ready === true;
-  const fashion = useCollectionDropPreview('fashion', ready);
-  const kids = useCollectionDropPreview('kids', ready);
+  const fashion = useCollectionDropPreview('fashion', ready && !isComingSoonCollection('fashion'));
+  const kids = useCollectionDropPreview('kids', ready && !isComingSoonCollection('kids'));
   const furniture = useCollectionDropPreview('furniture', ready);
   const decor = useCollectionDropPreview('decor', ready);
   const pending = readiness === undefined || fashion.loading || kids.loading || furniture.loading || decor.loading;

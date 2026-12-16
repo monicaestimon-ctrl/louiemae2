@@ -16,6 +16,8 @@ import { useStoreCategoryOptions } from './useStoreCategoryOptions';
 import { useKidsRootPreview } from './useKidsRootPreview';
 
 import { useRecoverableQuery } from '../contexts/useRecoverableQuery';
+import { isComingSoonCollection } from '../lib/purchasePolicy';
+import { ComingSoonCard } from './ComingSoonCard';
 let pendingStoreFocus: { hash: string; at: number } | null = null;
 const navigateToStoreHash = (hash: string) => {
   if (window.location.hash === hash) return;
@@ -54,8 +56,8 @@ const CatalogUnavailable = () => <div role="status" className="py-8 text-center 
   );
 
   // Subcategory box with product previews
-  const SubcategoryWithPreviews: React.FC<PreviewProps & { category: Category; index: number }> = ({ category, index, config, ready, checking, handleCategoryChange, onSelect }) => {
-    const preview = useStoreCatalog(config, category.title, ready, undefined, 4);
+  const SubcategoryWithPreviews: React.FC<PreviewProps & { category: Category; index: number; comingSoon?: boolean }> = ({ category, index, config, ready, checking, handleCategoryChange, onSelect, comingSoon = false }) => {
+    const preview = useStoreCatalog(config, category.title, ready && !comingSoon, undefined, 4);
     const previewProducts = preview.products;
     return (
       <FadeIn delay={index * 100} className="mb-16">
@@ -78,7 +80,9 @@ const CatalogUnavailable = () => <div role="status" className="py-8 text-center 
         </div>
 
         {/* Product Previews */}
-        {checking || preview.loading ? (
+        {comingSoon ? (
+          <ComingSoonCard category={category.title} heading="h4" />
+        ) : checking || preview.loading ? (
           <ProductLoadingGrid compact />
         ) : !ready || preview.unavailable ? <CatalogUnavailable /> : previewProducts.length > 0 ? (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
@@ -303,8 +307,10 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
   // Category-only roots need verified navigation settings, not inventory. Product
   // grids and category previews require readiness. Kids root receives readiness
   // and its bounded cards together, avoiding a serial readiness/page waterfall.
-  const rootPreview = useKidsRootPreview(viewLevel === 'ROOT' && collection === 'kids');
-  const needsCatalog = viewLevel !== 'ROOT';
+  // Clothing collections are Coming Soon at launch: show Coming Soon cards and never load products.
+  const comingSoon = isComingSoonCollection(collection);
+  const rootPreview = useKidsRootPreview(viewLevel === 'ROOT' && collection === 'kids' && !comingSoon);
+  const needsCatalog = viewLevel !== 'ROOT' && !comingSoon;
   const readinessRequest = useRecoverableQuery(api.catalogReadiness.status, needsCatalog ? {} : 'skip');
   const readiness = readinessRequest.data;
   const catalogReady = needsCatalog && readiness?.ready === true;
@@ -374,10 +380,18 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
         {viewLevel === 'ROOT' && <CollectionRootHero collection={collection} title={config.title} subtitle={config.subtitle} categories={mainCategories} status={collection !== 'kids' && catalogUnavailable ? <CatalogUnavailable /> : undefined} />}
       </section>
 
-      {viewLevel === 'ROOT' && <div className="text-center py-6"><button type="button" onClick={() => window.location.assign(`#collection/${collection}?cat=All&view=products`)} className="border border-earth/20 rounded-full px-6 py-3 text-sm">Shop all {config.title}</button></div>}
+      {viewLevel === 'ROOT' && !comingSoon && <div className="text-center py-6"><button type="button" onClick={() => window.location.assign(`#collection/${collection}?cat=All&view=products`)} className="border border-earth/20 rounded-full px-6 py-3 text-sm">Shop all {config.title}</button></div>}
 
       {/* --- LEVEL 1: ROOT VIEW - New Arrivals Feed (Kids) --- */}
-      {viewLevel === 'ROOT' && collection === 'kids' && (
+      {viewLevel === 'ROOT' && comingSoon && (
+        <section className="px-4 md:px-8 pb-12 md:pb-16 relative z-30">
+          <div className="container mx-auto">
+            <ComingSoonCard category={config.title} />
+          </div>
+        </section>
+      )}
+
+      {viewLevel === 'ROOT' && collection === 'kids' && !comingSoon && (
         <section className="px-4 md:px-8 pb-12 md:pb-16 relative z-30">
           <div className="container mx-auto">
             {storefrontIsLoading ? (
@@ -437,13 +451,14 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
             <div className="container mx-auto">
 
               {/* NEW: Hero Slider at the Top */}
-              <HeroProductSlider categoryId={selectedCategory} categoryTitle={selectedCategoryTitle} config={config} ready={catalogReady} checking={!readinessUnavailable && (isLoading || readiness === undefined)} handleCategoryChange={handleCategoryChange} onSelect={handleSelectProduct} />
+              {comingSoon && childCategories.length === 0 && <ComingSoonCard category={selectedCategoryTitle} onReturn={() => handleCategoryChange(getBackDestination())} />}
+              {!comingSoon && <HeroProductSlider categoryId={selectedCategory} categoryTitle={selectedCategoryTitle} config={config} ready={catalogReady} checking={!readinessUnavailable && (isLoading || readiness === undefined)} handleCategoryChange={handleCategoryChange} onSelect={handleSelectProduct} />}
 
               <div id="sub-cats-start" className="h-px w-full bg-earth/10 mb-16"></div>
 
               {/* Subcategory Swimlanes */}
               {childCategories.map((cat, idx) => (
-                <SubcategoryWithPreviews key={cat.id} category={cat} index={idx} config={config} ready={catalogReady} checking={!readinessUnavailable && (isLoading || readiness === undefined)} handleCategoryChange={handleCategoryChange} onSelect={handleSelectProduct} />
+                <SubcategoryWithPreviews key={cat.id} category={cat} index={idx} comingSoon={comingSoon} config={config} ready={catalogReady} checking={!readinessUnavailable && (isLoading || readiness === undefined)} handleCategoryChange={handleCategoryChange} onSelect={handleSelectProduct} />
               ))}
             </div>
           </section>
@@ -483,7 +498,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
               </div>
 
               {(categoryOptions.canLoadMore || categoryOptions.loading) && <button type="button" disabled={categoryOptions.loading} onClick={categoryOptions.loadMore} className="text-xs text-muted-cream whitespace-nowrap">{categoryOptions.loading ? 'Loading categories…' : 'Load more category options'}</button>}
-              <div className="flex items-center gap-2 ml-auto md:ml-0 bg-white/5 border border-white/10 px-3 py-1.5 rounded-full backdrop-blur-md">
+              {!comingSoon && <div className="flex items-center gap-2 ml-auto md:ml-0 bg-white/5 border border-white/10 px-3 py-1.5 rounded-full backdrop-blur-md">
                 <span className="text-[10px] uppercase tracking-widest text-muted-cream">Sort By:</span>
                 <select
                   aria-label="Sort products" value={sortOption}
@@ -494,13 +509,15 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
                   <option value="price-asc" className="bg-stone-900 text-cream">Price: Low to High</option>
                   <option value="price-desc" className="bg-stone-900 text-cream">Price: High to Low</option>
                 </select>
-              </div>
+              </div>}
             </div>
           </div>
 
           <section className="px-4 md:px-8 py-12 md:py-16 min-h-[60vh]">
             <div className="container mx-auto">
-              {storefrontIsLoading ? (
+              {comingSoon ? (
+                <ComingSoonCard category={selectedCategory === 'All' ? config.title : selectedCategoryTitle} onReturn={() => handleCategoryChange(getBackDestination())} />
+              ) : storefrontIsLoading ? (
                 <ProductLoadingGrid />
               ) : catalogUnavailable ? <CatalogUnavailable /> : filteredProducts.length === 0 && !grid.complete ? (
                 <p role="status" className="py-8 text-center">No matching products in the loaded page. Load more to continue.</p>
