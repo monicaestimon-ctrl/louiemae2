@@ -1,3 +1,4 @@
+import { furnitureCollections, furnitureNavigation } from './lib/retailFurniture';
 
 import { Product, Category, BlogPost, SiteContent, NavLink, CollectionConfig } from './types';
 
@@ -476,8 +477,8 @@ const INITIAL_COLLECTIONS: CollectionConfig[] = [
 ];
 
 export const INITIAL_SITE_CONTENT: SiteContent = {
-  navLinks: INITIAL_NAV_LINKS,
-  collections: INITIAL_COLLECTIONS,
+  navLinks: furnitureNavigation(INITIAL_NAV_LINKS),
+  collections: furnitureCollections(INITIAL_COLLECTIONS),
   home: {
     hero: {
       image: "/lm3.jpg",

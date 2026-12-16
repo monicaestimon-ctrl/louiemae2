@@ -10,6 +10,8 @@ export type LiveVariant = {
   minimum: number;
   increment: number;
   retail: number | null;
+  /** Public House comparison only, in cents. Never used to calculate a purchase. */
+  displayTrade?: number | null;
   trade: number | null;
 };
 import type { ProductImageMedia } from '../types';
@@ -56,6 +58,7 @@ export type HolmProduct = {
   mat: string;
   tone: string;
   price: number; // retail, dollars
+  displayTrade?: number | null; // comparison in dollars
   trade: number | null; // trade, dollars (verified accounts only)
   seats: number;
   oos: boolean;
@@ -138,6 +141,7 @@ export function liveProducts(items: LiveItem[], preserveOrder = false): HolmProd
       tone: facets.tone,
       // Null is transported explicitly; NaN keeps missing comparisons out of arithmetic totals.
       price: v0.retail === null ? Number.NaN : v0.retail / 100,
+      displayTrade: v0.displayTrade == null ? null : v0.displayTrade / 100,
       trade: v0.trade === null ? null : v0.trade / 100,
       seats: facets.seats,
       oos: !item.inStock,

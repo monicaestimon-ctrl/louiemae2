@@ -77,7 +77,7 @@ function SearchPage({ term, inStockOnly = false, onSelect, retry }: Props & { re
               <h3 className="font-serif text-lg">{product.name}</h3>
               <p className="text-sm text-muted-cream mt-2">{product.category}</p>
               <p className="mt-3">
-                {formatPrice(product.price, product.currency)}
+                <span className="text-xs">Retail </span>{formatPrice(product.price, product.currency)}
               </p>
               <p className="text-xs mt-2">
                 {product.availability === 'available'

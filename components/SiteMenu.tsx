@@ -15,7 +15,7 @@ interface SiteMenuProps {
  *  already lists one (e.g. "Shop All Girls") or has no page of its own. */
 const overviewRow = (link: NavLink): NavLink | null => {
   if (!link.href || link.href === '#') return null;
-  if (link.children?.some(child => child.href === link.href)) return null;
+  if (link.children?.some(child => child.href === link.href || child.href === link.href + '?view=products')) return null;
   const label = link.href.startsWith('#collection/') ? `Shop all ${link.label}` : `All of ${link.label}`;
   return { label, href: link.href };
 };

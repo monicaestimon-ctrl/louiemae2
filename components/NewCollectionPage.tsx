@@ -61,7 +61,7 @@ const LuxuryProductCard: React.FC<{ product: CatalogPreviewProduct; index: numbe
                     {product.name}
                 </h3>
                 <p className="text-muted-earth text-[10px] uppercase tracking-[0.2em] mt-3">{product.category}</p>
-                <p className="font-serif italic text-earth text-sm mt-2">{formatPrice(product.price)}</p>
+                <p className="font-serif italic text-earth text-sm mt-2"><span className="text-xs">Retail </span>{formatPrice(product.price)}</p>
             </div>
             </a>
             <button

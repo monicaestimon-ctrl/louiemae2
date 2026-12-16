@@ -888,7 +888,9 @@ function PinDetail({ctx}){
   useEffect(()=>{setQty(p.minimum||1);setBundle(pairs.map(x=>x.id));setView('studio');setScale(false);scRef.current&&scRef.current.scrollTo(0,0)},[p.id]);
   const productKeys=e=>{if(idx<0||!PRODUCTS.length||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;if(e.key==='ArrowRight')ctx.openPin(PRODUCTS[(idx+1)%PRODUCTS.length].id);if(e.key==='ArrowLeft')ctx.openPin(PRODUCTS[(idx-1+PRODUCTS.length)%PRODUCTS.length].id)};
   useEffect(()=>{const el=addRef.current,root=scRef.current;if(!el||!root)return;const io=new IntersectionObserver(([e])=>setMini(!e.isIntersecting&&e.boundingClientRect.top<0),{root});io.observe(el);return()=>io.disconnect()},[p.id]);
-  const liked=ctx.likes.includes(p.id);const unit=pr(p,ctx.mode);
+  const liked=ctx.likes.includes(p.id);const hasTrade=ctx.mode==='trade'&&p.trade>0&&(!Number.isFinite(p.price)||p.trade<p.price);
+  const unit=hasTrade?p.trade:p.price;
+  const comparison=p.displayTrade>0&&(!Number.isFinite(p.price)||p.displayTrade<p.price);
   const sim=PRODUCTS.filter(x=>x.id!==p.id).filter(x=>simF==='mat'?x.mat===p.mat:simF==='type'?x.type===p.type:true).sort((a,b)=>simF==='tone'?cdist(a.tone,p.tone)-cdist(b.tone,p.tone):0).slice(0,8);
   const onBoards=[...ctx.boards.filter(b=>b.pins.some(x=>sameProjectSelection(x,{pid:p.id,lid:p.lid,vid:p.vid}))).map(b=>({t:b.title,by:'You'})),...COMMUNITY.filter(b=>b.items.includes(p.id)).map(b=>({t:b.title,by:b.by}))];
   const room=ROOMS[ctx.space];const F=texture(room.floor);const L=texture('lime');
@@ -949,8 +951,9 @@ function PinDetail({ctx}){
         <span className="mono ix-dim">${p.sku} · ${TYPE[p.type].replace(/s$/,'')} · ${MAT[p.mat]}</span>
         <h1>${p.name}</h1><p className="pp-line">${p.line}</p>
         <div className="pp-price">
-          <b className="num">${fmt(unit,true)}</b>
-          ${ctx.mode==='trade'?(Number.isFinite(p.price)?html`<span className="mono">MSRP ${fmt(p.price,true)}</span><span className="save-pill">Trade · save ${fmt(p.price-unit)}</span>`:html`<span className="mono">Retail comparison unavailable</span>`):html`<button className="lnk" onClick=${()=>ctx.go('trade')}>${ctx.me.tradeStatus==='pending'?'Trade pricing unlocks after approval':'Trade price after verification'}</button>`}
+          <b className="num">${Number.isFinite(unit)?(hasTrade?'Trade ':'Retail ')+fmt(unit,true):'Price on request'}</b>
+          ${hasTrade&&Number.isFinite(p.price)&&html`<span className="mono">Retail ${fmt(p.price,true)}</span><span className="save-pill">Save ${fmt(p.price-unit)}</span>`}
+          ${ctx.mode==='retail'&&(!ctx.me.verified||p.trade>0)&&html`<button className="lnk" onClick=${()=>ctx.me.verified?ctx.setMode('trade'):ctx.go('trade')}>${comparison?'Trade '+fmt(p.displayTrade,true)+' / ':''}${ctx.me.tradeStatus==='pending'?'Approval pending':ctx.me.verified?'Switch to trade pricing':'Apply for a trade account to buy at trade prices'}</button>`}
         </div>
         ${p.oos&&html`<div className="note">${I('pin',{width:18})}<span>Out of stock at the supplier. Add it to a project and we'll confirm restock timing with your quote.</span></div>`}
 
@@ -969,7 +972,7 @@ function PinDetail({ctx}){
             <div className="qty"><button onClick=${()=>setQty(Math.max(p.minimum||1,qty-(p.increment||1)))} aria-label="Fewer">−</button><span>${qty}</span><button onClick=${()=>setQty(qty+(p.increment||1))} aria-label="More">+</button></div>
             ${[2,4,8,12].filter(n=>n>=(p.minimum||1)&&(n-(p.minimum||1))%(p.increment||1)===0).map(n=>html`<button key=${n} className=${'chip'+(qty===n?' on':'')} onClick=${()=>setQty(n)}>×${n}</button>`)}
           </div>
-          <div className="pp-math"><span>${p.seats?`${p.seats*qty} seats`:'Lighting'}</span><span>·</span><span className="num">${fmt(unit*qty)} ${ctx.mode}</span></div>
+          <div className="pp-math"><span>${p.seats?`${p.seats*qty} seats`:'Lighting'}</span><span>·</span><span className="num">${fmt(unit*qty)} ${hasTrade?'trade':'retail'}</span></div>
         </div>
 
         <div className="pp-block">
@@ -995,7 +998,7 @@ function PinDetail({ctx}){
 
         <div className="pp-block pp-zip">
           <span className="pp-lbl">Delivering to</span>
-          ${ctx.me.verified?html`<${DeliveryBoundary} key=${p.id}><${ProductDeliveryEstimate} productId=${p.lid} variantId=${p.vid} selectedPacks=${qty} channel="trade" disabledMessage="Add this item to your project to request confirmed delivery pricing. Delivery depends on the items, destination and service."/></>`:html`<p className="help">Sign in with an approved trade account for project delivery estimates. Retail purchases are available on Louie Mae.</p>`}
+          ${ctx.me.verified&&ctx.mode==='trade'?html`<${DeliveryBoundary} key=${p.id}><${ProductDeliveryEstimate} productId=${p.lid} variantId=${p.vid} selectedPacks=${qty} channel="trade" disabledMessage="Add this item to your project to request confirmed delivery pricing. Delivery depends on the items, destination and service."/></>`:html`<p className="help">Use an approved trade account for project delivery estimates. <a className="lnk" href=${"https://louiemae.com/products/"+encodeURIComponent(p.lid)}>Shop retail on Louie Mae</a>.</p>`}
         </div>
 
         ${onBoards.length>0&&html`<div className="pp-block"><span className="pp-lbl">Saved on ${onBoards.length} board${onBoards.length>1?'s':''}</span>${onBoards.slice(0,3).map(b=>html`<div key=${b.t} className="pp-board"><span>${b.t}</span><small>${b.by}</small></div>`)}</div>`}
@@ -1021,7 +1024,7 @@ function PinDetail({ctx}){
     </section>
 
     <div className=${'pp-mini'+(mini?' show':'')} inert=${!mini} aria-hidden=${!mini}>
-      <img src=${cut(p.id)} alt=""/><span><b>${p.name}</b><small className="mono">${fmt(unit*qty)} · ${qty} × ${ctx.mode}</small></span>
+      <img src=${cut(p.id)} alt=""/><span><b>${p.name}</b><small className="mono">${fmt(unit*qty)} · ${qty} × ${hasTrade?'trade':'retail'}</small></span>
       <button className="btn btn-cog" onClick=${()=>add()}>${I('tray',{width:16})} Add to ${P.name}</button>
     </div>
   </div><//>`;
@@ -1230,10 +1233,15 @@ function Tray({ctx,open=true}){
   const restore=x=>{setTrayState(t=>({...t,later:(t.later||[]).filter(y=>!sameSavedRow(y,x)),projects:t.projects.map(p=>p.id===t.active?{...p,items:mergeProjectItem(p.items,{pid:x.pid,lid:x.lid||x.p.lid,vid:x.vid||x.p.vid,qty:x.qty,zone:p.zones[0]})}:p)}))};
   const moveTo=(i,z)=>{if(i.zone===z)return;upd(p=>{const rest=p.items.filter(x=>!sameSavedRow(x,i));const ex=rest.find(x=>sameProjectSelection(x,i)&&x.zone===z);return {...p,items:ex?rest.map(x=>x===ex?{...x,qty:x.qty+i.qty}:x):[...rest,{pid:i.pid,lid:i.lid||i.p?.lid,vid:i.vid||i.p?.vid,qty:i.qty,zone:z}]}})};
   const suggest=z=>{const zi=items.filter(i=>i.zone===z);if(!zi.length)return null;const have=new Set(items.map(i=>i.pid));const anchor=zi[0].p;return pairsFor(anchor,4).find(x=>!have.has(x.id))};
-  const csv=()=>['Zone,Item,SKU,Material,Approx width (cm),Qty,Unit trade,Line trade,Status',...items.map(i=>[i.zone,`${i.p.name} ${i.p.line}`,i.p.sku,MAT[i.p.mat],(i.p.dimsCm?.w??i.p.widthCm??100),i.qty,tp(i.p).toFixed(2),(tp(i.p)*i.qty).toFixed(2),i.p.oos?'Restock check':'Ready to quote'].map(v=>`"${v}"`).join(','))].join('\n');
+  const csv=()=>['Zone,Item,SKU,Material,Approx width (cm),Qty,Pricing,Unit price,Line price,Status',...items.map(i=>{
+    const isTrade=ctx.mode==='trade'&&i.p.trade>0;
+    const amount=isTrade?i.p.trade:i.p.price;
+    const available=Number.isFinite(amount);
+    return [i.zone,i.p.name+' '+i.p.line,i.p.sku,MAT[i.p.mat],(i.p.dimsCm?.w??i.p.widthCm??100),i.qty,isTrade?'Trade':'Retail',available?amount.toFixed(2):'',available?(amount*i.qty).toFixed(2):'',!available?'Price on request':i.p.oos?'Restock check':'Ready to quote'].map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',');
+  })].join('\n');
   const STEPS=['Tray','Delivery','Review','Requested'];
   const contactErrors=()=>({...(!del.name.trim()?{name:'Add a contact name for delivery.'}:{}),...(!/^\S+@\S+\.\S+$/.test(del.email)?{email:'Add a valid email for the quote.'}:{}),...Object.fromEntries(['line1','city','postal'].filter(k=>!del[k].trim()).map(k=>[k,'Complete this delivery address field.']))});
-  const submit=async()=>{if(pending.current)return;if(project.errors.length||v2){feedback.report({_form:'Review the project items and use the delivery checkout below.'});return}const errors=contactErrors();if(Object.keys(errors).length){setStep(1);feedback.report(errors);return}pending.current=true;setBusy(true);feedback.reset();
+  const submit=async()=>{if(pending.current||!ctx.me.verified||ctx.mode!=='trade')return;if(project.errors.length||v2){feedback.report({_form:'Review the project items and use the delivery checkout below.'});return}const errors=contactErrors();if(Object.keys(errors).length){setStep(1);feedback.report(errors);return}pending.current=true;setBusy(true);feedback.reset();
     try{tokRef.current=tokRef.current||Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>'abcdefghijklmnopqrstuvwxyz0123456789'[b%36]).join('');
       const merged=[];items.forEach(i=>{const ex=merged.find(x=>x.productId===i.p.lid&&x.variantId===i.p.vid);if(ex)ex.quantity+=i.qty;else merged.push({productId:i.p.lid,variantId:i.p.vid,quantity:i.qty,zone:i.zone})});
       const r=await requestQuote({token:tokRef.current,projectName:proj.name,name:del.name.trim(),email:del.email.trim(),phone:del.phone.trim(),business:del.business.trim(),address:{line1:del.line1.trim(),city:del.city.trim(),state:del.state.trim(),postalCode:del.postal.trim(),country:'US'},timing:del.when,date:del.date,receiving:del.recv,notes:(del.teamNote+(del.notes?'\nAccess: '+del.notes:'')).trim(),website:'',items:merged,refCode:activeRef()?.code,visitorId:visitorId(),...(!v2&&useCredit&&credit?.balanceCents>0?{useCredit:true}:{})});
@@ -1336,10 +1344,14 @@ function Tray({ctx,open=true}){
           <div className="sumrow total"><span>Merchandise estimate</span><span>${missing.length?ctx.projectReview:fmt(sub-(!v2&&useCredit&&credit?Math.min(credit.balanceCents/100,sub):0),true)}</span></div>
           <p className="help" style=${{marginTop:8}}>Excludes delivery and tax. We confirm your complete total before payment. ${SPLIT_MAY}</p>
         </div>
-        ${!v2&&step<2&&html`<button className="btn btn-ink btn-lg" disabled=${!items.length||project.errors.length>0} onClick=${()=>{if(step===1){const errors=contactErrors();if(Object.keys(errors).length){feedback.report(errors);return}}feedback.reset();setStep(step+1)}}>${step===0?'Continue to delivery':'Review request'} ${I('arrow',{width:17})}</button>`}
-        ${!v2&&step===2&&html`<button className="btn btn-cog btn-lg" disabled=${busy||project.errors.length>0} onClick=${submit}>${busy?'Sending…':'Request final quote'} ${I('arrow',{width:17})}</button>`}
+        ${items.length>0&&(!ctx.me.verified||ctx.mode!=='trade')&&html`<div className="help">
+          <button className="lnk" onClick=${()=>{if(ctx.me.verified)ctx.setMode('trade');else{ctx.setTray(false);ctx.go('trade')}}}>${ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='pending'?'View pending application':'Sign in or apply for a trade account'}</button>
+          <p>Trade purchases require approval. <a className="lnk" href="https://louiemae.com/collection/furniture?view=products">Shop retail on Louie Mae</a></p>
+        </div>`}
+        ${!v2&&ctx.me.verified&&ctx.mode==='trade'&&step<2&&html`<button className="btn btn-ink btn-lg" disabled=${!items.length||project.errors.length>0} onClick=${()=>{if(step===1){const errors=contactErrors();if(Object.keys(errors).length){feedback.report(errors);return}}feedback.reset();setStep(step+1)}}>${step===0?'Continue to delivery':'Review request'} ${I('arrow',{width:17})}</button>`}
+        ${!v2&&ctx.me.verified&&ctx.mode==='trade'&&step===2&&html`<button className="btn btn-cog btn-lg" disabled=${busy||project.errors.length>0} onClick=${submit}>${busy?'Sending…':'Request final quote'} ${I('arrow',{width:17})}</button>`}
         ${project.errors.map(message=>html`<p key=${message} role="alert" className="help">${message}</p>`)}
-        ${v2&&project.errors.length===0&&html`<${DeliveryBoundary}><${ProjectDeliveryPanel} key=${JSON.stringify(project.lines)} lines=${project.lines} automatic=${items.every(i=>i.p.checkoutMode==='v2')} approved=${ctx.me.verified}/></>`}
+        ${v2&&ctx.me.verified&&ctx.mode==='trade'&&project.errors.length===0&&html`<${DeliveryBoundary}><${ProjectDeliveryPanel} key=${JSON.stringify(project.lines)} lines=${project.lines} automatic=${items.every(i=>i.p.checkoutMode==='v2')} approved=${ctx.me.verified}/></>`}
         ${step>0&&step<3&&html`<button className="lnk" onClick=${()=>setStep(step-1)}>Back</button>`}
         ${!v2&&project.errors.length===0&&items.length>0&&html`<button className="tv-quote" onClick=${()=>setQc(true)}>${I('link',{width:17})}<span><b>Create a client quote</b><small>One link, your branding, your pricing</small></span>${I('arrow',{width:16})}</button>`}
         <div className="note">${I('pin',{width:18})}<span>We confirm availability, lead time and your final price before any payment.</span></div>

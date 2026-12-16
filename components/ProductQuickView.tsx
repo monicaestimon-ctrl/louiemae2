@@ -116,7 +116,7 @@ export default function ProductQuickView({
               <span>{product.category}</span>
             </p>
             <h2 className="mb-3 font-serif text-3xl leading-tight md:text-4xl">{product.name}</h2>
-            <p className="mb-6 font-serif text-2xl text-earth">{formatPrice(price)}</p>
+            <p className="mb-6 font-serif text-2xl text-earth"><span className="mr-2 font-sans text-xs text-muted-earth">Retail price</span>{formatPrice(price)}</p>
             <div className="mb-6 h-px w-full bg-earth/10" />
             {(product.variants?.length ?? 0) > 1 && (
               <div className="mb-6">

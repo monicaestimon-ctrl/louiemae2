@@ -332,7 +332,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
   }, [collection, selectedCategory, viewLevel]);
 
   const handleCategoryChange = (cat: string) => {
-    if (getCategoryLabel(config, cat) === selectedCategoryTitle) return;
+    if (getCategoryLabel(config, cat) === selectedCategoryTitle && !(cat === 'All' && forceProductView)) return;
 
     const subConfig = config.subcategories.find(c => c.title === cat);
     if (subConfig && subConfig.redirect) {
@@ -472,7 +472,9 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
                   <button
                     key={cat}
                     aria-pressed={selectedCategoryTitle === cat}
-                    onClick={() => handleCategoryChange(cat)}
+                    onClick={() => cat === 'All' && collection === 'furniture'
+                      ? navigateToStoreHash('#collection/furniture?view=products')
+                      : handleCategoryChange(cat)}
                     className={`whitespace-nowrap text-[10px] uppercase tracking-widest transition-all duration-300 px-3 py-1.5 rounded-full ${selectedCategoryTitle === cat ? 'bg-white/10 text-cream border border-white/20 shadow-inner' : 'text-muted-cream hover:text-cream hover:bg-white/5 border border-transparent'}`}
                   >
                     {cat}

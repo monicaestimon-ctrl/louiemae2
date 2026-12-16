@@ -2,6 +2,8 @@
 // checkout is stored first (dedupe by event id), then processed durably. Duplicate or out-of-order
 // events never duplicate orders, commissions, credits or fulfillment tasks; a payment confirmed
 // after an expiry or a failed check becomes a paid-order exception, never a second charge.
+import { approvedTradeBuyer } from './holmAccess';
+import { CommerceError } from '../lib/errors';
 import { v } from 'convex/values';
 import { internalMutation, internalQuery } from './_generated/server';
 import type { MutationCtx } from './_generated/server';
@@ -85,11 +87,12 @@ async function handleSession(ctx: MutationCtx, s: SessionPayload, kind: 'complet
   const evidence = { sessionId: s.id, amount: s.amount_total, currency: s.currency, paymentIntent: s.payment_intent, intentStatus: intent.status };
   const mismatch = s.currency !== 'usd' || s.amount_total !== intent.totalMinor || (intent.stripeSessionId && intent.stripeSessionId !== s.id);
   const expired = intent.status !== 'session_open' || intent.expiresAt <= Date.now();
-  const stockFailure = !mismatch && !expired ? await paymentStockFailure(ctx, intent) : null;
-  if (mismatch || expired || stockFailure) {
+  const approvalLost = intent.channel === 'trade' && !(await approvedTradeBuyer(ctx, intent.buyer.userId));
+  const stockFailure = !mismatch && !expired && !approvalLost ? await paymentStockFailure(ctx, intent) : null;
+  if (mismatch || expired || approvalLost || stockFailure) {
     const prior=await ctx.db.query('ordPaidExceptions').withIndex('by_session',q=>q.eq('stripeSessionId',s.id)).first();
     if(prior)return 'processed';
-    await ctx.db.insert('ordPaidExceptions', { intentId: intent._id, ...(s.payment_intent ? { paymentIntentId: s.payment_intent } : {}), stripeSessionId: s.id, reason: mismatch ? 'total_mismatch' : expired ? 'intent_expired' : 'stock_failed', evidence: { ...evidence, stockFailure }, status: 'open', createdAt: Date.now() });
+    await ctx.db.insert('ordPaidExceptions', { intentId: intent._id, ...(s.payment_intent ? { paymentIntentId: s.payment_intent } : {}), stripeSessionId: s.id, reason: mismatch ? 'total_mismatch' : expired ? 'intent_expired' : approvalLost ? 'policy_changed' : 'stock_failed', evidence: { ...evidence, stockFailure, approvalLost }, status: 'open', createdAt: Date.now() });
     await ctx.db.patch(intent._id, { status: 'exception' });
     await retainPaidCommitments(ctx, intent._id);
     await bumpMetric(ctx, 'payment.exception');
@@ -103,6 +106,8 @@ async function handleSession(ctx: MutationCtx, s: SessionPayload, kind: 'complet
 export async function finishVerifiedOrder(ctx: MutationCtx, intent: Doc<'ordCheckoutIntents'>,
   payment: Parameters<typeof createOrderFromIntent>[2]) {
   // Every creation path (including staff recovery) refuses a payment already reversed.
+  if (intent.channel === 'trade' && !(await approvedTradeBuyer(ctx, intent.buyer.userId)))
+    throw new CommerceError('TRADE_APPROVAL_REQUIRED');
   await assertNoReversal(ctx, payment.paymentIntentId);
   await ctx.db.patch(intent._id, { status: 'paid' });
   const orderId = await createOrderFromIntent(ctx, intent, payment);

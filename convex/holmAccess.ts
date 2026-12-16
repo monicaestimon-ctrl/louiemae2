@@ -18,6 +18,12 @@ export async function viewer(ctx: Ctx) {
 }
 
 export const isVerified = (p: Doc<'holmProfiles'> | null) => p?.tradeStatus === 'approved';
+/** Revalidate the original buyer, never the operator or webhook caller. */
+export async function approvedTradeBuyer(ctx: Ctx, userId?: Id<'users'>) {
+  if (!userId || !(await ctx.db.get(userId))) return false;
+  return isVerified(await ctx.db.query('holmProfiles').withIndex('by_user', q => q.eq('userId', userId)).unique());
+}
+
 export const isPartner = (p: Doc<'holmProfiles'> | null) => p?.partnerStatus === 'active';
 
 export async function isAdmin(ctx: Ctx) {

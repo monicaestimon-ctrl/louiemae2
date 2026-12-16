@@ -1,3 +1,4 @@
+import { furnitureCategory } from '../lib/retailFurniture';
 import { approvedAshcroftOffer } from './catAshcroftOffer';
 import { legacySupplierCostMinor } from '../lib/legacySupplierCost';
 import { CommerceError, isCommerceError } from '../lib/errors';
@@ -87,7 +88,7 @@ export const relatedPieces = query({
     const sameCollection: RelatedCard[] = [];
     for (const listing of candidates) {
       if (listing.productId === id) continue;
-      const sameCategoryCandidate = listing.snapshot.category === category;
+      const sameCategoryCandidate = furnitureCategory(listing.snapshot) === category;
       if (!sameCategoryCandidate && sameCategory.length + sameCollection.length >= RELATED_RESULT_LIMIT)
         continue;
       // Backfilled rows carry their collection; skip mismatches before any reads.
@@ -134,7 +135,7 @@ async function previewCandidate(
   collection: RetailCollection,
   categoryFilter: Parameters<typeof matchesCatalogCategoryFilter>[1] | undefined
 ): Promise<PreviewCandidate | null> {
-  if (categoryFilter && !matchesCatalogCategoryFilter({ category: listing.snapshot.category }, categoryFilter)) {
+  if (categoryFilter && !matchesCatalogCategoryFilter({ category: furnitureCategory(listing.snapshot) }, categoryFilter)) {
     return null;
   }
   if (listing.collection !== undefined && listing.collection !== collection) return null;

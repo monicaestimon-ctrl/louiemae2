@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
 import schema from './schema';
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
 const ADMIN = 'owner@louiemae.com';
@@ -65,4 +65,27 @@ describe('trade account tax exemption', () => {
     await t.withIdentity({ subject: `${adminId}|s`, email: ADMIN }).mutation(api.holm.reviewApplication, { id: older, decision: 'approved' });
     expect(await taxExemptApproved()).toBe(true);
   });
+});
+
+it('keeps staff access separate from trade purchasing and checks the buyer again at invoicing', async () => {
+  const { t, userId } = await viewer({ tradeStatus: 'pending' });
+  const adminId = await t.run(ctx => ctx.db.insert('users', { email: ADMIN }));
+  const staff = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+  expect(await staff.query(api.holm.me, {})).toMatchObject({ admin: true, verified: false, tradeStatus: 'none' });
+  const request = {
+    token: 'test-case-commercial-approval', channel: 'house' as const, name: 'Studio', email: ADMIN,
+    phone: '', business: 'Studio', notes: '',
+    address: { line1: '1 Main', city: 'Austin', state: 'TX', postalCode: '78701', country: 'US' },
+  };
+  await expect(staff.mutation(api.commerceProjects.submit, { ...request, website: '', items: [] })).rejects.toThrow('Trade pricing');
+  const id = await t.run(ctx => ctx.db.insert('commerceProjects', {
+    ...request, tradeBuyerId: userId, email: 'buyer@studio.com', lines: [], requested: [],
+    delivery: 0, tax: 0, revision: 1, status: 'accepted', createdAt: 0, updatedAt: 0,
+  }));
+  await expect(t.mutation(internal.commerceProjects.claimInvoice, { id, revision: 1 })).rejects.toThrow('Trade pricing');
+  await t.run(async ctx => {
+    const profile = await ctx.db.query('holmProfiles').withIndex('by_user', q => q.eq('userId', userId)).unique();
+    await ctx.db.patch(profile!._id, { tradeStatus: 'approved' });
+  });
+  await expect(t.mutation(internal.commerceProjects.claimInvoice, { id, revision: 1 })).resolves.toMatchObject({ tradeBuyerId: userId });
 });

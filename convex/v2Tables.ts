@@ -685,6 +685,7 @@ export const v2Tables = {
   })
     .index('by_key', ['idempotencyKey'])
     .index('by_estimate', ['estimateId'])
+    .index('by_trade_buyer', ['buyer.userId', 'channel', 'status'])
     .index('by_session', ['stripeSessionId'])
     .index('by_status_expires', ['status', 'expiresAt']),
 

@@ -267,7 +267,11 @@ http.route({
                 await recordStripeAlert(ctx, 'checkout_error', 'v2_total_mismatch', 'v2 checkout session total mismatch', `Stripe session ${session.id} total differed from frozen intent ${result.intentId}`);
                 return json({ code: 'PAYMENT_RECONCILIATION_REQUIRED', error: 'Checkout could not start.' }, 500);
             }
-            await ctx.runMutation(internal.ordCheckout.attachSession, { intentId: result.intentId, sessionId: session.id });
+            const attachment = await ctx.runMutation(internal.ordCheckout.attachSession, { intentId: result.intentId, sessionId: session.id });
+            if (attachment?.denied) {
+                await stripe.checkout.sessions.expire(session.id);
+                return json({ code: 'TRADE_APPROVAL_REQUIRED', error: 'An approved trade account is required.' }, 403);
+            }
             return json({ url: session.url, sessionId: session.id, intentId: result.intentId }, 200);
         } catch {
             console.error('v2 checkout session failed', result.intentId);

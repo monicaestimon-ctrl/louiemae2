@@ -11,6 +11,19 @@ import type { Doc, Id } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';
 import { listingReady } from './commerceReadiness';
 
+import { approvedTradeBuyer, isVerified, viewer } from './holmAccess';
+import { CommerceError } from '../lib/errors';
+
+async function canInvoice(ctx: MutationCtx, project: Doc<'commerceProjects'>) {
+  if (project.channel !== 'house') return true;
+  const request = await ctx.db.query('holmQuoteRequests')
+    .withIndex('by_project', q => q.eq('commerceProjectId', project._id)).unique();
+  // House can also receive explicitly retail-priced requests. Older commercial
+  // projects without an authenticated buyer must be resubmitted.
+  if (request?.priceMode === 'retail') return true;
+  return approvedTradeBuyer(ctx, request?.userId ?? project.tradeBuyerId);
+}
+
 const selection = v.object({
   productId: v.id('commerceProducts'),
   variantId: v.string(),
@@ -82,6 +95,9 @@ export const submit = mutation({
   },
   handler: async (ctx, args) => {
     const email = args.email.trim().toLowerCase();
+    const buyer = args.channel === 'house' ? await viewer(ctx) : null;
+    if (args.channel === 'house' && (!buyer || !isVerified(buyer.profile) || buyer.email !== email))
+      throw new CommerceError('TRADE_APPROVAL_REQUIRED');
     if (
       args.website ||
       !/^[\w-]{20,80}$/.test(args.token) ||
@@ -115,6 +131,7 @@ export const submit = mutation({
     const id = await ctx.db.insert('commerceProjects', {
       token: args.token,
       channel: args.channel,
+      ...(buyer ? { tradeBuyerId: buyer.userId } : {}),
       name: args.name.trim(),
       email,
       phone: args.phone,
@@ -262,6 +279,7 @@ export const accept = mutation({
       !['draft', 'requested'].includes(p.status)
     )
       throw new Error('Save the current quote before recording acceptance.');
+    if (!(await canInvoice(ctx, p))) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
     if (
       args.acceptance.trim().length < 8 ||
       args.readiness.trim().length < 8 ||
@@ -320,6 +338,7 @@ export const claimInvoice = internalMutation({
       !['accepted', 'invoicing', 'invoiced'].includes(p.status)
     )
       throw new Error('Record acceptance before invoicing.');
+    if (!(await canInvoice(ctx, p))) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
     await ctx.db.patch(p._id, {
       invoiceAttemptAt: p.invoiceAttemptAt || Date.now(),
       status: p.stripeInvoiceId ? p.status : 'invoicing',
@@ -409,6 +428,13 @@ export const paid = internalMutation({
     if (p.paidAt) return;
     for (const paymentIntentId of args.paymentIntentIds)
       await ctx.db.insert('commercePaymentLinks', { paymentIntentId, projectId: p._id });
+    if (!(await canInvoice(ctx, p))) {
+      await ctx.db.patch(p._id, {
+        status: 'payment_review', paidAt: Date.now(), paymentIntentIds: args.paymentIntentIds,
+        invoiceError: 'Trade approval missing at payment. Review before fulfillment.', updatedAt: Date.now(),
+      });
+      return;
+    }
     await ctx.db.patch(p._id, {
       status: 'paid',
       paidAt: Date.now(),

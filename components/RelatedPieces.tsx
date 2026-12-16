@@ -79,7 +79,7 @@ export default function RelatedPieces({
                   {piece.name}
                 </span>
                 <span className="mt-1 block text-sm text-muted-earth">
-                  {formatPrice(piece.price)}
+                  <span className="text-xs">Retail </span>{formatPrice(piece.price)}
                 </span>
               </a>
             </li>

@@ -46,8 +46,8 @@ export const me = query({
       email: me.email,
       displayName: me.profile?.displayName || me.email.split('@')[0],
       businessName: me.profile?.businessName || null,
-      tradeStatus: admin ? ('approved' as const) : me.profile?.tradeStatus || ('none' as const),
-      verified: admin || isVerified(me.profile),
+      tradeStatus: me.profile?.tradeStatus || ('none' as const),
+      verified: isVerified(me.profile),
       // Reflects the latest staff decision: set on approval of an application with a resale certificate, cleared otherwise.
       taxExemptApproved: isVerified(me.profile) && me.profile?.taxExempt === true,
       partner: isPartner(me.profile),
@@ -196,7 +196,7 @@ export const catalog = query({
   args: {},
   handler: async (ctx) => {
     const me = await viewer(ctx);
-    const trade = (me && isVerified(me.profile)) || (me ? await isAdmin(ctx) : false);
+    const trade = !!me && isVerified(me.profile);
     const listings = await ctx.db
       .query('commerceListings')
       .withIndex('by_channel_published', (q) => q.eq('channel', 'house').eq('published', true))
@@ -301,6 +301,22 @@ export const uploadUrl = mutation({
   },
 });
 
+// Close open trade authorizations when a profile loses approval. Stripe may
+// have received payment concurrently, so keep reservations until confirmation.
+async function closeTradeSessions(ctx: MutationCtx, userId: Id<'users'>) {
+  for (const status of ['created', 'session_open'] as const) {
+    const open = await ctx.db.query('ordCheckoutIntents')
+      .withIndex('by_trade_buyer', q => q.eq('buyer.userId', userId).eq('channel', 'trade').eq('status', status))
+      .collect();
+    for (const intent of open) {
+      await ctx.db.patch(intent._id, { expiresAt: Date.now() });
+      if (intent.stripeSessionId) {
+        await ctx.scheduler.runAfter(0, internal.commerceStripe.expireTradeSession, { sessionId: intent.stripeSessionId });
+      }
+    }
+  }
+}
+
 export const applyTrade = mutation({
   args: {
     businessType: holmBusinessType,
@@ -360,6 +376,7 @@ export const applyTrade = mutation({
         createdAt: now,
         ...profile,
       });
+    if (isVerified(me.profile)) await closeTradeSessions(ctx, me.userId);
     await syncTrade(ctx, me.userId, 'pending', name);
     await ctx.scheduler.runAfter(0, internal.holmEmail.send, {
       key: `trade-application:${id}`,
@@ -427,16 +444,18 @@ export const reviewApplication = mutation({
       .withIndex('by_user', (q) => q.eq('userId', app.userId))
       .order('desc')
       .first();
+    if (latest?._id !== app._id) return;
     const patch = {
       tradeStatus: a.decision,
-      ...(latest?._id === app._id ? { taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId) } : {}),
+      taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId),
       updatedAt: now,
     };
     if (profile) await ctx.db.patch(profile._id, patch);
+    if (isVerified(profile) && a.decision !== 'approved') await closeTradeSessions(ctx, app.userId);
     if (a.decision === 'approved') await markReferralVerified(ctx, app.userId);
     await syncTrade(ctx, app.userId, a.decision, app.businessName);
     const copy = {
-      approved: `Your trade account for ${app.businessName} is approved. Trade pricing is now on for every piece, and your digital trade pass is in your account.\n\nhttps://louiemae.com/trade`,
+      approved: `Your trade account for ${app.businessName} is approved. Trade pricing is now available on eligible pieces, and your digital trade pass is in your account.\n\nhttps://louiemae.com/trade`,
       rejected: `We weren't able to approve the trade account for ${app.businessName}.${note ? `\n\n${note}` : ''}\n\nReply to this email if anything has changed.`,
       needs_info: `We need a little more to approve the trade account for ${app.businessName}.${note ? `\n\n${note}` : ''}\n\nReply to this email with the details.`,
     }[a.decision];
@@ -572,7 +591,7 @@ export const requestQuote = mutation({
       .take(3);
     if (recent.length === 3 && recent[2].createdAt > Date.now() - 3600000)
       throw new CommerceError('RATE_LIMITED', undefined, 'You have sent several requests. Please wait an hour before sending another.');
-    const trade = !!me && (isVerified(me.profile) || (await isAdmin(ctx)));
+    const trade = !!me && isVerified(me.profile);
     // v2 (S25): HOLM is the approved-trade purchasing channel; retail buyers shop on Louie Mae.
     if (flag('HOLM_TRADE_ONLY_ENABLED') && !trade) throw new CommerceError('TRADE_APPROVAL_REQUIRED', 'Retail requests are no longer taken on HOLM', 'Trade pricing and quotes are for approved trade members. Shop retail on louiemae.com.');
     const priced = await priceSelection(ctx, a.items, trade);
@@ -690,7 +709,7 @@ export const createClientQuote = mutation({
   },
   handler: async (ctx, a) => {
     const me = await requireUser(ctx);
-    if (!isVerified(me.profile) && !(await isAdmin(ctx)))
+    if (!isVerified(me.profile))
       throw new Error('Client quotes are available to verified trade accounts.');
     if (!a.clientName.trim() || a.clientName.length > 150) throw new Error('Add who this quote is for.');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.replyEmail)) throw new Error('Check the approval email address.');

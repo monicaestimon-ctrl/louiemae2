@@ -1,3 +1,4 @@
+import { furnitureCollections, furnitureNavigation } from '../lib/retailFurniture';
 import { query, mutation } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import { requireCjAdminIdentity } from "./cjAdminAccess";
@@ -34,7 +35,11 @@ export const get = query({
     args: {},
     handler: async (ctx) => {
         const content = await ctx.db.query("siteContent").first();
-        return content;
+        return content && {
+            ...content,
+            navLinks: furnitureNavigation(content.navLinks),
+            collections: furnitureCollections(content.collections),
+        };
     },
 });
 
