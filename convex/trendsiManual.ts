@@ -284,6 +284,9 @@ export const claimPayment = internalMutation({
     const actor = await requireCjAdminIdentity(ctx),
       o = await ctx.db.get(a.id);
     if (!o || o.revision !== a.revision) throw Error('Reload before creating payment.');
+    // Requests saved before clothing went Coming Soon must not become payments either.
+    if (o.items.some((item) => isComingSoonProduct({ variants: [{ id: item.variantId }] })))
+      throw Error('Clothing is Coming Soon; payment links are paused.');
     if (o.status === 'payment_pending') return o;
     if (!canPreparePayment(o, Date.now()))
       throw Error('Reconfirm supplier stock and shipping before creating payment.');

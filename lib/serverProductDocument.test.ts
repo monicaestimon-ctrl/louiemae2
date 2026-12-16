@@ -23,6 +23,7 @@ describe('initial public product document', () => {
     const doc = new DOMParser().parseFromString(productDocument(template, { ...product, collection: 'fashion' }, 'oak')!, 'text/html');
     expect(doc.querySelector('#lm-product-document')?.textContent).toContain('Coming Soon');
     expect(doc.querySelector('#lm-product-document')?.textContent).not.toContain(PRODUCT_AVAILABLE_TO_ORDER);
+    expect(doc.querySelector('#lm-product-document noscript')).toBeNull();
     expect(JSON.parse(doc.querySelector('#lm-product-structured-data')!.textContent!).offers.availability).toBe('https://schema.org/OutOfStock');
   });
   it('rejects root-relative URLs that the browser resolves off origin', () => {

@@ -127,6 +127,12 @@ describe('Trendsi request, payment and manual fulfillment', () => {
       s.t.mutation(api.trendsiManual.submit, { ...s.input, token: 'coming-soon-token-123456' })
     ).rejects.toThrow('Coming Soon');
     expect(await s.t.run((ctx) => ctx.db.query('trendsiOrders').collect())).toHaveLength(1);
+    // The request saved before launch cannot be turned into a payment link.
+    await s.confirm();
+    await expect(
+      s.admin.action(api.trendsiPayments.createLink, { id: s.id, revision: 2 })
+    ).rejects.toThrow('Coming Soon');
+    expect(stripe.create).not.toHaveBeenCalled();
   });
   it('snapshots server prices and exact supplier options, and makes identical requests idempotent', async () => {
     const s = await fixture();
