@@ -83,7 +83,7 @@ function SearchPage({ term, inStockOnly = false, onSelect, retry }: Props & { re
                 {product.availability === 'available'
                   ? 'Available to order'
                   : product.availability === 'preview'
-                    ? 'Preview collection'
+                    ? 'Coming Soon'
                     : 'Currently unavailable'}
               </p>
             </div>

@@ -194,6 +194,7 @@ export const HomePage: React.FC = () => {
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent group-hover:opacity-80 transition-opacity duration-500"></div>
               <div className="absolute bottom-6 left-6 md:bottom-8 md:left-8 transform transition-transform duration-500 group-hover:-translate-y-2">
                 <h3 className="font-serif text-2xl md:text-3xl text-white drop-shadow-md">The Mae Collective</h3>
+                {isComingSoonCollection('fashion') && <p className="mt-1 text-xs uppercase tracking-widest text-white drop-shadow-md">Coming Soon</p>}
               </div>
             </a>
 
@@ -213,6 +214,7 @@ export const HomePage: React.FC = () => {
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent group-hover:opacity-80 transition-opacity duration-500"></div>
               <div className="absolute bottom-6 left-6 md:bottom-8 md:left-8 transform transition-transform duration-500 group-hover:-translate-y-2">
                 <h3 className="font-serif text-2xl md:text-3xl text-white drop-shadow-md">Louie Kids & Co.</h3>
+                {isComingSoonCollection('kids') && <p className="mt-1 text-xs uppercase tracking-widest text-white drop-shadow-md">Coming Soon</p>}
               </div>
             </a>
 
@@ -250,7 +252,7 @@ export const HomePage: React.FC = () => {
             <a href="/#collection/fashion" onClick={event => navigatePlainLink(event, '#collection/fashion', navigateTo)}
               className={homeCta + ' border-earth text-earth hover:bg-earth hover:text-cream'}
             >
-              Shop All
+              {isComingSoonCollection('fashion') ? 'View Collection' : 'Shop All'}
             </a>
           </div>
         </FadeIn>
