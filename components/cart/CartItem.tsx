@@ -49,7 +49,7 @@ export const CartItem: React.FC<CartItemProps> = ({ item, review }) => {
                 <p className="text-[10px] uppercase tracking-widest text-muted-earth mt-1">
                     {product.category}
                 </p>
-                <p className="text-sm text-earth mt-1">{formatPrice(displayPrice, 'USD', true)}</p>
+                <p className="text-sm text-earth mt-1"><span className="mr-2 font-sans text-xs text-muted-earth">Retail price</span>{formatPrice(displayPrice, 'USD', true)}</p>
             </div>
         </div>
 

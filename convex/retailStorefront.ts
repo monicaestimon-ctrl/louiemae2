@@ -1,3 +1,4 @@
+import { furnitureCategory } from '../lib/retailFurniture';
 import { verifiedImageMatches } from './catMedia';
 import { isRetailCollection, retailCollectionFor, type RetailCollection } from './retailCollection';
 import { approvedAshcroftOffer } from './catAshcroftOffer';
@@ -44,7 +45,7 @@ export async function storefrontListing(
   const derivedCollection = retailCollectionFor(product ?? { provider: 'ashcroft' }, meta, s);
   const price = Math.min(...variants.map(v => v.price));
   return { _id: listing.productId, name: s.name, description: [retailDescription(s.description), s.facts].filter(Boolean).join('\n\n'),
-    category: s.category, collection: isRetailCollection(derivedCollection) ? derivedCollection : 'furniture',
+    category: furnitureCategory(s), collection: isRetailCollection(derivedCollection) ? derivedCollection : 'furniture',
     images: s.images, imageMedia: s.imageMedia, price, deliveryFee: (rate?.delivery ?? 0) / 100,
     checkoutMode: listing.pricingMode === 'approved_v2' ? 'v2' as const : 'legacy' as const,
     fulfillmentProvider: 'ashcroft' as const, inStock: variants.some(v => v.inStock),
@@ -62,7 +63,7 @@ function zuoStorefrontListing(listing: Doc<'commerceListings'>, collection: 'fur
   const imageMedia = s.imageMedia?.filter(m => m.variantIds.some(id => s.variants.some(v => v.id === id)));
   const variants = s.variants.map(v => ({ id: v.id, name: v.name, image: v.image, price: v.price / 100, quantityRules: quantityRules.get(v.id), inStock: !listing.planningOnly }));
   const price = Math.min(...variants.map(v => v.price));
-  return { _id: listing.productId, name: s.name, description: s.description, category: s.category, collection,
+  return { _id: listing.productId, name: s.name, description: s.description, category: furnitureCategory(s), collection,
     images: imageMedia ? imageMedia.map(m => m.url) : s.images, imageMedia, price, deliveryFee: 0, checkoutMode: 'v2' as const, fulfillmentProvider: 'zuo' as const, inStock: !listing.planningOnly,
     variants: variants.map(({ price: variantPrice, ...v }) => ({ ...v, priceAdjustment: variantPrice - price })),
     variantCount: variants.length, isNew: false,

@@ -61,7 +61,7 @@ export function ShoppableCard({
       </a>
       {category && <p className="mt-1 text-xs text-muted-earth">{category}</p>}
       <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm text-earth">
-        <span>{formatPrice(product.price)}</span>
+        <span><span className="text-xs text-muted-earth">Retail </span>{formatPrice(product.price)}</span>
         {product.inStock === false && <span className="text-xs text-muted-earth">Coming Soon</span>}
         {(product.variantCount ?? 0) > 1 && (
           <span className="text-xs text-muted-earth">Multiple Options</span>

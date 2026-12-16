@@ -437,7 +437,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                 >
                   {product.name}
                 </h1>
-                <p className="mt-5 font-serif text-3xl">{formatPrice(price)}</p>
+                <p className="mt-5 font-serif text-3xl"><span className="mr-2 font-sans text-xs text-muted-earth">Retail price</span>{formatPrice(price)}</p>
                 {lead && (
                   <p className="mt-6 font-serif text-xl leading-relaxed text-earth/90 whitespace-pre-line">
                     {lead}
@@ -639,7 +639,7 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                 <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-serif text-base leading-tight">{product.name}</p>
-                    <p className="text-sm text-muted-earth">{formatPrice(price)}</p>
+                    <p className="text-sm text-muted-earth"><span className="mr-2 font-sans text-xs text-muted-earth">Retail price</span>{formatPrice(price)}</p>
                   </div>
                   <div className="min-w-[10.5rem] max-w-[56%] shrink-0">
                     {purchasable ? (
