@@ -19,13 +19,18 @@ type PurchaseCandidate = {
   variants?: ReadonlyArray<{ id: string }>;
 };
 
-/** True only for Ashcroft or Zuo items outside the Coming Soon clothing collections. */
+/** Clothing at launch: a Coming Soon collection, or Trendsi variants whatever collection a listing claims. */
+export function isComingSoonProduct(product: Omit<PurchaseCandidate, 'fulfillmentProvider'>): boolean {
+  return (
+    isComingSoonCollection(product.collection) ||
+    !!product.variants?.some((variant) => variant.id.startsWith('trendsi-'))
+  );
+}
+
+/** True only for Ashcroft or Zuo items that are not Coming Soon clothing. */
 export function isPurchasableProduct(product: PurchaseCandidate | null | undefined): boolean {
   if (!product) return false;
   if (product.fulfillmentProvider !== 'ashcroft' && product.fulfillmentProvider !== 'zuo')
     return false;
-  if (isComingSoonCollection(product.collection)) return false;
-  // Trendsi variants are clothing, whatever collection a listing claims.
-  if (product.variants?.some((variant) => variant.id.startsWith('trendsi-'))) return false;
-  return true;
+  return !isComingSoonProduct(product);
 }

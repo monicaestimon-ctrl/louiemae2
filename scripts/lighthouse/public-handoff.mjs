@@ -10,7 +10,7 @@ const work = 'tmp/public-handoff-fixture';
 await mkdir(work, { recursive: true });
 await build({
   stdin: {
-    contents: `export { INITIAL_SITE_CONTENT } from './constants';export { pageDocument } from './lib/serverPageDocument';export { collectionDocument } from './lib/serverCollectionDocument';export { journalDocument } from './lib/serverJournalDocument';export { withPublicInitialData } from './lib/serverPublicInitialData';`,
+    contents: `export { INITIAL_SITE_CONTENT } from './constants';export { pageDocument } from './lib/serverPageDocument';export { collectionDocument } from './lib/serverCollectionDocument';export { isComingSoonCollection } from './lib/purchasePolicy';export { journalDocument } from './lib/serverJournalDocument';export { withPublicInitialData } from './lib/serverPublicInitialData';`,
     resolveDir: process.cwd(),
     loader: 'ts',
   },
@@ -20,7 +20,7 @@ await build({
   format: 'esm',
   outfile: work + '/documents.mjs',
 });
-const { INITIAL_SITE_CONTENT, pageDocument, journalDocument, collectionDocument, withPublicInitialData } = await import(
+const { INITIAL_SITE_CONTENT, pageDocument, journalDocument, collectionDocument, withPublicInitialData, isComingSoonCollection } = await import(
   '../../' + work + '/documents.mjs?at=' + Date.now()
 );
 const site = JSON.parse(JSON.stringify(INITIAL_SITE_CONTENT));
@@ -95,7 +95,7 @@ const template = `<html lang="en"><head><meta charset="utf-8"><meta name="viewpo
 function html(path) {
   if(collectionPaths.includes(path)) {
     const config=site.collections.find(item=>path==='/collection/'+item.id);
-    return withPublicInitialData(collectionDocument(template,{...config,categories:config.subcategories,rootCategories:config.subcategories,cards:[]}),path,{site,...(config.id==='kids'?{kids:{ready:true,version:5,products:Array.from({length:8},(_,i)=>({_id:'kid'+i,name:'Preview dress '+i,images:['/fixture.svg'],price:32,category:'Dresses',variantCount:1}))}}:{})});
+    return withPublicInitialData(collectionDocument(template,{...config,categories:config.subcategories,rootCategories:config.subcategories,cards:[],...(isComingSoonCollection(config.id)?{comingSoon:true}:{})}),path,{site});
   }
   if (path === '/blog')
     return withPublicInitialData(journalDocument(template, [post]), path, { posts: [post] });
@@ -170,16 +170,6 @@ try {
         path.startsWith('/collection/') ? `main[data-lm-collection-ready="${path.slice(12)}"]` : path === '/shop' || path === '/story'
           ? `main[data-public-page="${path.slice(1)}"]`
           : `main[data-lm-journal-ready="${path === '/blog' ? 'index' : 'story1'}"]`;
-      if (path === '/collection/kids') {
-        await page.waitForFunction(() => window.fixtureKidsCalls > 0);
-        await page.waitForSelector(selector, {visible:true});
-        assert.equal(await page.$('#lm-collection-document'), null);
-        assert.equal(await page.$$eval('main h3', nodes => nodes.filter(n => n.textContent.startsWith('Preview dress')).length), 8);
-        assert.equal(await page.evaluate(() => Boolean(window.fixtureKidsReleased)), false);
-        assert.equal(await page.evaluate(() => window.fixtureReadinessCalls || 0), 0);
-        assert.equal(await page.evaluate(() => window.fixturePageCalls || 0), 0);
-        await page.evaluate(() => { window.fixtureKidsReleased = true; window.fixtureVersion++; window.dispatchEvent(new Event('fixture-update')); });
-      }
       await page.waitForSelector(selector, { visible: true, timeout: 8000 });
       assert.equal(await page.evaluate(() => Boolean(window.fixtureLive)), false);
       assert.equal(await page.$('#lm-page-document,#lm-journal-document,#lm-collection-document'), null);
@@ -193,36 +183,19 @@ try {
       }
       await page.addScriptTag({ content: axe.source });
       assert.deepEqual(await page.evaluate(async () => (await window.axe.run()).violations), []);
-      if (path === '/collection/kids') {
-        assert.equal(await page.$$eval('main h3', nodes => nodes.filter(n => n.textContent.startsWith('Preview dress')).length), 8);
-        const headingGap = await page.evaluate(() => {
-          const shop = [...document.querySelectorAll('main button')].find(node => node.textContent.startsWith('Shop all '));
-          const heading = [...document.querySelectorAll('main h2')].find(node => node.textContent === 'New Arrivals');
-          return heading && shop ? heading.getBoundingClientRect().top - shop.getBoundingClientRect().bottom : null;
-        });
-        assert.ok(headingGap !== null && headingGap >= 16, 'Kids navigation must not overlap the arrivals heading');
-        await page.evaluate(() => { window.fixtureKidsEmpty = true; window.fixtureVersion++; window.dispatchEvent(new Event('fixture-update')); });
-        await page.waitForFunction(() => [...document.querySelectorAll('main h3')].filter(n => n.textContent.startsWith('Preview dress')).length === 0);
-        assert.notEqual(await page.$(selector), null);
-        await page.evaluate(() => { window.fixtureKidsEmpty = false; window.fixtureVersion++; window.dispatchEvent(new Event('fixture-update')); });
-        await page.waitForFunction(() => [...document.querySelectorAll('main h3')].filter(n => n.textContent.startsWith('Preview dress')).length === 8);
-        await page.evaluate(() => { window.fixtureKidsDisabled = true; window.fixtureVersion++; window.dispatchEvent(new Event('fixture-update')); });
-        await page.waitForFunction(() => document.querySelector('main')?.textContent.includes('Products are temporarily unavailable'));
-        assert.equal(await page.$(selector), null);
-        assert.equal(await page.$$eval('main h3', nodes => nodes.filter(n => n.textContent.startsWith('Preview dress')).length), 0);
-        await page.evaluate(() => { window.fixtureKidsDisabled = false; window.fixtureVersion++; window.dispatchEvent(new Event('fixture-update')); });
-        await page.waitForSelector(selector, { visible: true });
-        // Returning to Kids creates a fresh page owner, but not a fresh document snapshot.
-        await page.evaluate(() => { window.fixtureKidsReleased = false; window.location.hash = '#shop'; });
-        await page.waitForSelector('main[data-public-page="shop"]', { visible: true });
-        await page.evaluate(() => { window.location.hash = '#collection/kids'; });
-        await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Source kids');
-        assert.equal(await page.$(selector), null);
-        assert.equal(await page.$$eval('main h3', nodes => nodes.filter(n => n.textContent.startsWith('Preview dress')).length), 0);
-        await page.evaluate(() => { window.fixtureKidsReleased = true; window.fixtureVersion++; window.dispatchEvent(new Event('fixture-update')); });
-        await page.waitForSelector(selector, { visible: true });
+      if (isComingSoonCollection(path.slice(12))) {
+        // Clothing is Coming Soon: a Coming Soon card, and no product, readiness or preview reads.
+        assert.ok(await page.$('main [data-testid="coming-soon-card"]'));
+        assert.equal(await page.evaluate(() => (window.fixtureKidsCalls || 0) + (window.fixtureReadinessCalls || 0) + (window.fixturePageCalls || 0)), 0);
+        await page.evaluate(path=>{window.location.hash='#collection/'+path.slice(12)+'?cat=All&view=products'},path);
+        await page.waitForFunction(()=>document.querySelectorAll('main [data-testid="coming-soon-card"]').length===1 && !document.querySelector('main h1:not(.sr-only)'));
+        await page.waitForSelector(selector,{visible:true});
+        assert.equal(await page.evaluate(() => (window.fixtureReadinessCalls || 0) + (window.fixturePageCalls || 0)), 0);
+        await page.evaluate(path=>{window.location.hash='#collection/'+path.slice(12)},path);
+        await page.waitForFunction(()=>document.querySelector('main h1:not(.sr-only)'));
+        await page.waitForSelector(selector,{visible:true});
       }
-      if(collectionPaths.includes(path)) {
+      if(collectionPaths.includes(path) && !isComingSoonCollection(path.slice(12))) {
         assert.equal(await page.evaluate(()=>window.fixtureReadinessCalls||0),0);
         await page.evaluate(path=>{window.location.hash='#collection/'+path.slice(12)+'?cat=All&view=products'},path);
         await page.waitForFunction(()=>!document.querySelector('[data-lm-collection-ready]'));
@@ -271,28 +244,6 @@ try {
       });
       await page.close();
     }
-  // With initial site content already live, isolate the Kids first-connection
-  // timeout. The verified display must expire rather than remain indefinitely.
-  {
-    const page = await browser.newPage(); await page.setViewport({width:320,height:900});
-    const errors=[];page.on('pageerror',e=>errors.push(e.message));
-    await page.evaluateOnNewDocument(site=>{
-      window.fixtureSite=site;window.fixtureLive=true;window.fixtureVersion=0;
-      window.localStorage.setItem('lm_newsletter_dismissed','true');
-    },site);
-    await page.goto(origin+'/collection/kids',{waitUntil:'domcontentloaded'});
-    await page.waitForSelector('main[data-lm-collection-ready="kids"]',{visible:true});
-    assert.equal(await page.evaluate(()=>Boolean(window.fixtureKidsReleased)),false);
-    await page.waitForFunction(()=>document.querySelector('main')?.textContent.includes('Products are temporarily unavailable'),{timeout:13000});
-    assert.equal(await page.$('main[data-lm-collection-ready="kids"]'),null);
-    assert.equal(await page.$$eval('main h3',nodes=>nodes.filter(n=>n.textContent.startsWith('Preview dress')).length),0);
-    await page.evaluate(()=>{window.fixtureKidsReleased=true;window.fixtureVersion++;window.dispatchEvent(new Event('fixture-update'));});
-    await page.waitForSelector('main[data-lm-collection-ready="kids"]',{visible:true});
-    assert.equal(await page.$$eval('main h3',nodes=>nodes.filter(n=>n.textContent.startsWith('Preview dress')).length),8);
-    assert.equal(await page.evaluate(()=>window.fixtureCommands||0),0);assert.deepEqual(errors,[]);
-    results.push({path:'/collection/kids',width:320,initialTimeout:true,liveRecovery:true,commands:0,errors});
-    await page.close();
-  }
 
   await mkdir('artifacts/lighthouse', { recursive: true });
   await writeFile(

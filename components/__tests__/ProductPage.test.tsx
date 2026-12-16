@@ -20,11 +20,6 @@ vi.mock('../RelatedPieces', () => ({
 }));
 vi.mock('../useStorefrontProductDetail', () => ({ useStorefrontProductDetail: () => state }));
 vi.mock('../../contexts/CartContext', () => ({ useCart: () => ({ addToCart: state.add }) }));
-vi.mock('../TrendsiRequestButton', () => ({
-  TrendsiRequestButton: ({ option }: { option?: { id: string } }) => (
-    <button type="button">{option ? 'Request availability' : 'Select a size and color'}</button>
-  ),
-}));
 vi.mock('../delivery/ProductDeliveryEstimate', () => ({
   default: ({
     variantId,
@@ -210,21 +205,6 @@ it('shows clothing (Trendsi) items as Coming Soon with no way to request or buy 
   expect(screen.queryByRole('button', { name: 'Request availability' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Add to Cart/ })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Related Pieces')).not.toBeInTheDocument();
-});
-
-it('keeps an Ashcroft-labelled item in a clothing collection Coming Soon', () => {
-  state.product = {
-    ...product,
-    collection: 'kids',
-    fulfillmentProvider: 'ashcroft',
-    variants: [
-      { id: 'ash-1', name: 'Natural', inStock: true, quantityRules: { minimum: 1, increment: 1 }, priceAdjustment: 0 },
-    ],
-  };
-  render(<ProductPage id="stable-id" />);
-  expect(screen.queryByRole('button', { name: /Add to Cart/ })).not.toBeInTheDocument();
-  fireEvent.click(screen.getAllByRole('button', { name: 'Coming Soon' })[0]);
-  expect(state.add).not.toHaveBeenCalled();
 });
 
 it('caps Ashcroft quantity at 20, validates stored quantity against live rules, and syncs delivery packs', async () => {

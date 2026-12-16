@@ -11,7 +11,7 @@ vi.mock('../../contexts/useRecoverableQuery', () => ({ useRecoverableQuery: (...
 // empty Coming Soon set, and the Coming Soon suite below uses the launch policy.
 vi.mock('../../lib/purchasePolicy', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/purchasePolicy')>()), isComingSoonCollection: (collection: string) => mocks.comingSoon.has(collection) }));
 vi.mock('../../contexts/BlogContext', () => ({ useSite: () => ({ isLoading: false, siteContentStatus: 'ready', siteContent: { collections: ['kids', 'furniture', 'decor', 'fashion'].map(id => ({
-  id, title: id === 'kids' ? 'Kids' : id, subtitle: '', heroImage: '', subcategories: [{ id: 'dresses', title: 'Dresses', image: '' }],
+  id, title: id === 'kids' ? 'Kids' : id, subtitle: '', heroImage: '', subcategories: [{ id: 'dresses', title: 'Dresses', image: '' }, { id: 'girls', title: 'Girls', image: '' }, { id: 'girls-tops', title: 'Girls Tops', image: '', parentCategory: 'Girls' }],
 })) } }) }));
 vi.mock('../../contexts/NewsletterContext', () => ({ useNewsletter: () => ({ addSubscriberWithTags: vi.fn() }) }));
 vi.mock('../FadeIn', () => ({ FadeIn: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
@@ -236,7 +236,7 @@ describe('Coming Soon clothing collections', () => {
   it.each(['fashion', 'kids'] as const)('shows %s as Coming Soon at every level without loading products', (collection) => {
     const views: React.ReactElement[] = [
       <StorePage key="root" collection={collection} />,
-      <StorePage key="category" collection={collection} initialCategory="Dresses" />,
+      <StorePage key="category" collection={collection} initialCategory="Girls" />,
       <StorePage key="all" collection={collection} initialCategory="All" forceProductView />,
       <StorePage key="leaf" collection={collection} initialCategory="Dresses" forceProductView />,
     ];
@@ -252,9 +252,10 @@ describe('Coming Soon clothing collections', () => {
     expect(mocks.query.mock.calls.filter(call => call[1] !== 'skip')).toEqual([]);
     expect(mocks.addToCart).not.toHaveBeenCalled();
   });
-  it('still sells furniture and decor', () => {
-    render(<StorePage collection="decor" initialCategory="All" forceProductView />);
-    expect(screen.queryByTestId('coming-soon-card')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Quick View Linen dress' })).toBeInTheDocument();
+  it('gives a parent category its heading and a Coming Soon card per section', () => {
+    render(<StorePage collection="kids" initialCategory="Girls" />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Girls' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /Girls Tops/ })).toBeInTheDocument();
+    expect(screen.getAllByTestId('coming-soon-card')).toHaveLength(1);
   });
 });

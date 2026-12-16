@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 assert.ok(existsSync('dist/index.html'), 'Missing dist/index.html: run npm run build before the product runtime check.');
 
 const output = 'artifacts/lighthouse/product-runtime';
-await build({ entryPoints: ['lib/orderQuantity.ts', 'lib/catalogVersion.ts', 'lib/kidsInitialPreview.ts', 'lib/serverPublicInitialData.ts', 'lib/publicInitialData.ts', 'lib/serverCachePolicy.ts', 'components/JournalLead.ts', 'components/CollectionRootHero.ts', 'components/CollectionCategoryImage.ts', 'api/journal.ts', 'lib/serverJournalDocument.ts', 'lib/journalContent.ts', 'lib/journalUrl.ts', 'api/product.ts', 'api/collection.ts', 'api/page.ts', 'lib/serverPageDocument.ts', 'lib/serverCollectionDocument.ts', 'lib/collectionId.ts', 'lib/productCategories.ts', 'lib/serverProductDocument.ts', 'lib/formatPrice.ts', 'lib/publicProductBootstrap.ts', 'lib/responsiveImage.ts', 'lib/productMetadata.ts', 'lib/customerCopy.ts'],
+await build({ entryPoints: ['lib/orderQuantity.ts', 'lib/catalogVersion.ts', 'lib/kidsInitialPreview.ts', 'lib/serverPublicInitialData.ts', 'lib/publicInitialData.ts', 'lib/serverCachePolicy.ts', 'components/JournalLead.ts', 'components/CollectionRootHero.ts', 'components/CollectionCategoryImage.ts', 'api/journal.ts', 'lib/serverJournalDocument.ts', 'lib/journalContent.ts', 'lib/journalUrl.ts', 'api/product.ts', 'api/collection.ts', 'api/page.ts', 'lib/serverPageDocument.ts', 'lib/serverCollectionDocument.ts', 'lib/collectionId.ts', 'lib/productCategories.ts', 'lib/serverProductDocument.ts', 'lib/formatPrice.ts', 'lib/publicProductBootstrap.ts', 'lib/responsiveImage.ts', 'lib/productMetadata.ts', 'lib/customerCopy.ts', 'lib/purchasePolicy.ts'],
   outbase: '.', outdir: output, bundle: false, platform: 'node', format: 'esm', target: 'node24' });
 await mkdir(`${output}/lib`, { recursive: true });
 for (const file of ['imageManifest.json', 'productImageManifest.json', 'editorialImageManifest.json']) {
@@ -97,25 +97,21 @@ try {
     assert.equal(id ? initial.article.contentHtml : initial.posts[0].title, id ? '<p>Readable article</p>' : 'Runtime story');
     results.push({ name: id ? 'article' : 'journal', status: response.code });
   }
-  for (const [name, preview, expected] of [
-    ['kids verified', {ready:true,version:5,products:[{_id:'dress',name:'Runtime dress',price:32,category:'Dresses',images:[],variantCount:2}]},200],
-    ['kids empty', {ready:true,version:5,products:[]},200],
-    ['kids unready', {ready:false,version:5,products:[]},503],
-    ['kids stale version', {ready:true,version:4,products:[]},503],
-  ]) {
+  // Clothing collections are Coming Soon: only navigation settings are read, never product previews.
+  for (const id of ['kids', 'fashion']) {
+    const paths = [];
     globalThis.fetch = async (_url, options) => {
       const request = JSON.parse(options.body);
       assert.equal(options.headers.Authorization, undefined);
-      const value = request.path === 'siteContent:get' ? {navLinks:[],home:{},story:{},collections:[{id:'kids',title:'Kids',subtitle:'Verified preview',subcategories:[]}]} : preview;
-      if (request.path !== 'siteContent:get') assert.equal(request.path, 'catalog:kidsRootPreview');
-      return {ok:true,json:async()=>({status:'success',value})};
+      paths.push(request.path);
+      return {ok:true,json:async()=>({status:'success',value:request.path === 'siteContent:get' ? {navLinks:[],home:{},story:{},collections:[{id,title:'Clothing',subtitle:'Coming Soon',subcategories:[]}]} : {page:[{_id:'dress',name:'Runtime dress',collection:id,price:32,images:[]}]}})};
     };
     const headers={};const response={status(code){this.code=code;return this;},send(body){this.body=body;},setHeader(k,v){headers[k]=v;}};
-    await collectionHandler({method:'GET',query:{id:'kids'}},response);
-    assert.equal(response.code,expected);assert.equal(headers['Cache-Control'],expected===200?'public, s-maxage=60, stale-while-revalidate=300':'no-store');
-    if(expected===200) assert.deepEqual(initialData(response.body,'/collection/kids').kids,preview);
-    else {assert.equal(headers['X-Robots-Tag'],'noindex');assert.ok(!response.body.includes('lm-public-initial-data'));}
-    results.push({name,status:response.code});
+    await collectionHandler({method:'GET',query:{id}},response);
+    assert.equal(response.code,200);assert.deepEqual(paths,['siteContent:get']);
+    assert.ok(response.body.includes('Coming Soon.'));assert.ok(!response.body.includes('/products/'));
+    assert.equal(initialData(response.body,'/collection/'+id).kids,undefined);
+    results.push({name:id+' coming soon',status:response.code});
   }
 
 } finally { globalThis.fetch = originalFetch; }

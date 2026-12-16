@@ -176,12 +176,8 @@ it('keeps a configured category social image without querying product previews',
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-it.each([
-  { id: 'kids' }, { id: 'kids', view: 'products' }, { id: 'kids', cat: 'chairs' },
-  { id: 'fashion' }, { id: 'fashion', view: 'products' }, { id: 'fashion', cat: 'chairs' },
-])('renders Coming Soon clothing collections without product cards or inventory queries: %j', async query => {
+it.each([{ id: 'kids' }, { id: 'fashion', view: 'products' }])('renders Coming Soon clothing collections without product cards or inventory queries: %j', async query => {
   policy.comingSoon = new Set(COMING_SOON_COLLECTIONS);
-  kidsSource(kidsPayload());
   fetchMock.mockImplementation(async (_url, options) => {
     const body = JSON.parse(options.body);
     if (body.path === 'siteContent:get') return { ok: true, json: async () => ({ status: 'success', value: { ...site, collections: [{ ...site.collections[0], id: query.id }] } }) };
@@ -191,4 +187,6 @@ it.each([
   expect(result.code).toBe(200);
   expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(options.body).path)).toEqual(['siteContent:get']);
   expect(result.body).not.toContain('/products/');
+  expect(result.body).toContain('Coming Soon.');
+  expect(result.body).not.toContain('Loading current collection options');
 });

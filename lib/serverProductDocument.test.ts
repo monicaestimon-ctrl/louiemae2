@@ -19,6 +19,12 @@ const product: PublicProductDocument = {
   ],
 };
 describe('initial public product document', () => {
+  it('shows clothing as Coming Soon and out of stock before the app loads', () => {
+    const doc = new DOMParser().parseFromString(productDocument(template, { ...product, collection: 'fashion' }, 'oak')!, 'text/html');
+    expect(doc.querySelector('#lm-product-document')?.textContent).toContain('Coming Soon');
+    expect(doc.querySelector('#lm-product-document')?.textContent).not.toContain(PRODUCT_AVAILABLE_TO_ORDER);
+    expect(JSON.parse(doc.querySelector('#lm-product-structured-data')!.textContent!).offers.availability).toBe('https://schema.org/OutOfStock');
+  });
   it('rejects root-relative URLs that the browser resolves off origin', () => {
     for (const image of ['/\\evil.example/x.png', '/\t/evil.example/x.png', '//evil.example/x.png', 'https://']) {
       const doc = new DOMParser().parseFromString(productDocument(template, { ...product, images: [image] })!, 'text/html');

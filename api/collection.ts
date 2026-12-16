@@ -86,7 +86,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       primaryCategoryImage: !filter && req.query.view !== 'products' && typeof primaryCategory?.image === 'string' ? primaryCategory.image : undefined,
       heroImage: typeof collection.heroImage === 'string' ? collection.heroImage : undefined,
       categories: collection.subcategories.map(record).flatMap(category => category && typeof category.id === 'string' && typeof category.title === 'string'
-        ? [{ id: category.id.slice(0, 200), title: category.title.slice(0, 200) }] : []).slice(0, 100), cards };
+        ? [{ id: category.id.slice(0, 200), title: category.title.slice(0, 200) }] : []).slice(0, 100), cards, ...(comingSoon ? { comingSoon } : {}) };
     const template = await readFile(join(process.cwd(), 'dist', 'index.html'), 'utf8');
     const body = req.method === 'HEAD' ? '' : withPublicInitialData(collectionDocument(template, document), `/collection/${id}`, { site: publicSiteData(site), ...(kids ? { kids } : {}) });
     applyPublicCacheControl(req, res, 'catalog');

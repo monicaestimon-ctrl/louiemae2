@@ -377,7 +377,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
         <div className="absolute inset-0 bg-cream z-0"></div>
 
         {/* Header Title - Unified layout matching Kids for all collections */}
-        {viewLevel === 'ROOT' && <CollectionRootHero collection={collection} title={config.title} subtitle={config.subtitle} categories={mainCategories} status={collection !== 'kids' && catalogUnavailable ? <CatalogUnavailable /> : undefined} />}
+        {viewLevel === 'ROOT' && <CollectionRootHero collection={collection} title={config.title} subtitle={config.subtitle} categories={mainCategories} status={(collection !== 'kids' || comingSoon) && catalogUnavailable ? <CatalogUnavailable /> : undefined} />}
       </section>
 
       {viewLevel === 'ROOT' && !comingSoon && <div className="text-center py-6"><button type="button" onClick={() => window.location.assign(`#collection/${collection}?cat=All&view=products`)} className="border border-earth/20 rounded-full px-6 py-3 text-sm">Shop all {config.title}</button></div>}
@@ -451,8 +451,7 @@ export const StorePage: React.FC<StorePageProps> = ({ collection, initialCategor
             <div className="container mx-auto">
 
               {/* NEW: Hero Slider at the Top */}
-              {comingSoon && childCategories.length === 0 && <ComingSoonCard category={selectedCategoryTitle} onReturn={() => handleCategoryChange(getBackDestination())} />}
-              {!comingSoon && <HeroProductSlider categoryId={selectedCategory} categoryTitle={selectedCategoryTitle} config={config} ready={catalogReady} checking={!readinessUnavailable && (isLoading || readiness === undefined)} handleCategoryChange={handleCategoryChange} onSelect={handleSelectProduct} />}
+              {comingSoon ? <h2 className="font-serif text-3xl md:text-5xl text-earth mb-8">{selectedCategoryTitle}</h2> : <HeroProductSlider categoryId={selectedCategory} categoryTitle={selectedCategoryTitle} config={config} ready={catalogReady} checking={!readinessUnavailable && (isLoading || readiness === undefined)} handleCategoryChange={handleCategoryChange} onSelect={handleSelectProduct} />}
 
               <div id="sub-cats-start" className="h-px w-full bg-earth/10 mb-16"></div>
 

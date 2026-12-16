@@ -13,6 +13,7 @@ import {
   shipmentStatus,
 } from '../lib/trendsiManual';
 import { sourcePropertyEntries } from '../lib/sourceProperties';
+import { isComingSoonProduct } from '../lib/purchasePolicy';
 const properties = (p: Parameters<typeof sourcePropertyEntries>[0]) =>
   Object.fromEntries(sourcePropertyEntries(p).map((e) => [e.key, e.value]));
 
@@ -110,6 +111,9 @@ export const submit = mutation({
       seen.add(key);
       const p = await ctx.db.get(s.productId),
         option = p?.variants?.find((o) => o.id === s.variantId);
+      // Clothing is Coming Soon at launch (lib/purchasePolicy.ts): no requests, whatever the flag says.
+      if (p && isComingSoonProduct({ collection: p.collection, variants: [{ id: s.variantId }] }))
+        throw Error('This item is Coming Soon.');
       const props = properties(p?.sourceProperties);
       if (!p || p.storefrontStatus !== 'published' || props.supplier !== 'Trendsi' || !option)
         throw Error('This selection is unavailable.');

@@ -1,4 +1,5 @@
 import { responsiveImage, responsiveAvifSource } from './responsiveImage.js';
+import { isComingSoonProduct } from './purchasePolicy.js';
 import {
   PRODUCT_IMAGE_SIZES,
   breadcrumbStructuredData,
@@ -65,14 +66,15 @@ export function productDocument(
     )
     .join('');
   const trailData = JSON.stringify(breadcrumbStructuredData(crumbs)).replace(/</g, '\\u003c');
-  const stock = product.inStock === true && selected?.inStock !== false;
+  const comingSoon = isComingSoonProduct(product);
+  const stock = product.inStock === true && selected?.inStock !== false && !comingSoon;
   const fallbackImage = source
     ? `<img src="${escapeHtml(image.src)}" ${image.srcSet ? `srcset="${escapeHtml(image.srcSet)}" sizes="${PRODUCT_IMAGE_SIZES}"` : ''} alt="${escapeHtml(product.name)}" fetchpriority="high" loading="eager" decoding="async" class="w-full aspect-square object-contain bg-white"/>`
     : '<img src="/images/product-unavailable.svg" alt="Product image unavailable" class="w-full aspect-square object-contain bg-white"/>';
   const img = avif
     ? `<picture style="display:contents"><source type="image/avif" media="(scripting: enabled)" srcset="${escapeHtml(avif.srcSet)}" sizes="${PRODUCT_IMAGE_SIZES}"/>${fallbackImage}</picture>`
     : fallbackImage;
-  const content = `<main id="lm-product-document" data-product-id="${escapeHtml(product._id)}" data-variant-id="${escapeHtml(variantId ?? '')}" tabindex="-1" class="font-sans min-h-screen bg-cream text-earth px-5 pt-28 pb-28 md:px-10 md:pt-36 md:pb-20"><div class="max-w-7xl mx-auto"><nav aria-label="Breadcrumb"><ol class="flex flex-wrap items-center gap-x-2 text-[11px] uppercase tracking-[0.2em] text-muted-earth">${trail}</ol></nav><script type="application/ld+json">${trailData}</script><div class="mt-4 grid gap-10 md:grid-cols-12 md:gap-10 lg:gap-16"><div class="md:col-span-7">${img}</div><section class="min-w-0 md:col-span-5"><p class="text-[11px] uppercase tracking-[0.3em] text-bronze mb-4">${escapeHtml(product.category)}</p><h1 class="font-serif text-4xl leading-[1.05] tracking-tight md:text-5xl">${escapeHtml(product.name)}</h1><p class="mt-5 font-serif text-3xl">${money}</p>${selected ? `<p class="mt-4">${escapeHtml(selected.name)}</p>` : ''}<p class="whitespace-pre-line my-6 text-earth/85">${escapeHtml(product.description)}</p><p>${stock ? PRODUCT_AVAILABLE_TO_ORDER : PRODUCT_UNAVAILABLE_TO_ORDER}</p><p role="status" class="mt-4">Loading current options and delivery details…</p><noscript><p>Enable JavaScript to select options and purchase. You can also <a href="/#support/contact">contact us for assistance</a>.</p></noscript></section></div></div></main>`;
+  const content = `<main id="lm-product-document" data-product-id="${escapeHtml(product._id)}" data-variant-id="${escapeHtml(variantId ?? '')}" tabindex="-1" class="font-sans min-h-screen bg-cream text-earth px-5 pt-28 pb-28 md:px-10 md:pt-36 md:pb-20"><div class="max-w-7xl mx-auto"><nav aria-label="Breadcrumb"><ol class="flex flex-wrap items-center gap-x-2 text-[11px] uppercase tracking-[0.2em] text-muted-earth">${trail}</ol></nav><script type="application/ld+json">${trailData}</script><div class="mt-4 grid gap-10 md:grid-cols-12 md:gap-10 lg:gap-16"><div class="md:col-span-7">${img}</div><section class="min-w-0 md:col-span-5"><p class="text-[11px] uppercase tracking-[0.3em] text-bronze mb-4">${escapeHtml(product.category)}</p><h1 class="font-serif text-4xl leading-[1.05] tracking-tight md:text-5xl">${escapeHtml(product.name)}</h1><p class="mt-5 font-serif text-3xl">${money}</p>${selected ? `<p class="mt-4">${escapeHtml(selected.name)}</p>` : ''}<p class="whitespace-pre-line my-6 text-earth/85">${escapeHtml(product.description)}</p><p>${comingSoon ? 'Coming Soon' : stock ? PRODUCT_AVAILABLE_TO_ORDER : PRODUCT_UNAVAILABLE_TO_ORDER}</p><p role="status" class="mt-4">Loading current options and delivery details…</p><noscript><p>Enable JavaScript to select options and purchase. You can also <a href="/#support/contact">contact us for assistance</a>.</p></noscript></section></div></div></main>`;
   if (!template.includes('<!--product-document-->'))
     throw new Error('Product document template marker missing');
   let html = template
