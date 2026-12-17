@@ -5,7 +5,7 @@ import { internalQuery, query } from './_generated/server';
 import type { MutationCtx } from './_generated/server';
 import { digest as evidenceDigest } from './dlvSecurity';
 import { normalizeCartons } from '../lib/shipping/evidence';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
 import { requireDeliveryRole } from './dlvAccess';
 import { openHold, freshnessPolicy } from './catCore';
 import { audit, openReview } from './sysCore';
@@ -74,7 +74,8 @@ export const reconcileZuoAvailability = indexedInternalMutation({
 const expense = v.union(
   v.object({ state: v.literal('unknown') }),
   v.object({ state: v.literal('confirmed_zero') }),
-  v.object({ state: v.literal('amount'), minor: v.number() })
+  v.object({ state: v.literal('amount'), minor: v.number() }),
+  v.object({ state: v.literal('owner_estimate'), minor: v.number(), approvalRef: v.string() })
 );
 
 export const detail = query({
@@ -92,7 +93,8 @@ export const detail = query({
       .order('desc')
       .take(20);
     const supplier = await ctx.db.get(variant.supplierId);
-    return { variant, current, history, supplierCode: supplier?.code ?? null, canApproveMap: actor.approver };
+    return { variant, current, history, supplierCode: supplier?.code ?? null, canApproveMap: actor.approver,
+      canApproveOwnerEstimate: supplier?.code === 'ashcroft' && actor.approver };
   },
 });
 
@@ -103,6 +105,8 @@ const costArgs = {
     wholesaleUsd: v.union(v.string(), v.null()),
     wholesaleUnitBasis: v.optional(v.union(v.literal('piece'), v.literal('selling_unit'))),
     verified: v.boolean(),
+    supplierRefresh: v.optional(v.boolean()),
+    supplierExpenseEvidence: v.optional(v.object({ duties: v.optional(v.string()), inbound: v.optional(v.string()), fees: v.optional(v.string()) })),
     observedAt: v.number(),
     duties: expense,
     inbound: expense,
@@ -152,6 +156,12 @@ async function saveCostEvidence(ctx: MutationCtx, a: ObjectType<typeof costArgs>
       ).join('');
     const key = `catalog-cost:${await digest(actor.email)}:${a.variantId}:${a.requestKey}`;
     const scope = stableStringify(a);
+    const variant = await ctx.db.get(a.variantId);
+    if (!variant) throw new CommerceError('INVALID_INPUT', 'Variant not found');
+    const supplier = await ctx.db.get(variant.supplierId);
+    const hasEstimate = [a.duties, a.inbound, a.fees].some(e => e.state === 'owner_estimate');
+    if (hasEstimate && supplier?.code !== 'ashcroft')
+      throw new CommerceError('INVALID_INPUT', 'Owner expense estimates require an Ashcroft variant');
     const prior = await ctx.db
       .query('sysIdempotencyKeys')
       .withIndex('by_key', (q) => q.eq('key', key))
@@ -161,9 +171,6 @@ async function saveCostEvidence(ctx: MutationCtx, a: ObjectType<typeof costArgs>
         throw new CommerceError('INVALID_INPUT', 'Retry differs from the saved evidence');
       return prior.resultRef as Id<'catCostRevisions'>;
     }
-    const variant = await ctx.db.get(a.variantId);
-    if (!variant) throw new CommerceError('INVALID_INPUT', 'Variant not found');
-    const supplier = await ctx.db.get(variant.supplierId);
     const unitBasis = a.wholesaleUnitBasis ?? (supplier?.code === 'zuo' ? 'piece' : undefined);
     if (!unitBasis || (supplier?.code === 'ashcroft' && unitBasis !== 'selling_unit') || (supplier?.code === 'zuo' && unitBasis !== 'piece'))
       throw new CommerceError('INVALID_INPUT', 'Confirm supplier wholesale unit basis: Zuo per piece; Ashcroft per selling unit');
@@ -199,7 +206,32 @@ async function saveCostEvidence(ctx: MutationCtx, a: ObjectType<typeof costArgs>
     }
     if (a.verified && wholesaleMinor === null)
       throw new CommerceError('INVALID_INPUT', 'Unknown wholesale cannot be verified');
-    function unpack(e: typeof a.duties) {
+    const preserveSupplier = supplier?.code === 'ashcroft' && old &&
+      (hasEstimate || old.dutiesEstimate || old.inboundEstimate || old.feesEstimate) && !a.supplierRefresh;
+    if (preserveSupplier && (wholesaleMinor !== old.wholesaleMinor || unitBasis !== old.wholesaleUnitBasis ||
+      (a.map.state === 'explicit_sku' ? a.map.minor : null) !== old.mapMinor ||
+      (a.map.state === 'explicit_sku' ? 'applies' : a.map.state) !== old.mapApplicability ||
+      (a.map.state === 'explicit_sku' && a.map.basis !== old.mapUnitBasis)))
+      throw new CommerceError('INVALID_INPUT', 'Explicit supplier refresh required to change wholesale or MAP');
+    function unpack(e: typeof a.duties, oldMinor: number | null | undefined, priorEstimate: Doc<'catCostRevisions'>['dutiesEstimate'], field: 'duties' | 'inbound' | 'fees') {
+      if (e.state === 'owner_estimate') {
+        if (!Number.isSafeInteger(e.minor) || e.minor < 0 || e.minor > 100_000_000)
+          throw new CommerceError('INVALID_INPUT', 'Owner estimates require 0 to 100,000,000 whole cents');
+        const approvalRef = e.approvalRef.trim();
+        if (!approvalRef || e.approvalRef.length > 1000)
+          throw new CommerceError('INVALID_INPUT', 'Enter an approval reference of up to 1,000 characters');
+        const unchanged = oldMinor === e.minor && priorEstimate?.approvalRef === approvalRef;
+        if (!unchanged && !actor.approver)
+          throw new CommerceError('FORBIDDEN', 'An owner expense estimate requires an approver');
+        const estimate = unchanged
+          ? priorEstimate : { state: e.state, approvalRef, approvedBy: actor.email, approvedAt: now };
+        return { minor: e.minor, zero: false, estimate };
+      }
+      if (priorEstimate && (e.state === 'amount' || e.state === 'confirmed_zero')) {
+        const reference = a.supplierExpenseEvidence?.[field];
+        if (!reference?.trim() || reference.length > 1000)
+          throw new CommerceError('INVALID_INPUT', 'Replacing an estimate requires explicit supplier expense evidence');
+      }
       if (
         e.state === 'amount' &&
         (!Number.isSafeInteger(e.minor) || e.minor <= 0 || e.minor > 100_000_000)
@@ -210,9 +242,9 @@ async function saveCostEvidence(ctx: MutationCtx, a: ObjectType<typeof costArgs>
         );
       return { minor: e.state === 'amount' ? e.minor : null, zero: e.state === 'confirmed_zero' };
     }
-    const duties = unpack(a.duties),
-      inbound = unpack(a.inbound),
-      fees = unpack(a.fees);
+    const duties = unpack(a.duties, old?.dutiesMinor, old?.dutiesEstimate, 'duties'),
+      inbound = unpack(a.inbound, old?.inboundFreightMinor, old?.inboundEstimate, 'inbound'),
+      fees = unpack(a.fees, old?.supplierFeesMinor, old?.feesEstimate, 'fees');
     if (
       a.map.state === 'explicit_sku' &&
       (!Number.isSafeInteger(a.map.minor) || a.map.minor <= 0 || a.map.minor > 100_000_000)
@@ -222,11 +254,17 @@ async function saveCostEvidence(ctx: MutationCtx, a: ObjectType<typeof costArgs>
         'Explicit MAP must be positive whole cents; zero is not an exemption'
       );
     const observationIds: Id<'catSourceObservations'>[] = [];
+    if (preserveSupplier) for (const id of old.observationIds) {
+      const observation = await ctx.db.get(id);
+      if (observation && (observation.field === 'wholesale' || observation.field === 'map')) observationIds.push(id);
+    }
     for (const [field, value] of [
       ['wholesale', a.wholesaleUsd ?? 'unknown'],
       ['map', a.map.state === 'explicit_sku' ? String(a.map.minor / 100) : a.map.state],
-      ['cost_expenses', stableStringify({ duties: a.duties, inbound: a.inbound, fees: a.fees })],
+      ['cost_expenses', stableStringify({ duties: a.duties, inbound: a.inbound, fees: a.fees, supplierExpenseEvidence: a.supplierExpenseEvidence ?? null })],
     ]) {
+      if (preserveSupplier && field !== 'cost_expenses') continue;
+      const estimatedExpenses = field === 'cost_expenses' && hasEstimate;
       observationIds.push(
         await ctx.db.insert('catSourceObservations', {
           supplierId: variant.supplierId,
@@ -240,11 +278,11 @@ async function saveCostEvidence(ctx: MutationCtx, a: ObjectType<typeof costArgs>
               : field === 'map' && a.map.state === 'explicit_sku'
                 ? `USD_per_${a.map.basis}`
                 : 'source_state',
-          sourceFile: a.evidence.trim(),
-          observedAt: a.observedAt,
+          sourceFile: estimatedExpenses ? `${a.evidence.trim()} | owner estimates: internal expense review` : a.evidence.trim(),
+          observedAt: estimatedExpenses ? now : a.observedAt,
           contentHash: await digest(`${key}:${field}:${scope}`),
           verifier: actor.email,
-          confidence: a.verified ? 'confirmed' : 'unverified',
+          confidence: a.verified && !estimatedExpenses ? 'confirmed' : 'unverified',
           createdAt: now,
         })
       );
@@ -253,20 +291,23 @@ async function saveCostEvidence(ctx: MutationCtx, a: ObjectType<typeof costArgs>
       variantId: variant._id,
       wholesaleMinor,
       wholesaleUnitBasis: unitBasis,
-      ...(a.wholesaleUsd !== null ? { wholesalePrecise: a.wholesaleUsd } : {}),
+      ...(preserveSupplier ? { wholesalePrecise: old.wholesalePrecise } : a.wholesaleUsd !== null ? { wholesalePrecise: a.wholesaleUsd } : {}),
       currency: 'USD',
       dutiesMinor: duties.minor,
       dutiesConfirmedZero: duties.zero,
+      dutiesEstimate: duties.estimate,
       inboundFreightMinor: inbound.minor,
       inboundConfirmedZero: inbound.zero,
+      inboundEstimate: inbound.estimate,
       supplierFeesMinor: fees.minor,
       feesConfirmedZero: fees.zero,
+      feesEstimate: fees.estimate,
       mapMinor: a.map.state === 'explicit_sku' ? a.map.minor : null,
       mapUnitBasis: a.map.state === 'explicit_sku' ? a.map.basis : 'piece',
       mapSource: a.map.state === 'explicit_sku' ? 'explicit_sku' : 'none',
       mapApplicability: a.map.state === 'explicit_sku' ? 'applies' : a.map.state,
-      costSource: a.evidence.trim(),
-      ...(a.verified ? { verifiedAt: a.observedAt } : {}),
+      costSource: preserveSupplier ? old.costSource : a.evidence.trim(),
+      ...(preserveSupplier ? { verifiedAt: old.verifiedAt } : a.verified ? { verifiedAt: a.observedAt } : {}),
       observationIds,
       createdAt: now,
       createdBy: actor.email,

@@ -7,11 +7,12 @@ import { customerMessage } from '../../lib/errors';
 import { dollarsToMinor } from '../../lib/decimal';
 
 type Detail = FunctionReturnType<typeof api.catEvidence.detail>;
-type Expense = { state: 'unknown' | 'confirmed_zero' | 'amount'; dollars: string };
-function expense(minor: number | null | undefined, zero: boolean | undefined): Expense {
+type Expense = { state: 'unknown' | 'confirmed_zero' | 'amount' | 'owner_estimate'; dollars: string; approvalRef: string };
+function expense(minor: number | null | undefined, zero: boolean | undefined, estimate: NonNullable<Detail['current']>['dutiesEstimate']): Expense {
+  if (estimate) return { state: estimate.state, dollars: minor == null ? '' : (minor / 100).toFixed(2), approvalRef: estimate.approvalRef };
   return minor && minor > 0
-    ? { state: 'amount', dollars: (minor / 100).toFixed(2) }
-    : { state: zero ? 'confirmed_zero' : 'unknown', dollars: '' };
+    ? { state: 'amount', dollars: (minor / 100).toFixed(2), approvalRef: '' }
+    : { state: zero ? 'confirmed_zero' : 'unknown', dollars: '', approvalRef: '' };
 }
 
 export default function CatalogCostEvidence({ variantId }: { variantId: Id<'catVariants'> }) {
@@ -50,13 +51,15 @@ function CostForm({
       (cost?.wholesaleMinor == null ? '' : (cost.wholesaleMinor / 100).toFixed(2))
   );
   const [verified, setVerified] = useState(false);
+  const [supplierRefresh, setSupplierRefresh] = useState(false);
+  const [supplierExpenseEvidence, setSupplierExpenseEvidence] = useState({ duties: '', inbound: '', fees: '' });
   const [observed, setObserved] = useState('');
   const [evidence, setEvidence] = useState('');
   const [note, setNote] = useState('');
   const [expenses, setExpenses] = useState({
-    duties: expense(cost?.dutiesMinor, cost?.dutiesConfirmedZero),
-    inbound: expense(cost?.inboundFreightMinor, cost?.inboundConfirmedZero),
-    fees: expense(cost?.supplierFeesMinor, cost?.feesConfirmedZero),
+    duties: expense(cost?.dutiesMinor, cost?.dutiesConfirmedZero, cost?.dutiesEstimate),
+    inbound: expense(cost?.inboundFreightMinor, cost?.inboundConfirmedZero, cost?.inboundEstimate),
+    fees: expense(cost?.supplierFeesMinor, cost?.feesConfirmedZero, cost?.feesEstimate),
   });
   const [mapState, setMapState] = useState<'unknown' | 'not_applicable' | 'explicit_sku'>(
     cost?.mapApplicability === 'not_applicable'
@@ -73,10 +76,11 @@ function CostForm({
   const [saved, setSaved] = useState(false);
   const stale = (base.current?._id ?? null) !== (latest.current?._id ?? null);
   const labels = { duties: 'Duties', inbound: 'Inbound freight', fees: 'Other supplier fees' };
-  const convert = (e: Expense) =>
-    e.state === 'amount'
-      ? { state: 'amount' as const, minor: dollarsToMinor(e.dollars, 'half_up') }
-      : { state: e.state };
+  const convert = (e: Expense) => {
+    if (e.state === 'owner_estimate') return { state: e.state, minor: dollarsToMinor(e.dollars, 'half_up'), approvalRef: e.approvalRef };
+    if (e.state === 'amount') return { state: e.state, minor: dollarsToMinor(e.dollars, 'half_up') };
+    return { state: e.state };
+  };
   return (
     <form
       className="space-y-3 border p-4"
@@ -95,6 +99,7 @@ function CostForm({
             wholesaleUsd: wholesale.trim() || null,
             wholesaleUnitBasis: sellingUnit ? 'selling_unit' as const : 'piece' as const,
             verified,
+            ...(sellingUnit ? { supplierRefresh, supplierExpenseEvidence } : {}),
             observedAt: new Date(observed).getTime(),
             evidence,
             note,
@@ -157,16 +162,17 @@ function CostForm({
                 onChange={(e) =>
                   setExpenses({
                     ...expenses,
-                    [key]: { ...expenses[key], state: e.target.value as Expense['state'] },
+                    [key]: { state: e.target.value as Expense['state'], dollars: '', approvalRef: '' },
                   })
                 }
               >
                 <option value="unknown">Unknown</option>
                 <option value="confirmed_zero">Documented zero</option>
                 <option value="amount">Known amount</option>
+                {sellingUnit && <option value="owner_estimate" disabled={!latest.canApproveOwnerEstimate}>Owner estimate (approver)</option>}
               </select>
             </label>
-            {expenses[key].state === 'amount' && (
+            {(expenses[key].state === 'amount' || expenses[key].state === 'owner_estimate') && (
               <label className="ml-2">
                 {labels[key]} USD
                 <input
@@ -181,6 +187,19 @@ function CostForm({
                     })
                   }
                 />
+              </label>
+            )}
+            {expenses[key].state === 'owner_estimate' && (
+              <label className="block">
+                {labels[key]} estimate approval reference
+                <input required maxLength={1000} className="border ml-2" value={expenses[key].approvalRef}
+                  onChange={(e) => setExpenses({ ...expenses, [key]: { ...expenses[key], approvalRef: e.target.value } })} />
+              </label>
+            )}
+            {cost?.[`${key}Estimate`] && ['amount', 'confirmed_zero'].includes(expenses[key].state) && (
+              <label className="block">{labels[key]} supplier confirmation reference
+                <input required maxLength={1000} value={supplierExpenseEvidence[key]}
+                  onChange={(e) => setSupplierExpenseEvidence({ ...supplierExpenseEvidence, [key]: e.target.value })} />
               </label>
             )}
           </div>
@@ -245,6 +264,13 @@ function CostForm({
             onChange={(e) => setObserved(e.target.value)}
           />
         </label>
+        {Object.values(expenses).some(e => e.state === 'owner_estimate') && (
+          <p>Estimate-only edits retain the original wholesale and MAP evidence dates. Unchanged estimates retain their original approval.</p>
+        )}
+        {sellingUnit && cost && <label className="block">
+          <input type="checkbox" checked={supplierRefresh} onChange={(e) => setSupplierRefresh(e.target.checked)} />
+          I reviewed supplier wholesale and MAP evidence again; refresh using the source reference and observation time above.
+        </label>}
         <label className="block">
           <input
             type="checkbox"
@@ -281,13 +307,19 @@ function CostForm({
             <li key={row._id}>
               {new Date(row.createdAt).toLocaleString()} · {row.createdBy} · {row.costSource} ·{' '}
               {row.verifiedAt
-                ? `Source verified ${new Date(row.verifiedAt).toLocaleString()}`
+                ? `Wholesale verified ${new Date(row.verifiedAt).toLocaleString()}`
                 : 'Unverified'}{' '}
               · Wholesale{' '}
               {row.wholesalePrecise ??
                 (row.wholesaleMinor == null ? 'unknown' : (row.wholesaleMinor / 100).toFixed(2))}
               {' · '}{row.wholesaleUnitBasis === 'selling_unit' ? 'per selling unit'
                 : row.wholesaleUnitBasis === 'piece' || base.supplierCode === 'zuo' ? 'per piece' : 'unit basis unconfirmed'}
+              {(['duties', 'inbound', 'fees'] as const).map(key => {
+                const estimate = row[`${key}Estimate`];
+                if (!estimate) return null;
+                const minor = { duties: row.dutiesMinor, inbound: row.inboundFreightMinor, fees: row.supplierFeesMinor }[key];
+                return <div key={key}>{labels[key]} owner estimate · {minor == null ? 'unknown' : `$${(minor / 100).toFixed(2)}`} · {estimate.approvalRef} · {estimate.approvedBy} · {new Date(estimate.approvedAt).toLocaleString()}</div>;
+              })}
             </li>
           ))}
         </ul>

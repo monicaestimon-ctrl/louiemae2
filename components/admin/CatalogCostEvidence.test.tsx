@@ -39,6 +39,7 @@ function completeSource() {
 it('does not silently verify costs or turn unknown expenses into zero', async () => {
   render(view());
   expect(screen.getByLabelText('Duties per pack')).toHaveValue('unknown');
+  expect(screen.queryByRole('option', { name: /Owner estimate/ })).toBeNull();
   expect(screen.getByLabelText('Inbound freight per pack')).toHaveValue('unknown');
   expect(screen.getByRole('checkbox')).not.toBeChecked();
   completeSource();
@@ -126,4 +127,21 @@ it('preserves an existing Ashcroft selling-unit MAP and clears unconfirmed whole
   render(view());
   expect(screen.getByLabelText('MAP USD')).toHaveValue('200.00');
   expect(screen.getByLabelText('Wholesale USD per selling unit (blank means unknown)')).toHaveValue('');
+});
+
+it('allows finance to carry a saved zero estimate without relabeling or refreshing supplier evidence', async () => {
+  const current = { ...(mock.data.current as object), _id: 'revision-one', wholesaleUnitBasis: 'selling_unit', dutiesMinor: 0,
+    dutiesConfirmedZero: false, dutiesEstimate: { state: 'owner_estimate', approvalRef: 'Owner memo', approvedAt: 1000, approvedBy: 'reviewer' } };
+  mock.data = { ...mock.data, current, history: [current], supplierCode: 'ashcroft', canApproveOwnerEstimate: false };
+  render(view());
+  expect(screen.getByLabelText('Duties per selling unit')).toHaveValue('owner_estimate');
+  expect(screen.getByLabelText('Duties USD')).toHaveValue('0.00');
+  expect(screen.getByLabelText('Duties estimate approval reference')).toHaveValue('Owner memo');
+  expect(screen.getByText(/Duties owner estimate.*0\.00.*Owner memo.*reviewer/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save evidence revision' })).toBeEnabled();
+  completeSource();
+  fireEvent.click(screen.getByRole('button', { name: 'Save evidence revision' }));
+  await waitFor(() => expect(mock.save).toHaveBeenCalledWith(expect.objectContaining({
+    duties: { state: 'owner_estimate', minor: 0, approvalRef: 'Owner memo' }, inbound: { state: 'unknown' }, supplierRefresh: false,
+  })));
 });

@@ -3,6 +3,7 @@ import { deliveryLanes } from '../lib/delivery/zones';
 import { v } from 'convex/values';
 import { paginationOptsValidator } from 'convex/server';
 import { query } from './_generated/server';
+import type { Doc } from './_generated/dataModel';
 import { requireDeliveryRole } from './dlvAccess';
 import { maybeConfig } from './sysConfig';
 import { computeEstimate, type FreightConfig } from './dlvEngine';
@@ -164,16 +165,17 @@ export const records = query({
       }
       const publishedImages = listing?.published ? listing.snapshot.images : [];
       const sourceImages = product?.draft.images ?? [];
-      const expense = (amount: number | null | undefined, confirmedZero: boolean | undefined) => ({
+      const expense = (amount: number | null | undefined, confirmedZero: boolean | undefined, estimate: Doc<'catCostRevisions'>['dutiesEstimate']) => ({
         amountMinor: amount ?? null,
         confirmedZero: confirmedZero === true,
         resolvedMinor: amount ?? (confirmedZero === true ? 0 : null),
-        state:
+        ...(estimate && { estimate }),
+        state: estimate?.state ?? (
           amount !== null && amount !== undefined
             ? 'known'
             : confirmedZero === true
               ? 'confirmed_zero'
-              : 'unknown',
+              : 'unknown'),
       });
       rows.push({
         variantId: cv._id,
@@ -201,9 +203,9 @@ export const records = query({
         costEffectiveFrom: cost?.effectiveFrom ?? null,
         costEffectiveTo: cost?.effectiveTo ?? null,
         expensesPerPack: {
-          duties: expense(cost?.dutiesMinor, cost?.dutiesConfirmedZero),
-          inboundFreight: expense(cost?.inboundFreightMinor, cost?.inboundConfirmedZero),
-          supplierFees: expense(cost?.supplierFeesMinor, cost?.feesConfirmedZero),
+          duties: expense(cost?.dutiesMinor, cost?.dutiesConfirmedZero, cost?.dutiesEstimate),
+          inboundFreight: expense(cost?.inboundFreightMinor, cost?.inboundConfirmedZero, cost?.inboundEstimate),
+          supplierFees: expense(cost?.supplierFeesMinor, cost?.feesConfirmedZero, cost?.feesEstimate),
         },
         retailPackMinor: retail?.status === 'approved' ? retail.packPriceMinor : null,
         tradePackMinor: trade?.status === 'approved' ? trade.packPriceMinor : null,
