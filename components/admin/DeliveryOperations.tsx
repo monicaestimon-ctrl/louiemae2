@@ -242,7 +242,7 @@ function LoadedQuoteEditor({
   const subtotal = detail.lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
   // A live price update must invalidate both tax fields in the same render.
   const taxBasis = JSON.stringify([detail.lines.map(l => [l.variantId, l.quantity, l.unitPrice]),
-    detail.draftUnavailable, delivery, line1, line2, city, state, r.postalCode]);
+    detail.draftUnavailable, delivery, access, line1, line2, city, state, r.postalCode]);
   const [verification, setVerification] = useState({ basis: taxBasis, tax: '', taxEvidence: '' });
   const changed = verification.basis !== taxBasis;
   const tax = changed ? '' : verification.tax;

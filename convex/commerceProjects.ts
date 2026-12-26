@@ -15,6 +15,7 @@ import { approvedTradeBuyer, isVerified, viewer } from './holmAccess';
 import { CommerceError } from '../lib/errors';
 import { openReview } from './sysCore';
 import { holdTradeSupplierOrders } from './ordFulfillment';
+import { reversalsFor } from './ordReversalEvidence';
 
 export async function canInvoice(ctx: MutationCtx, project: Doc<'commerceProjects'>) {
   if (project.channel !== 'house') return true;
@@ -25,6 +26,16 @@ export async function canInvoice(ctx: MutationCtx, project: Doc<'commerceProject
   if (request?.priceMode === 'retail') return true;
   if (request?.userId && project.tradeBuyerId && request.userId !== project.tradeBuyerId) return false;
   return approvedTradeBuyer(ctx, request?.userId ?? project.tradeBuyerId);
+}
+
+// Stripe records reversals before the separate project-status update. Check
+// every payment in this transaction, including split invoice payments.
+export async function canReleaseProject(ctx: MutationCtx, project: Doc<'commerceProjects'>) {
+  if (!(await canInvoice(ctx, project))) return false;
+  for (const payment of project.paymentIntentIds ?? []) {
+    if ((await reversalsFor(ctx, payment)).length) return false;
+  }
+  return true;
 }
 
 const invoiceHold = 'House invoice on hold. Reconcile Stripe and review the original commitment before any further payment or fulfillment.';
@@ -525,8 +536,8 @@ export const paid = internalMutation({
     if (p.paidAt !== undefined || p.status === 'paid') return;
     for (const paymentIntentId of args.paymentIntentIds)
       await ctx.db.insert('commercePaymentLinks', { paymentIntentId, projectId: p._id });
-    if (p.status === 'payment_review' || !(await canInvoice(ctx, p)) || await hasMigratedOffer(ctx, p)) {
-      const note = 'Payment received on a House invoice requiring review. Reconcile approval and pricing before fulfillment.';
+    if (p.status === 'payment_review' || !(await canReleaseProject(ctx, { ...p, paymentIntentIds: args.paymentIntentIds })) || await hasMigratedOffer(ctx, p)) {
+      const note = 'Payment received on an invoice requiring review. Reconcile payment, approval and pricing before fulfillment.';
       await ctx.db.patch(p._id, {
         status: 'payment_review', paidAt: Date.now(), paymentIntentIds: args.paymentIntentIds,
         invoiceError: note, updatedAt: Date.now(),
@@ -614,8 +625,8 @@ export const manualProgress = mutation({
     if (!g || g.provider === 'cj') throw new Error('Use CJ exception handling for this group.');
     const project = await ctx.db.get(g.projectId);
     if (!project) throw new Error('Project missing.');
-    if (args.status !== 'hold' && !['ordered', 'shipped', 'delivered'].includes(g.status) && !(await canInvoice(ctx, project)))
-      throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', 'Review trade approval before supplier release.');
+    if (args.status !== 'hold' && !['ordered', 'shipped', 'delivered'].includes(g.status) && !(await canReleaseProject(ctx, project)))
+      throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', 'Review payment and trade approval before supplier release.');
     if (project.status === 'payment_review' && args.status !== 'hold')
       throw new Error('Payment reversal requires reconciliation before further fulfillment.');
     if (args.status !== 'hold' && !args.reference.trim())

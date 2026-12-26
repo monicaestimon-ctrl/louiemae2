@@ -3520,7 +3520,7 @@ describe('approved Ashcroft checkout lifecycle', () => {
       const insert = (token: string, data: Partial<Doc<'commerceProjects'>>) =>
         ctx.db.insert('commerceProjects', { ...project, token, tradeBuyerId: userId, stripeInvoiceId: token, invoiceUrl: 'https://invoice.example/' + token, ...data });
       const direct = await insert('in_direct', {});
-      const paid = await insert('in_paid', { paidAt: NOW, status: 'paid' });
+      const paid = await insert('in_paid', { paidAt: NOW, status: 'paid', paymentIntentIds: ['pi_first', 'pi_second'] });
       const unrelated = await insert('in_unrelated', { tradeBuyerId: other });
       const creating = await insert('in_creating', { status: 'invoicing', stripeInvoiceId: undefined, invoiceUrl: undefined });
       const linked = await insert('in_old', { tradeBuyerId: undefined });
@@ -3551,6 +3551,15 @@ describe('approved Ashcroft checkout lifecycle', () => {
     await s.t.run(ctx => ctx.db.patch(ids.profileId, { tradeStatus: 'approved' }));
     await s.admin.mutation(api.commerceFulfillment.retry, { id: ids.group });
     expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('queued');
+    // Reversal recorded after retry but before dispatch, ahead of paymentHold.
+    await s.t.mutation(internal.ordPayments.receive, {
+      eventId: 'evt_house_dispute', type: 'charge.dispute.created', livemode: false, payloadHash: 'fixture',
+      payload: { kind: 'dispute', paymentIntentId: 'pi_second', chargeId: 'ch_second', disputeId: 'dp_house',
+        amountMinor: 50, refundedMinor: 0, created: NOW },
+    });
+    expect(await s.t.mutation(internal.commerceFulfillment.prepare, { id: ids.group })).toBeNull();
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('hold');
+    await expect(s.admin.mutation(api.commerceFulfillment.retry, { id: ids.group })).rejects.toThrow('Confirm payment');
     expect(await s.t.mutation(internal.commerceProjects.invoiceState, { ...state, sent: true, url: 'https://invoice.example/stale' })).toBe(false);
     await s.t.run(async ctx => {
       for (const id of [ids.direct, ids.linked, ids.creating]) {
@@ -3608,7 +3617,7 @@ describe('approved Ashcroft checkout lifecycle', () => {
     expect(await s.t.run(ctx => ctx.db.query('commercePaymentLinks').collect())).toHaveLength(1);
   });
 
-  it.each(['paid', 'revoked', 'refund', 'dispute'])('requires trade approval at payment and a clear payment at handoff (%s)', async scenario => {
+  it.each(['paid', 'revoked', 'refund'])('requires trade approval at payment and a clear payment at handoff (%s)', async scenario => {
     const revoked = scenario === 'revoked';
     const s = await approvedAshcroftSetup();
     const userId = await s.t.run(async ctx => {
@@ -3618,11 +3627,13 @@ describe('approved Ashcroft checkout lifecycle', () => {
     });
     const trade = s.t.withIdentity({ subject: `${userId}|s`, email: 'approved-trade@example.com' });
     const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
-    const picker = await trade.query(api.dlvTradeCalculator.catalog, { paginationOpts: { cursor: null, numItems: 20 } });
-    expect(picker.page.find(p => p.id === s.ashId)?.variants[0].id).toBe('b1');
-    const savings = await trade.query(api.dlvTradeCalculator.calculate, { lines });
-    expect(savings).toMatchObject({ tradeSubtotalMinor: 60000, retailComparisonMinor: 80000, baseTradeSavingsMinor: 20000, finalMerchandiseMinor: 60000 });
-    expect(savings.lines[0]).toMatchObject({ productId: s.ashId, variantId: 'b1' });
+    if (scenario === 'paid') {
+      const picker = await trade.query(api.dlvTradeCalculator.catalog, { paginationOpts: { cursor: null, numItems: 20 } });
+      expect(picker.page.find(p => p.id === s.ashId)?.variants[0].id).toBe('b1');
+      const savings = await trade.query(api.dlvTradeCalculator.calculate, { lines });
+      expect(savings).toMatchObject({ tradeSubtotalMinor: 60000, retailComparisonMinor: 80000, baseTradeSavingsMinor: 20000, finalMerchandiseMinor: 60000 });
+      expect(savings.lines[0]).toMatchObject({ productId: s.ashId, variantId: 'b1' });
+    }
     const input = { lines, channel: 'trade' as const, zip: '95206', address: ADDRESS, visitorKey: 'approved-trade-fixture' };
     await expect(estimateViaGateway(s.t, input)).rejects.toThrow();
     const est = await estimateViaGateway(trade, input);
@@ -3663,14 +3674,13 @@ describe('approved Ashcroft checkout lifecycle', () => {
         await ctx.db.patch(profile!._id, { tradeStatus: 'approved' });
       });
       expect((await queue())[0].canResume).toBe(true);
-      if (scenario === 'refund' || scenario === 'dispute') {
-        const refund = scenario === 'refund';
+      if (scenario === 'refund') {
         await s.t.mutation(internal.ordPayments.receive, {
-          eventId: 'evt_reversal', type: refund ? 'charge.refunded' : 'charge.dispute.created',
+          eventId: 'evt_reversal', type: 'charge.refunded',
           livemode: false, payloadHash: 'fixture',
           payload: { kind: scenario, paymentIntentId: 'pi_trade_fixture', chargeId: 'ch_trade',
-            disputeId: refund ? null : 'dp_trade', amountMinor: intent.totalMinor,
-            refundedMinor: refund ? intent.totalMinor : 0, created: NOW },
+            disputeId: null, amountMinor: intent.totalMinor,
+            refundedMinor: intent.totalMinor, created: NOW },
         });
         expect((await queue())[0].canResume).toBe(false);
         await expect(s.admin.mutation(api.ordFulfillment.markSubmitted, po)).rejects.toThrow('PAYMENT_RECONCILIATION_REQUIRED');
