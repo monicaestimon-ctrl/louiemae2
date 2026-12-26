@@ -3,6 +3,7 @@ import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
 import schema from '../../convex/schema';
 import { api } from '../../convex/_generated/api';
+import { verifiedStaff } from '../../tests/verifiedStaff';
 import { build } from 'esbuild';
 import { Buffer } from 'node:buffer';
 import { setTimeout } from 'node:timers';
@@ -38,8 +39,7 @@ beforeAll(async () => {
     JSON.stringify({ 'quality-fixture@example.com': ['engineering'] })
   );
   t = convexTest(schema, modules);
-  const id = await t.run((ctx) => ctx.db.insert('users', { email: 'quality-fixture@example.com' }));
-  staff = t.withIdentity({ subject: `${id}|fixture`, email: 'quality-fixture@example.com' });
+  staff = await verifiedStaff(t, 'quality-fixture@example.com');
   const outdir = path.resolve('artifacts/lighthouse/field-fixture');
   const bundle = await build({
     stdin: {
