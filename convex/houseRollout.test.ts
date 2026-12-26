@@ -9,6 +9,7 @@ import { blankCommerceDraft } from '../lib/commerce';
 import { resolveLines } from './dlvEngine';
 import { inventoryHealth } from './houseRolloutInventory';
 import { digest } from './dlvSecurity';
+import { STANDARD_ACCESS } from '../lib/delivery/destination';
 import baseline from '../docs/house-trade-catalog-20261226.json';
 
 // Convex-test allocates local IDs. Substitute only these IDs in an isolated
@@ -160,6 +161,88 @@ it('keeps Zuo retail planning intact, uses counted packs, and requires trade and
   expect((await owner.query(api.houseRollout.review, args)).status).toBe('live');
   await t.run(async ctx => ctx.db.patch((await ctx.db.query('catSupplierPolicies').first())!._id, { status: 'denied' }));
   expect((await owner.query(api.houseRollout.review, args)).status).toBe('blocked');
+});
+
+it.each([false, true])('validates approved Ashcroft manual freight through trade checkout (mixed: %s)', async mixed => {
+  const entries = [original.find(e => e.group === 'ashcroft_original')!];
+  if (mixed) entries.push(original.find(e => e.group === 'zuo_planning')!);
+  const { t, owner, buyer, targets } = await fixture(entries);
+  for (const { args } of targets) {
+    const row = await owner.query(api.houseRollout.review, args);
+    await owner.mutation(api.houseRollout.activate, { ...args, expectedHash: row.reviewHash!, reason });
+  }
+  const lines = targets.map(({ args: { productId, variantId } }) => ({ productId, variantId, packs: 1 }));
+  const address = { recipientName: 'Fixture customer', phone: '+12095550100', access: STANDARD_ACCESS,
+    line1: '1 Main St', city: 'Anchorage', state: 'AK', postalCode: '99501', country: 'US' };
+  const { id } = await buyer.mutation(internal.dlvOperations.createRequest, {
+    requestKey: 'b'.repeat(64), lines, channel: 'trade', postalCode: address.postalCode, name: 'Fixture customer',
+    email: 'buyer@example.com', phone: address.phone, service: 'curbside', notes: 'Test', consent: true,
+  });
+  const detail = (await owner.query(api.dlvOperations.quoteDetail, { id }))!;
+  expect(detail.groups).toHaveLength(lines.length);
+  expect(detail.groups[0]).toEqual({ supplierCode: 'ashcroft', originZip: '' });
+  const quote = {
+    projectId: detail.request.projectId, address, service: 'curbside', terms: 'Fixture', validDays: 1,
+    lines: lines.map((l, i) => ({ ...l, unitPackMinor: i ? 108000 : 100000, discountMinor: 0 })),
+    freight: detail.groups.map(g => ({ ...g, freightMinor: g.supplierCode === 'ashcroft' ? 11900 : 1000,
+      supplierFeeMinor: 0, evidence: 'Fixture freight' })),
+    fixedPaymentMinor: 30, taxMinor: 0, taxEvidence: 'Fixture tax', deliveryMinor: mixed ? 7900 : 2900,
+  };
+  for (const change of [
+    { freight: quote.freight.map(f => ({ ...f, freightMinor: 50000 })) },
+    { freight: quote.freight.map(f => ({ ...f, supplierFeeMinor: 50000 })) },
+    { lines: quote.lines.map(l => ({ ...l, unitPackMinor: 1 })) },
+  ]) {
+    const draft = await owner.mutation(api.ordQuotes.saveVersion, { ...quote, ...change });
+    await expect(owner.mutation(api.ordQuotes.markSent, { versionId: draft.id })).rejects.toThrow();
+  }
+  const { id: versionId } = await owner.mutation(api.ordQuotes.saveVersion, quote);
+  await owner.mutation(api.ordQuotes.markSent, { versionId });
+  await owner.mutation(api.dlvOperations.attachQuote, { id, versionId });
+  await buyer.mutation(api.dlvOperations.acceptQuote, { id, versionId });
+  const prepared = await buyer.mutation(api.dlvOperations.prepareCheckout, { id });
+  const est = (await t.run(ctx => ctx.db.get(prepared.estimateId)))!;
+  expect(est.groups[0]).toMatchObject({ groupKey: 'ashcroft', freightMinor: 11900, chargeMinor: 2900 });
+  expect(est.totalMinor).toBe(mixed ? 215900 : 102900);
+  const pay = () => buyer.mutation(internal.ordCheckout.createIntent, { estimateId: prepared.estimateId,
+    lines, address, service: 'curbside', acceptTotalMinor: est.totalMinor!, idempotencyKey: 'fixture-manual-trade' });
+  const feed = (await t.run(ctx => ctx.db.query('ashcroftInventoryFeeds').first()))!;
+  await t.run(ctx => ctx.db.patch(feed._id, { rows: [{ sku: 'FIX-0', quantity: 0 }] }));
+  await expect(pay()).rejects.toThrow();
+  await t.run(ctx => ctx.db.patch(feed._id, { rows: feed.rows }));
+  expect((await pay()).status).toBe('created');
+  expect(await t.run(ctx => ctx.db.query('ordInventoryReservations').collect())).toHaveLength(lines.length);
+});
+
+it('requires an exact current FedEx rate and binds its evidence to the rollout decision', async () => {
+  const { t, owner, targets: [{ args }] } = await fixture([original.find(e => e.group === 'zuo_planning')!]);
+  vi.stubEnv('FEDEX_RATES_ENABLED', 'true');
+  vi.stubEnv('FEDEX_ACCOUNT_NUMBER', 'fixture-account');
+  const config = await t.run(async ctx => {
+    const row = (await ctx.db.query('sysConfig').collect()).find(c => c.key === 'zuo-freight')!;
+    await ctx.db.patch(row._id, { value: { ...row.value, rateBasis: 'live_fedex', uncertaintyBps: 1000,
+      fedex: { rateType: 'ACCOUNT', validityMinutes: 10 } } });
+    return row;
+  });
+  const review = () => owner.query(api.houseRollout.review, args);
+  expect(await review()).toMatchObject({ status: 'quote-required', reviewHash: null });
+  const shipment = { originZip: '95206', zip: args.zip, rateType: 'ACCOUNT', rule: config.value.rule,
+    cartons: [{ lengthMm: 400, widthMm: 300, heightMm: 200, grossWeightG: 12000, supplierMethod: 'ground' }] };
+  const key = await digest({ shipment, configVersion: config.version, account: 'fixture-account' });
+  await t.mutation(internal.dlvFedex.record, { key, configVersion: config.version, service: 'GROUND_HOME_DELIVERY',
+    rateType: 'ACCOUNT', freightMinor: 2500 });
+  const ready = await review();
+  expect(ready).toMatchObject({ status: 'ready', margin: { order: { freightMinor: 2750 } } });
+  for (const change of [{ zip: '95207' }, { packs: 2 }])
+    expect((await owner.query(api.houseRollout.review, { ...args, ...change })).status).toBe('quote-required');
+  const rate = (await t.run(ctx => ctx.db.query('dlvCarrierRates').first()))!;
+  await t.run(ctx => ctx.db.patch(rate._id, { expiresAt: rate.expiresAt - 1 }));
+  expect((await review()).reviewHash).not.toBe(ready.reviewHash);
+  await expect(owner.mutation(api.houseRollout.activate, { ...args, expectedHash: ready.reviewHash!, reason })).rejects.toThrow();
+  await t.run(ctx => ctx.db.patch(rate._id, { service: 'FEDEX_GROUND' }));
+  expect((await review()).status).toBe('quote-required');
+  await t.run(ctx => ctx.db.patch(rate._id, { service: rate.service, expiresAt: now }));
+  expect(await review()).toMatchObject({ status: 'quote-required', reviewHash: null });
 });
 
 it('denies public finance reads and stale or out-of-cohort writes, recalculates funded project reductions and holds insufficient stock', async () => {

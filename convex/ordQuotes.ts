@@ -60,7 +60,8 @@ export async function checkQuoteLines(
     if (!cv || cv.productId !== l.productId)
       throw new CommerceError('INVALID_INPUT', 'Variant not found');
     checkPackQuantity(cv, l.packs);
-    await assertSellable(ctx, cv._id, 'purchase');
+    await assertSellable(ctx, cv._id, 'purchase', Date.now(), channel === 'house' ? 'trade' : 'retail');
+    if (channel === 'house') await assertLineMechanism(ctx, cv._id, 'trade');
     const netPack = l.unitPackMinor - Math.ceil(l.discountMinor / l.packs);
     try {
       await assertLineMap(ctx, cv._id, netPack);
@@ -76,7 +77,9 @@ export async function checkQuoteLines(
         notes.push(`${cv.supplierSku}: extra discounts are not authorized for this supplier`);
       }
     try {
-      const s = await computeScenarios(ctx, cv);
+      const s = await computeScenarios(ctx, cv, {
+        reserveRetailCommission: channel === 'retail' && cv.referralEligible === true,
+      });
       if (netPack < (channel === 'retail' ? s.minimumRetailMinor : s.minimumTradeMinor)) {
         margin = false;
         notes.push(`${cv.supplierSku}: below the approved channel minimum`);
@@ -139,7 +142,7 @@ export const saveVersion = mutation({
           ![f.freightMinor, f.supplierFeeMinor].every((n) => Number.isSafeInteger(n) && n >= 0) ||
           !f.evidence.trim() ||
           f.evidence.length > 2000 ||
-          !/^\d{5}$/.test(f.originZip)
+          (f.supplierCode === 'ashcroft' ? f.originZip !== '' : !/^\d{5}$/.test(f.originZip))
         )
           throw new CommerceError('INVALID_INPUT');
     }

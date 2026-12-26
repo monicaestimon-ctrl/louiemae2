@@ -761,6 +761,11 @@ export const quoteDetail = query({
     void _secret;
     const groups = new Map<string, { supplierCode: string; originZip: string }>();
     for (const l of r.lines) {
+      // Ashcroft uses public option IDs and per-item delivery without a dispatch warehouse.
+      if ((await ctx.db.get(l.productId))?.provider === 'ashcroft') {
+        groups.set('ashcroft:', { supplierCode: 'ashcroft', originZip: '' });
+        continue;
+      }
       const id = ctx.db.normalizeId('catVariants', l.variantId);
       const cv = id ? await ctx.db.get(id) : null;
       if (!cv) continue;

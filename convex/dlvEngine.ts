@@ -604,6 +604,44 @@ export type EstimateOutcome = {
 
 export type FedexWork = { key: string; configVersion: number; shipment: FedexShipment };
 
+/** Read the same server-owned curbside rate for checkout and finance review.
+ * Only checkout may enqueue a cache miss for the carrier gateway. */
+export async function fedexEvidence(
+  ctx: Ctx,
+  lines: readonly ResolvedLine[],
+  destination: Destination,
+  config: { value: FreightConfig; version: number },
+  now = Date.now()
+): Promise<{ work?: FedexWork; liveRate?: Doc<'dlvCarrierRates'> }> {
+  const account = process.env.FEDEX_ACCOUNT_NUMBER;
+  const { fedex, rateBasis, rule } = config.value;
+  if (rateBasis !== 'live_fedex' || !fedex || process.env.FEDEX_RATES_ENABLED !== 'true' || !account)
+    return {};
+  // Bound expansion before allocating; pack/carton quantities are server-owned.
+  const count = lines.reduce((n, l) => n + l.packs * l.cartons.reduce((t, c) => t + c.cartonsPerPack, 0), 0);
+  if (!Number.isSafeInteger(count) || count < 1 || count > 50 ||
+      lines.some(l => !l.cartons.length || l.cartons.some(c => !Number.isSafeInteger(c.cartonsPerPack) || c.cartonsPerPack < 1)))
+    return {};
+  const cartons = lines.flatMap(l => l.cartons.flatMap(c => Array.from({ length: c.cartonsPerPack * l.packs }, () => ({
+    lengthMm: c.lengthMm, widthMm: c.widthMm, heightMm: c.heightMm,
+    grossWeightG: c.grossWeightG, supplierMethod: c.supplierMethod,
+  }))));
+  const shipment: FedexShipment = { originZip: lines[0].originZip, zip: destination.zip,
+    ...(destination.address ? { address: destination.address } : {}),
+    cartons, rule, rateType: fedex.rateType };
+  const request = fedexRequest(shipment, account);
+  if (!request) return {};
+  const key = await digest({ shipment, configVersion: config.version, account });
+  const work = { key, configVersion: config.version, shipment };
+  const rate = await ctx.db.query('dlvCarrierRates').withIndex('by_key', q => q.eq('key', key)).unique();
+  if (!rate || rate.configVersion !== config.version || rate.rateType !== fedex.rateType ||
+      rate.service !== request.requestedShipment.serviceType ||
+      !(rate.createdAt <= now && now < rate.expiresAt && now < rate.createdAt + fedex.validityMinutes * 60000) ||
+      !Number.isSafeInteger(rate.freightMinor) || rate.freightMinor <= 0 || rate.freightMinor > 100_000_000)
+    return { work };
+  return { work, liveRate: rate };
+}
+
 /** Computes a full estimate (no writes besides Ashcroft mirror variants). */
 export async function computeEstimate(
   ctx: MutationCtx,
@@ -938,29 +976,8 @@ export async function computeEstimate(
         'Supplier inventory quantity or allocation needs confirmation before automatic checkout'
       );
     const rated: { mode?: 'ground' | 'ltl' } = {};
-    let liveRate: Doc<'dlvCarrierRates'> | null = null;
-    let work: FedexWork | undefined;
-    if (freightCfg?.value.rateBasis === 'live_fedex' && freightCfg.value.fedex && !reasons.length &&
-        process.env.FEDEX_RATES_ENABLED === 'true' && process.env.FEDEX_ACCOUNT_NUMBER) {
-      // Bound expansion before allocating; pack/carton quantities are server-owned.
-      const count = gl.reduce((n, l) => n + l.packs * l.cartons.reduce((t, c) => t + c.cartonsPerPack, 0), 0);
-      if (Number.isSafeInteger(count) && count > 0 && count <= 50 &&
-          gl.every(l => l.cartons.every(c => Number.isSafeInteger(c.cartonsPerPack) && c.cartonsPerPack > 0))) {
-        const cartons = gl.flatMap(l => l.cartons.flatMap(c => Array.from({ length: c.cartonsPerPack * l.packs }, () => ({
-          lengthMm: c.lengthMm, widthMm: c.widthMm, heightMm: c.heightMm,
-          grossWeightG: c.grossWeightG, supplierMethod: c.supplierMethod,
-        }))));
-        const shipment: FedexShipment = { originZip: gl[0].originZip, zip: input.destination.zip,
-          ...(input.destination.address ? { address: input.destination.address } : {}),
-          cartons, rule: freightCfg.value.rule, rateType: freightCfg.value.fedex.rateType };
-        if (fedexRequest(shipment, process.env.FEDEX_ACCOUNT_NUMBER)) {
-          const key = await digest({ shipment, configVersion: freightCfg.version, account: process.env.FEDEX_ACCOUNT_NUMBER });
-          work = { key, configVersion: freightCfg.version, shipment };
-          liveRate = await ctx.db.query('dlvCarrierRates').withIndex('by_key', q => q.eq('key', key)).unique();
-          if (liveRate && liveRate.expiresAt <= now) liveRate = null;
-        }
-      }
-    }
+    const { work, liveRate } = freightCfg && !reasons.length
+      ? await fedexEvidence(ctx, gl, input.destination, freightCfg, now) : {};
     let freightMinor =
       freightCfg && !reasons.length
         ? groupFreight(gl, input.destination, freightCfg.value, reasons, rated, liveRate?.freightMinor)

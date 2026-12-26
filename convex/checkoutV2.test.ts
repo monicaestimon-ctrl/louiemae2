@@ -1906,6 +1906,17 @@ describe('returns and quotes (S20, S22)', () => {
 
   it('versions quotes, refuses below-minimum trade prices and freezes accepted versions', async () => {
     const s = await setup();
+    await s.t.run(async ctx => {
+      const cv = (await ctx.db.get(s.variantId))!;
+      const { _id, _creationTime, ...price } = (await ctx.db.get(cv.retailPriceRevisionId!))!;
+      void _id;
+      void _creationTime;
+      const tradePriceRevisionId = await ctx.db.insert('catPriceRevisions', { ...price, channel: 'trade' });
+      await ctx.db.patch(cv._id, { tradePriceRevisionId });
+      await ctx.db.insert('catSupplierPolicies', { supplierId: cv.supplierId, kind: 'trade',
+        summary: 'Fixture approved trade pricing', evidenceRefs: ['fixture'], scope: { all: true },
+        status: 'documented', createdAt: 1, createdBy: 'fixture', effectiveFrom: 0, source: 'fixture' });
+    });
     const projectId = await s.t.run((ctx) =>
       ctx.db.insert('commerceProjects', {
         token: 't',

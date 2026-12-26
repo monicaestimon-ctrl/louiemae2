@@ -9,7 +9,7 @@ import { tradePrice } from '../lib/economics/pricing';
 import { commerceErrorData } from '../lib/errors';
 import { estimateCart, flatRateTax } from '../lib/delivery/engine';
 import { quoteOnlyReasons } from '../lib/delivery/destination';
-import { groupFreight, type FreightConfig } from './dlvEngine';
+import { fedexEvidence, groupFreight, type FreightConfig, type ResolvedLine } from './dlvEngine';
 import { pricingInput } from './catEconomics';
 import { assertLineMap, assertLineMechanism } from './catPolicies';
 import { projectPrices } from './dlvProjectPricing';
@@ -47,11 +47,14 @@ async function zuoLane(ctx: QueryCtx, cv: Review['variant'], { input, category }
   if (!cartons.length) reasons.push('Cartons missing');
   const rated: { mode?: 'ground' | 'ltl' } = {};
   const pieces = packs * cv.piecesPerPack;
-  const freightMinor = reasons.length ? null : groupFreight([{
+  const lines: ResolvedLine[] = [{
     productId: cv.productId, variant: cv, lineKey: cv._id, provider: 'zuo', supplierCode: 'zuo',
     name: cv.louieMaeVariantName, packs, pieces, unitPackMinor: unitMinor, category, fixedDeliveryMinor: 0,
     cartons, originZip, warehouseServices: warehouse?.services,
-  }], { zip }, freight.value, reasons, rated);
+  }];
+  const { liveRate } = reasons.length ? {} : await fedexEvidence(ctx, lines, { zip }, freight);
+  const freightMinor = reasons.length ? null :
+    groupFreight(lines, { zip }, freight.value, reasons, rated, liveRate?.freightMinor);
   if (!rated.mode || service.value.code !== 'curbside' || !service.value.modes[rated.mode])
     reasons.push('Delivery mode needs confirmed service terms');
   const a = input.assumptions;
@@ -66,7 +69,7 @@ async function zuoLane(ctx: QueryCtx, cv: Review['variant'], { input, category }
   return { zip, packs, freightMinor, deliveryMinor: estimate.deliveryMinor,
     subsidyBudgetMinor: estimate.groups[0].subsidyMinor, supplierOrderFeeMinor: fee, fixedProcessingMinor: fixed,
     deliveryProcessingBps: ladder.value.deliveryProcessingBps,
-    evidence: await digest({ controls, ladder, rule, freight, service, warehouse, cartons }) };
+    evidence: await digest({ controls, ladder, rule, freight, service, warehouse, cartons, liveRate }) };
 }
 
 export async function marginReport(ctx: QueryCtx, review: Review, zip: string, packs: number, creditMinor: number) {
