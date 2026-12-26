@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
@@ -33,10 +34,8 @@ afterEach(() => {
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  const admin2Id = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN2 }));
-  const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
-  const admin2 = t.withIdentity({ subject: `${admin2Id}|s`, email: ADMIN2 });
+  const admin = await verifiedStaff(t, ADMIN);
+  const admin2 = await verifiedStaff(t, ADMIN2);
   await t.mutation(internal.sysConfig.seed, {});
   const approve = async (key: string) => {
     const { records } = await admin.query(api.sysConfig.list, { status: 'proposed' });

@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import { holmEmailTrackingInternal, holmSupportApi } from '../lib/holmSupportRefs';
@@ -46,7 +47,6 @@ afterEach(() => {
 async function seedUsers(t: ReturnType<typeof convexTest>) {
   return t.run(async (ctx) => {
     const now = Date.now();
-    const adminId = await ctx.db.insert('users', { email: 'admin@example.test' });
     const approvedId = await ctx.db.insert('users', { email: 'designer@studio.test', emailVerificationTime: Date.now() });
     await ctx.db.insert('holmProfiles', {
       userId: approvedId,
@@ -76,7 +76,7 @@ async function seedUsers(t: ReturnType<typeof convexTest>) {
       createdAt: now,
       updatedAt: now,
     });
-    return { adminId, approvedId, pendingId, partnerId };
+    return { approvedId, pendingId, partnerId };
   });
 }
 
@@ -279,8 +279,8 @@ describe('Section 7: Monica inbox routing, tracked support, sourcing, and delive
 
   it('assigns existing and new accounts to Monica by default and supports configurable reassignment', async () => {
     const t = convexTest(schema, modules);
-    const { adminId, approvedId, pendingId } = await seedUsers(t);
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: 'admin@example.test' });
+    const { approvedId, pendingId } = await seedUsers(t);
+    const admin = await verifiedStaff(t, 'admin@example.test');
     const approved = t.withIdentity({ subject: `${approvedId}|s`, email: 'designer@studio.test' });
     const pending = t.withIdentity({ subject: `${pendingId}|s`, email: 'applicant@cafe.test' });
 
@@ -338,8 +338,8 @@ describe('Section 7: Monica inbox routing, tracked support, sourcing, and delive
 
   it('saves tracked support requests before notification, prioritizes queue, keeps applicant inquiries visible, and sends price-free curated alternatives', async () => {
     const t = convexTest(schema, modules);
-    const { adminId, approvedId, pendingId } = await seedUsers(t);
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: 'admin@example.test' });
+    const { approvedId, pendingId } = await seedUsers(t);
+    const admin = await verifiedStaff(t, 'admin@example.test');
     const approved = t.withIdentity({ subject: `${approvedId}|s`, email: 'designer@studio.test' });
     const pending = t.withIdentity({ subject: `${pendingId}|s`, email: 'applicant@cafe.test' });
 
@@ -490,8 +490,8 @@ describe('Section 7: Monica inbox routing, tracked support, sourcing, and delive
 
   it('tracks queued, accepted-unconfirmed, delivered, bounced, and failed notifications with safe retries', async () => {
     const t = convexTest(schema, modules);
-    const { adminId } = await seedUsers(t);
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: 'admin@example.test' });
+    await seedUsers(t);
+    const admin = await verifiedStaff(t, 'admin@example.test');
 
     // 1. Permanent 4xx failure surfaces in needs_attention queue
     sendMock.mockResolvedValueOnce({
@@ -582,8 +582,8 @@ describe('Section 7: Monica inbox routing, tracked support, sourcing, and delive
 
   it('routes sourcing requests, choices, and price-free updates through Monica and hides trade prices from unapproved viewers', async () => {
     const t = convexTest(schema, modules);
-    const { adminId, approvedId, partnerId } = await seedUsers(t);
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: 'admin@example.test' });
+    const { approvedId, partnerId } = await seedUsers(t);
+    const admin = await verifiedStaff(t, 'admin@example.test');
     const approved = t.withIdentity({ subject: `${approvedId}|s`, email: 'designer@studio.test' });
     const partner = t.withIdentity({ subject: `${partnerId}|s`, email: 'partner@creator.test' });
 

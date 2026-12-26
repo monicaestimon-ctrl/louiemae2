@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
@@ -415,8 +416,7 @@ const row = (sku: string, over: Record<string, unknown> = {}) => ({
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const userId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  const admin = t.withIdentity({ subject: `${userId}|s`, email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
   await t.mutation(internal.sysConfig.seed, {});
   return { t, admin };
 }

@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api } from './_generated/api';
 import { commerceErrorData } from '../lib/errors';
@@ -10,10 +11,10 @@ const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
 afterEach(() => vi.unstubAllEnvs());
 async function setup(role: string) {
   const t = convexTest(schema, modules);
-  const id = await t.run((ctx) => ctx.db.insert('users', { email: 'staff@example.com' }));
+  const staff = await verifiedStaff(t, 'staff@example.com');
   vi.stubEnv('CJ_ADMIN_EMAILS', 'staff@example.com');
   vi.stubEnv('DELIVERY_ADMIN_ROLES', JSON.stringify({ 'staff@example.com': [role] }));
-  return { t, staff: t.withIdentity({ subject: `${id}|fixture`, email: 'staff@example.com' }) };
+  return { t, staff };
 }
 const forbidden = async (work: Promise<unknown>) => {
   expect(commerceErrorData(await work.catch((e) => e))?.code).toBe('FORBIDDEN');

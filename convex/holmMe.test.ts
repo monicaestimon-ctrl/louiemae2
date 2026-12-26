@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 
@@ -40,8 +41,7 @@ it('never treats the old application flag as a tax exemption', async () => {
 
 it('keeps staff access separate from trade purchasing and checks the buyer again at invoicing', async () => {
   const { t, userId } = await viewer({ tradeStatus: 'pending' });
-  const adminId = await t.run(ctx => ctx.db.insert('users', { email: ADMIN }));
-  const staff = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+  const staff = await verifiedStaff(t, ADMIN);
   expect(await staff.query(api.holm.me, {})).toMatchObject({ admin: true, verified: false, tradeStatus: 'none' });
   const request = {
     token: 'test-case-commercial-approval', channel: 'house' as const, name: 'Studio', email: ADMIN,

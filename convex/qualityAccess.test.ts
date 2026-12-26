@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api } from './_generated/api';
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
@@ -23,8 +24,7 @@ for (const role of ['support', 'operations', 'finance', 'approver', 'engineering
     const t = convexTest(schema, modules);
     vi.stubEnv('CJ_ADMIN_EMAILS', 'staff@example.com');
     vi.stubEnv('DELIVERY_ADMIN_ROLES', JSON.stringify({ 'staff@example.com': [role] }));
-    const id = await t.run((ctx) => ctx.db.insert('users', { email: 'staff@example.com' }));
-    const staff = t.withIdentity({ subject: `${id}|fixture`, email: 'staff@example.com' });
+    const staff = await verifiedStaff(t, 'staff@example.com');
     const call = staff.query(api.qualityTelemetry.summary, args);
     if (role === 'engineering' || role === 'owner') {
       const report = await call;

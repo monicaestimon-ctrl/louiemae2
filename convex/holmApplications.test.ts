@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import type { FunctionArgs } from 'convex/server';
 import schema from './schema';
 import { api } from './_generated/api';
@@ -36,11 +37,8 @@ const application: FunctionArgs<typeof api.holm.applyTrade> = {
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const [adminId, userId] = await t.run(async (ctx) => [
-    await ctx.db.insert('users', { email: ADMIN }),
-    await ctx.db.insert('users', { email: 'buyer@studio.com' }),
-  ]);
-  const staff = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+  const staff = await verifiedStaff(t, ADMIN);
+  const userId = await t.run(ctx => ctx.db.insert('users', { email: 'buyer@studio.com' }));
   const buyer = t.withIdentity({ subject: `${userId}|s` });
   const file = (content: string | Uint8Array<ArrayBuffer> = 'fixture') =>
     t.run((ctx) => ctx.storage.store(new Blob([content], { type: 'application/pdf' })));

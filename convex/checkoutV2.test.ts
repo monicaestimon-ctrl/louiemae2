@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest, type TestConvexForDataModel } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import { signRequest } from '../lib/delivery/requestProof';
 import { randomBytes } from 'node:crypto';
 import type { FunctionArgs } from 'convex/server';
@@ -171,8 +172,7 @@ const FREIGHT = {
 
 async function setup(opts: { approveMixed?: boolean } = {}) {
   const t = convexTest(schema, modules);
-  const userId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  const admin = t.withIdentity({ subject: `${userId}|s`, email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
   await t.mutation(internal.sysConfig.seed, {});
   const service = await admin.mutation(api.sysConfig.propose, {
     kind: 'serviceLevel',

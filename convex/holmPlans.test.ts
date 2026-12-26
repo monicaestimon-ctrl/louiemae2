@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConvexError } from 'convex/values';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import { classifyPlanReadFailure, parsePlanReadError } from '../lib/holmPlan';
@@ -166,8 +167,7 @@ describe('holmPlans.readWalls auth, verification, and rate-limit hardening', () 
 
   it('allows allowlisted admins even without a trade profile and enforces the global hourly cap with AI_BUSY (without daily-limiting UI)', async () => {
     const t = convexTest(schema, modules);
-    const adminId = await t.run(async (ctx) => ctx.db.insert('users', { email: 'admin@louiemae.com' }));
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: 'admin@louiemae.com' });
+    const admin = await verifiedStaff(t, 'admin@louiemae.com');
 
     const first = await admin.action(api.holmPlans.readWalls, {
       image: SAMPLE_IMAGE,
@@ -213,8 +213,7 @@ describe('holmPlans.readWalls auth, verification, and rate-limit hardening', () 
   it('wraps unexpected Gemini provider/network failures as typed AI_FAILED ConvexError surfaced on the client', async () => {
     genMocks.generateContent.mockRejectedValueOnce(new Error('503 Gemini upstream timeout'));
     const t = convexTest(schema, modules);
-    const adminId = await t.run((ctx) => ctx.db.insert('users', { email: 'admin@louiemae.com' }));
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: 'admin@louiemae.com' });
+    const admin = await verifiedStaff(t, 'admin@louiemae.com');
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const caught = await expectPlanError(

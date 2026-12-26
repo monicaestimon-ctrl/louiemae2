@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import {afterEach,expect,it,vi} from 'vitest';
 import {convexTest} from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import {api,internal} from './_generated/api';
 import {blankCommerceDraft,listingSnapshot} from '../lib/commerce';
@@ -53,8 +54,7 @@ it.each([0,5000])('withdraws a missing-cost or unfunded offer (%s) from reads an
   expect(await t.run(ctx=>ctx.db.query('commerceProjects').collect())).toEqual([]);
   vi.stubEnv('CJ_ADMIN_EMAILS','owner@example.com');
   vi.stubEnv('DELIVERY_ADMIN_ROLES',JSON.stringify({'owner@example.com':['owner']}));
-  const user=await t.run(ctx=>ctx.db.insert('users',{email:'owner@example.com'}));
-  const owner=t.withIdentity({subject:`${user}|fixture`,email:'owner@example.com'});
+  const owner = await verifiedStaff(t, 'owner@example.com');
   const report=await owner.query(api.holm.adminPricing,{});
   expect(report).toHaveLength(1);
   expect(report[0]).toMatchObject({productId:source.productId,tradeCents:0,tradeMarginBps:null,projectMarginBps:null});
@@ -78,8 +78,7 @@ it('keeps unavailable stock visible in the owner cost diagnostic without reopeni
   expect((await t.query(api.holm.catalogPage,{paginationOpts:{cursor:null,numItems:24}})).page).toEqual([]);
   vi.stubEnv('CJ_ADMIN_EMAILS','owner@example.com');
   vi.stubEnv('DELIVERY_ADMIN_ROLES',JSON.stringify({'owner@example.com':['owner']}));
-  const user=await t.run(ctx=>ctx.db.insert('users',{email:'owner@example.com'}));
-  const owner=t.withIdentity({subject:`${user}|fixture`,email:'owner@example.com'});
+  const owner = await verifiedStaff(t, 'owner@example.com');
   const report=await owner.query(api.holm.adminPricing,{});
   expect(report).toHaveLength(1);expect(report[0].productId).toBe(source.productId);
   expect(report[0].flags).toContain('Availability review required: not a current offer');

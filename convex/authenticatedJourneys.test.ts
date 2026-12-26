@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest, type TestConvexForDataModel } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import { randomBytes } from 'node:crypto';
 import type { FunctionArgs } from 'convex/server';
 import schema from './schema';
@@ -157,8 +158,7 @@ afterEach(() => {
 
 async function setupSandbox(opts: { approveMixed?: boolean } = {}) {
   const t = convexTest(schema, modules);
-  const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
 
   await t.mutation(internal.sysConfig.seed, {});
   const serviceId = await admin.mutation(api.sysConfig.propose, {
@@ -787,14 +787,9 @@ describe('authenticated checkout and staff review journeys (sandbox mode)', () =
 
   it('completes staff order review, split supplier fulfillment, tracking rollup, and paid-exception visibility', async () => {
     const s = await setupSandbox({ approveMixed: true });
-    const { opsId, financeId, customerId } = await s.t.run(async (ctx) => {
-      const opsId = await ctx.db.insert('users', { email: OPS_STAFF });
-      const financeId = await ctx.db.insert('users', { email: FINANCE_STAFF });
-      const customerId = await ctx.db.insert('users', { email: 'customer@example.com' });
-      return { opsId, financeId, customerId };
-    });
-    const ops = s.t.withIdentity({ subject: `${opsId}|s`, email: OPS_STAFF });
-    const finance = s.t.withIdentity({ subject: `${financeId}|s`, email: FINANCE_STAFF });
+    const ops = await verifiedStaff(s.t, OPS_STAFF);
+    const finance = await verifiedStaff(s.t, FINANCE_STAFF);
+    const customerId = await s.t.run(ctx => ctx.db.insert('users', { email: 'customer@example.com' }));
     const customer = s.t.withIdentity({ subject: `${customerId}|s`, email: 'customer@example.com' });
 
     // Create a paid mixed order for customer.

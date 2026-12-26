@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
@@ -16,8 +17,8 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'setInterva
 afterEach(() => { vi.useRealTimers(); delete process.env.CJ_ADMIN_EMAILS; });
 async function setup(count = 1) {
   const t = convexTest(schema, modules);
-  const user = await t.run(ctx => ctx.db.insert('users', { email: ADMIN }));
-  const admin = t.withIdentity({ subject: `${user}|s`, email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
+  const user = admin.userId;
   await t.mutation(internal.sysConfig.seed, {});
   const { records } = await admin.query(api.sysConfig.list, { status: 'proposed' });
   for (const key of ['tier-policy', 'commission-schedule']) {

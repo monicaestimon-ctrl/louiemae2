@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import { api, internal } from './_generated/api';
 import schema from './schema';
 import { ensureSupplier } from './catCore';
@@ -40,8 +41,7 @@ afterEach(() => {
 async function fixture(entries: typeof original) {
   const t = convexTest(schema, modules);
   await t.mutation(internal.sysConfig.seed, {});
-  const { userId, buyerId, targets } = await t.run(async ctx => {
-    const userId = await ctx.db.insert('users', { email });
+  const { buyerId, targets } = await t.run(async ctx => {
     const buyerId = await ctx.db.insert('users', { email: 'buyer@example.com' });
     await ctx.db.insert('holmProfiles', { userId: buyerId, displayName: 'Fixture', tradeStatus: 'approved', createdAt: now, updatedAt: now });
     for (const config of await ctx.db.query('sysConfig').collect()) {
@@ -120,10 +120,10 @@ async function fixture(entries: typeof original) {
     }
     if (rows.length) await ctx.db.insert('ashcroftInventoryFeeds', { source: 'fixture', sha256: 'a'.repeat(64), observedAt: now - hour,
       validUntil: now + 71 * hour, importedAt: now, rows });
-    return { userId, buyerId, targets };
+    return { buyerId, targets };
   });
   baseline.products = entries.map((entry, i) => ({ ...entry, ...targets[i].args }));
-  return { t, owner: t.withIdentity({ subject: userId + '|s', email }), buyer: t.withIdentity({ subject: buyerId + '|s' }), targets };
+  return { t, owner: await verifiedStaff(t, email), buyer: t.withIdentity({ subject: buyerId + '|s' }), targets };
 }
 
 const reason = 'Synthetic rollout test only';

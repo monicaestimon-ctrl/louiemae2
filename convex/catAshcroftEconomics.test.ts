@@ -6,6 +6,7 @@ import { approvedAshcroftOffer } from './catAshcroftOffer';
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api } from './_generated/api';
 import { blankCommerceDraft } from '../lib/commerce';
@@ -42,7 +43,7 @@ async function setup() {
     await ctx.db.patch(cv._id, { currentCostRevisionId: costId, marginPolicyKey: 'ashcroft-fixture', referralEligible: true });
     return { variantId: cv._id, costId, listingId, metaId, assumptionId };
   });
-  const admin = t.withIdentity({ subject: 'owner', email: 'owner@example.com' });
+  const admin = await verifiedStaff(t, 'owner@example.com');
   const compute = (reserveRetailCommission = true) => t.run(async ctx => computeScenarios(ctx, (await ctx.db.get(ids.variantId))!, { now: NOW, reserveRetailCommission }));
   const qualify = (channel: 'retail' | 'trade') => t.run(async ctx => qualifyApprovedPrice(ctx, (await ctx.db.get(ids.variantId))!, channel, NOW));
   return { t, admin, ...ids, compute, qualify };

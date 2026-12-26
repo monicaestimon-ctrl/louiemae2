@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api } from './_generated/api';
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
@@ -14,11 +15,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 async function fixture() {
   const t = convexTest(schema, modules);
-  const [owner, ops] = await t.run(async ctx => Promise.all([
-    ctx.db.insert('users', { email: 'owner@example.com' }), ctx.db.insert('users', { email: 'ops@example.com' }),
-  ]));
-  return { t, owner: t.withIdentity({ subject: `${owner}|s`, email: 'owner@example.com' }),
-    ops: t.withIdentity({ subject: `${ops}|s`, email: 'ops@example.com' }) };
+  const owner = await verifiedStaff(t, 'owner@example.com');
+  const ops = await verifiedStaff(t, 'ops@example.com');
+  return { t, owner, ops };
 }
 
 it('normalizes evidence and scope and retires the previous version regardless of SKU order', async () => {

@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import { sendRecorded } from './sysNotifySender';
@@ -46,8 +47,7 @@ async function setup(legacy = false) {
       ...(legacy ? {} : { deliveryVersion: 2, generation: 0 }),
     })
   );
-  const uid = await t.run((ctx) => ctx.db.insert('users', { email: 'owner@example.com' }));
-  return { t, id, admin: t.withIdentity({ subject: `${uid}|s`, email: 'owner@example.com' }) };
+  return { t, id, admin: await verifiedStaff(t, 'owner@example.com') };
 }
 describe('transactional outbox recovery', () => {
   it('retries identical payloads and records only actual provider acceptance', async () => {

@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import { productRate, schedule, snapshotForIntent } from './prgAttribution';
@@ -27,8 +28,7 @@ afterEach(() => {
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
   await t.mutation(internal.sysConfig.seed, {});
   const creatorTerms = await admin.mutation(api.prgMemberships.publishTerms, { program: 'creator', title: 'Creator Program terms', bodyHash: 'c1' });
   const referralTerms = await admin.mutation(api.prgMemberships.publishTerms, { program: 'referral', title: 'Retail referral terms', bodyHash: 'r1' });

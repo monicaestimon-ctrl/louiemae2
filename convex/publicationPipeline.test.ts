@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import type { PaginationResult } from 'convex/server';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';
@@ -14,8 +15,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 async function fixture(count: number) {
   const t = convexTest(schema, modules);
-  const userId = await t.run(async ctx => {
-    const user = await ctx.db.insert('users', { email: 'owner@example.com' });
+  await t.run(async ctx => {
     for (let i = 0; i < count; i++) {
       const productId = await ctx.db.insert('commerceProducts', {
         provider: 'zuo', sourceKey: `zuo:${i}`, draft: blankCommerceDraft(), revision: 1, updatedAt: 1,
@@ -26,9 +26,8 @@ async function fixture(count: number) {
         stage: 'imported_draft', createdAt: 1, updatedAt: 1,
       });
     }
-    return user;
   });
-  return { t, admin: t.withIdentity({ subject: `${userId}|s`, email: 'owner@example.com' }) };
+  return { t, admin: await verifiedStaff(t, 'owner@example.com') };
 }
 
 it('counts all 803 drafts through bounded pages and marks the legacy count incomplete', async () => {

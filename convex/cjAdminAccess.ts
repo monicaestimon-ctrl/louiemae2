@@ -1,8 +1,7 @@
+import { getAuthSessionId, getAuthUserId } from '@convex-dev/auth/server';
 import { deliveryStaffRoles } from '../lib/delivery/staffRoles';
 import { CommerceError } from '../lib/errors';
 import { query, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
-import { auth } from "./auth";
 
 type AdminCtx = Pick<MutationCtx | QueryCtx, "auth" | "db">;
 
@@ -16,21 +15,21 @@ const getAdminEmailAllowlist = () =>
     parseAdminEmails(process.env.CJ_ADMIN_EMAILS || process.env.ADMIN_EMAILS);
 
 export const requireCjAdminIdentity = async (ctx: AdminCtx, purpose?: 'delivery'): Promise<{ email: string }> => {
-    const userId = await auth.getUserId(ctx).catch(() => null);
-    const identity = await ctx.auth.getUserIdentity().catch(() => null);
-    if (!userId) {
+    const [userId, sessionId, identity] = await Promise.all([
+        getAuthUserId(ctx), getAuthSessionId(ctx), ctx.auth.getUserIdentity(),
+    ]);
+    if (!userId || !sessionId || !identity) {
         throw new Error("You must be logged in to manage CJ fulfillment.");
     }
 
-    // Convex Password sessions do not consistently expose email on the JWT
-    // identity. The canonical auth user record does, so use it as the fallback.
-    const user = await ctx.db.get(userId as Id<"users">);
-    const identityEmail = typeof identity?.email === "string" ? identity.email : "";
-    const userEmail = typeof user?.email === "string" ? user.email : "";
-    const email = (identityEmail || userEmail).trim().toLowerCase();
-
-    if (!email) {
-        throw new Error("Your account is missing an email address required for CJ admin access.");
+    // Only the canonical account proves ownership. A JWT may omit its email,
+    // but it cannot select a different staff account.
+    const user = await ctx.db.get(userId);
+    const email = user?.email?.trim().toLowerCase();
+    const verifiedAt = user?.emailVerificationTime;
+    if (!email || verifiedAt === undefined || !Number.isFinite(verifiedAt) || verifiedAt <= 0 ||
+        (identity.email !== undefined && identity.email.trim().toLowerCase() !== email)) {
+        throw new Error("You do not have permission to manage CJ fulfillment.");
     }
 
     const adminEmails = getAdminEmailAllowlist();
@@ -38,6 +37,13 @@ export const requireCjAdminIdentity = async (ctx: AdminCtx, purpose?: 'delivery'
         throw new Error("CJ admin access is not configured. Set CJ_ADMIN_EMAILS in Convex environment variables.");
     }
     if (!adminEmails.has(email)) {
+        throw new Error("You do not have permission to manage CJ fulfillment.");
+    }
+
+    // Google linking can verify an existing user while deleting their password
+    // sessions. An already-issued token for a deleted session must stay denied.
+    const session = await ctx.db.get(sessionId);
+    if (session?.userId !== userId || !(session.expirationTime > Date.now())) {
         throw new Error("You do not have permission to manage CJ fulfillment.");
     }
 
