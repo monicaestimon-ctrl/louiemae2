@@ -16,6 +16,7 @@ import { CommerceError } from '../lib/errors';
 import { formatUsd } from '../lib/money';
 import { reconcileAwardsForOrder } from './businessCreditAwards';
 import { ownsOrder } from './ordAccess';
+import { approvedTradeBuyer } from './holmAccess';
 import { digest } from './dlvSecurity';
 
 const ROUTE: Record<string, Doc<'ordSupplierOrders'>['route']> = { zuo: 'manual_dealer_zuo', ashcroft: 'manual_dealer_ashcroft' };
@@ -162,6 +163,26 @@ async function child(ctx: QueryCtx, id: Id<'ordSupplierOrders'>) {
   return c;
 }
 
+const tradeHold = 'Trade approval withdrawn. Reconcile this paid order before supplier release.';
+
+/** Freeze only untouched supplier orders. Already placed POs still need tracking and support. */
+export async function holdTradeSupplierOrders(ctx: MutationCtx, userId: Id<'users'>) {
+  const orders = await ctx.db.query('ordOrders').withIndex('by_buyer', q => q.eq('buyerUserId', userId)).collect();
+  for (const order of orders) {
+    if (order.channel !== 'trade' || ['delivered', 'cancelled'].includes(order.status)) continue;
+    const children = await ctx.db.query('ordSupplierOrders').withIndex('by_order', q => q.eq('orderId', order._id)).collect();
+    for (const c of children) {
+      if (c.status !== 'queued' || c.submission.mode !== 'none') continue;
+      const at = Date.now();
+      await ctx.db.patch(c._id, {
+        status: 'exception', updatedAt: at,
+        exceptions: [...c.exceptions, { at, kind: 'trade_approval', note: tradeHold }],
+      });
+      await openReview(ctx, 'trade_fulfillment', 'ordSupplierOrders', c._id, tradeHold);
+    }
+  }
+}
+
 /** The manual dealer-order queue for a route: what to order, for whom, and its state. */
 export const dealerQueue = query({
   args: { route: v.union(v.literal('manual_dealer_zuo'), v.literal('manual_dealer_ashcroft')), status: v.optional(v.string()) },
@@ -175,6 +196,7 @@ export const dealerQueue = query({
     return Promise.all(
       rows.map(async (c) => {
         const order = await ctx.db.get(c.orderId);
+        const blocked = c.status === 'queued' && order?.channel === 'trade' && !(await approvedTradeBuyer(ctx, order.buyerUserId));
         const allocs = await ctx.db.query('ordAllocations').withIndex('by_supplier_order', (q) => q.eq('supplierOrderId', c._id)).collect();
         const items = await Promise.all(
           allocs.map(async (al) => {
@@ -183,7 +205,7 @@ export const dealerQueue = query({
             return { allocationId: al._id, name: line?.name ?? '', supplierSku: line?.supplierSku ?? variant?.supplierSku ?? '', packs: al.packs, pieces: al.pieces, status: al.status };
           })
         );
-        return { ...c, orderNumber: order?.number, shippingAddress: order?.shippingAddress, paidAt: order?.paidAt, items };
+        return { ...c, status: blocked ? 'exception' as const : c.status, orderNumber: order?.number, shippingAddress: order?.shippingAddress, paidAt: order?.paidAt, items };
       })
     );
   },
@@ -198,6 +220,9 @@ export const markSubmitted = mutation({
     if (c.submission.mode === 'edi') throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', 'Submitted by EDI; reconcile before any manual order');
     if (!Number.isSafeInteger(a.acceptedCostMinor) || a.acceptedCostMinor < 0 || a.supplierPo.length > 200) throw new CommerceError('INVALID_INPUT', 'Use a valid supplier PO and nonnegative whole-cent cost');
     if (c.submission.mode === 'manual' && c.supplierPo === a.supplierPo.trim() && c.acceptedCostMinor === a.acceptedCostMinor) return;
+    const order = await ctx.db.get(c.orderId);
+    if (!order || (order.channel === 'trade' && !(await approvedTradeBuyer(ctx, order.buyerUserId))))
+      throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', tradeHold);
     if (c.status !== 'queued') throw new CommerceError('INVALID_INPUT', `Already ${c.status}`);
     if (!a.supplierPo.trim()) throw new CommerceError('INVALID_INPUT', 'Record the supplier PO');
     await ctx.db.patch(c._id, { status: 'submitted', supplierPo: a.supplierPo.trim(), acceptedCostMinor: a.acceptedCostMinor, submission: { mode: 'manual', handoffAt: Date.now(), by: admin.email }, updatedAt: Date.now() });

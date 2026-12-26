@@ -147,6 +147,7 @@ export const commerceTables = {
   })
     .index('by_token', ['token'])
     .index('by_email', ['email'])
+    .index('by_trade_buyer', ['tradeBuyerId'])
     .index('by_invoice', ['stripeInvoiceId']),
   commerceFulfillments: defineTable({
     projectId: v.id('commerceProjects'),

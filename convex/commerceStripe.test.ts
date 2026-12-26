@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const stripe = vi.hoisted(() => ({
+  checkout: { sessions: { retrieve: vi.fn(), expire: vi.fn() } },
   invoices: {
     retrieve: vi.fn(),
     create: vi.fn(),
     listLineItems: vi.fn(),
     finalizeInvoice: vi.fn(),
     sendInvoice: vi.fn(),
+    voidInvoice: vi.fn(),
+    del: vi.fn(),
   },
   customers: { create: vi.fn() },
   invoiceItems: { create: vi.fn() },
@@ -17,7 +20,7 @@ vi.mock('stripe', () => ({
     return stripe;
   },
 }));
-import { reconcilePayment, sendInvoice } from './commerceStripe';
+import { expireTradeSession, reconcilePayment, retireTradeInvoice, sendInvoice } from './commerceStripe';
 const handler = (reconcilePayment as unknown as { _handler: (ctx: any, args: any) => Promise<any> })
   ._handler;
 const invoice = {
@@ -49,6 +52,7 @@ const ctx = () => ({
   runMutation: vi.fn(async () => {}),
 });
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.stubEnv('COMMERCE_INVOICES_ENABLED', 'true');
   vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_fixture');
   stripe.invoices.retrieve.mockResolvedValue(invoice);
@@ -57,6 +61,63 @@ beforeEach(() => {
     data: [{ amount_paid: 10000, payment: { payment_intent: 'pi_test' } }],
   });
   stripe.paymentIntents.retrieve.mockResolvedValue(intent);
+});
+describe('Trade approval withdrawal', () => {
+  const args = { id: 'project', revision: 2, invoiceId: 'in_test' };
+  const retire = (retireTradeInvoice as unknown as { _handler: typeof handler })._handler;
+  const held = () => ({
+    runQuery: vi.fn(async () => ({
+      channel: 'house', status: 'payment_review', revision: 2, stripeInvoiceId: args.invoiceId,
+    })),
+    runAction: vi.fn(),
+  });
+  it('voids an unpaid open invoice even when invoice sending is disabled', async () => {
+    vi.stubEnv('COMMERCE_INVOICES_ENABLED', 'false');
+    stripe.invoices.retrieve.mockResolvedValue({ ...invoice, status: 'open', amount_paid: 0 });
+    await retire(held(), args);
+    expect(stripe.invoices.voidInvoice).toHaveBeenCalledWith('in_test', {}, { idempotencyKey: 'void:in_test' });
+    expect(stripe.invoices.del).not.toHaveBeenCalled();
+  });
+  it('removes drafts and reconciles races without voiding a paid invoice', async () => {
+    const c = held();
+    stripe.invoices.retrieve.mockResolvedValueOnce({ ...invoice, status: 'draft', amount_paid: 0 });
+    await retire(c, args);
+    expect(stripe.invoices.del).toHaveBeenCalledWith('in_test');
+    await retire(c, args);
+    expect(c.runAction).toHaveBeenCalledWith(expect.anything(), { invoiceId: 'in_test' });
+    expect(stripe.invoices.voidInvoice).not.toHaveBeenCalled();
+  });
+  it('leaves partial payments and mismatched Stripe revisions for staff reconciliation', async () => {
+    stripe.invoices.retrieve.mockResolvedValueOnce({ ...invoice, status: 'open', amount_paid: 1 });
+    await expect(retire(held(), args)).rejects.toThrow('partial payment');
+    stripe.invoices.retrieve.mockResolvedValueOnce({ ...invoice, status: 'open', amount_paid: 0, metadata: { ...invoice.metadata, quoteRevision: '3' } });
+    await expect(retire(held(), args)).rejects.toThrow('identity');
+    expect(stripe.invoices.voidInvoice).not.toHaveBeenCalled();
+    expect(stripe.invoices.del).not.toHaveBeenCalled();
+  });
+  it('expires open sessions and escalates concurrent completion', async () => {
+    const expire = (expireTradeSession as unknown as { _handler: typeof handler })._handler;
+    const c = ctx();
+    stripe.checkout.sessions.retrieve.mockResolvedValue({ status: 'open' });
+    stripe.checkout.sessions.expire.mockResolvedValueOnce({ status: 'expired' });
+    await expire(c, { sessionId: 'cs_open' });
+    expect(stripe.checkout.sessions.expire).toHaveBeenCalledWith('cs_open');
+    expect(c.runMutation).not.toHaveBeenCalled();
+    stripe.checkout.sessions.expire.mockRejectedValueOnce(new Error('Already completed'));
+    await expire(c, { sessionId: 'cs_race' });
+    expect(c.runMutation).toHaveBeenCalledWith(expect.anything(), { sessionId: 'cs_race' });
+  });
+  it('does not send or return a hosted link if approval changes during invoice setup', async () => {
+    const c = {
+      runQuery: vi.fn(),
+      runMutation: vi.fn().mockResolvedValueOnce({ _id: 'project', revision: 2, stripeInvoiceId: 'in_test' })
+        .mockResolvedValue(false),
+    };
+    stripe.invoices.retrieve.mockResolvedValue({ ...invoice, status: 'open', amount_paid: 0 });
+    const send = (sendInvoice as unknown as { _handler: typeof handler })._handler;
+    await expect(send(c, args)).rejects.toThrow('not confirmed');
+    expect(stripe.invoices.sendInvoice).not.toHaveBeenCalled();
+  });
 });
 describe('Stripe online payment verification', () => {
   it('continues reconciling existing payments when sending new invoices is disabled', async () => { vi.stubEnv('COMMERCE_INVOICES_ENABLED', 'false'); const c = ctx(); await handler(c, { invoiceId: 'in_test' }); expect(c.runMutation).toHaveBeenCalledOnce(); });

@@ -8,7 +8,7 @@ import type { MutationCtx, QueryCtx } from './_generated/server';
 import type { Doc } from './_generated/dataModel';
 import { addressArg, lineArg } from './dlvEstimates';
 import { capability, digest } from './dlvSecurity';
-import { viewer, isVerified } from './holmAccess';
+import { approvedTradeBuyer, viewer, isVerified } from './holmAccess';
 import { requireDeliveryRole } from './dlvAccess';
 import { CommerceError } from '../lib/errors';
 import { audit, openReview } from './sysCore';
@@ -21,6 +21,11 @@ import { closedRequestStates, requestState } from './dlvQuoteLifecycle';
 
 async function owns(ctx: MutationCtx | QueryCtx, r: Doc<'dlvQuoteRequests'>, token?: string) {
   const me = await viewer(ctx);
+  if (r.channel === 'trade') {
+    if (!r.userId || r.userId !== me?.userId) throw new CommerceError('FORBIDDEN');
+    if (!(await approvedTradeBuyer(ctx, r.userId))) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
+    return;
+  }
   if (
     r.userId
       ? me?.userId !== r.userId
@@ -352,6 +357,8 @@ export const recoverQuote = mutation({
       (r.userId && r.userId !== me.userId)
     )
       throw new CommerceError('FORBIDDEN');
+    // A verified email cannot establish ownership of a historical unbound trade request.
+    if (r.channel === 'trade') await owns(ctx, r);
     await ctx.db.patch(r._id, {
       userId: me.userId,
       guestCapabilityHash: undefined,
@@ -461,8 +468,6 @@ export const prepareCheckout = indexedMutation({
       const r = await ctx.db.get(a.id);
       if (!r) throw new CommerceError('FORBIDDEN');
       await owns(ctx, r, a.guestCapability);
-      if (r.channel === 'trade' && !isVerified((await viewer(ctx))?.profile ?? null))
-        throw new CommerceError('TRADE_APPROVAL_REQUIRED');
       const q = r.quoteVersionId ? await ctx.db.get(r.quoteVersionId) : null;
       if (r.status !== 'accepted' || q?.status !== 'accepted' || q.projectId !== r.projectId)
         throw new CommerceError('QUOTE_EXPIRED');

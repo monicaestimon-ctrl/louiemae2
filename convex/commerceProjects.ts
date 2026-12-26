@@ -13,6 +13,8 @@ import { listingReady } from './commerceReadiness';
 
 import { approvedTradeBuyer, isVerified, viewer } from './holmAccess';
 import { CommerceError } from '../lib/errors';
+import { openReview } from './sysCore';
+import { holdTradeSupplierOrders } from './ordFulfillment';
 
 async function canInvoice(ctx: MutationCtx, project: Doc<'commerceProjects'>) {
   if (project.channel !== 'house') return true;
@@ -21,7 +23,84 @@ async function canInvoice(ctx: MutationCtx, project: Doc<'commerceProjects'>) {
   // House can also receive explicitly retail-priced requests. Older commercial
   // projects without an authenticated buyer must be resubmitted.
   if (request?.priceMode === 'retail') return true;
+  if (request?.userId && project.tradeBuyerId && request.userId !== project.tradeBuyerId) return false;
   return approvedTradeBuyer(ctx, request?.userId ?? project.tradeBuyerId);
+}
+
+const invoiceHold = 'House invoice on hold. Reconcile Stripe and review the original commitment before any further payment or fulfillment.';
+
+// Keep the invoice identity, original acceptance and revision for reconciliation, including
+// a late payment webhook. Never reset an accepted project to an editable draft automatically.
+async function holdInvoice(ctx: MutationCtx, p: Doc<'commerceProjects'>, invoiceId = p.stripeInvoiceId) {
+  if (p.paidAt !== undefined || p.status === 'paid') return;
+  if (p.status === 'payment_review' && !p.invoiceUrl && p.stripeInvoiceId === invoiceId) return;
+  await ctx.db.patch(p._id, {
+    status: 'payment_review', stripeInvoiceId: invoiceId, invoiceUrl: undefined,
+    invoiceError: invoiceHold, updatedAt: Date.now(),
+  });
+  await openReview(ctx, 'trade_invoice', 'commerceProjects', p._id, invoiceHold);
+  if (invoiceId) await ctx.scheduler.runAfter(0, internal.commerceStripe.retireTradeInvoice, {
+    id: p._id, revision: p.revision, invoiceId,
+  });
+}
+
+/** Called in the same transaction as the loss of approval, even for a pending reapplication. */
+export async function retireTradeInvoices(ctx: MutationCtx, userId: Id<'users'>) {
+  const direct = await ctx.db.query('commerceProjects')
+    .withIndex('by_trade_buyer', q => q.eq('tradeBuyerId', userId)).collect();
+  const projects = new Map(direct.map(p => [p._id, p]));
+  // Older House projects identify the buyer only through the original request.
+  const requests = await ctx.db.query('holmQuoteRequests')
+    .withIndex('by_user', q => q.eq('userId', userId)).collect();
+  const linked = new Map(requests.map(r => [r.commerceProjectId, r]));
+  for (const r of requests) {
+    if (r.priceMode !== 'trade' || projects.has(r.commerceProjectId)) continue;
+    const p = await ctx.db.get(r.commerceProjectId);
+    if (p) projects.set(p._id, p);
+  }
+  for (const p of projects.values()) {
+    if (p.channel !== 'house') continue;
+    const request = linked.get(p._id) ?? await ctx.db.query('holmQuoteRequests')
+      .withIndex('by_project', q => q.eq('commerceProjectId', p._id)).unique();
+    if (request?.priceMode === 'retail') continue;
+    if (p.paidAt !== undefined || p.status === 'paid') {
+      const groups = await ctx.db.query('commerceFulfillments')
+        .withIndex('by_project', q => q.eq('projectId', p._id)).collect();
+      for (const g of groups) {
+        if (!['queued', 'needs_dealer_order', 'owner_managed', 'needs_attention'].includes(g.status)) continue;
+        const note = 'Trade approval withdrawn. Reconcile this paid order before supplier release.';
+        await ctx.db.patch(g._id, { status: 'hold', note: [note, g.note].filter(Boolean).join(' '), updatedAt: Date.now() });
+        await openReview(ctx, 'trade_fulfillment', 'commerceFulfillments', g._id, note);
+      }
+    } else if (p.stripeInvoiceId || p.invoiceAttemptAt || ['accepted', 'invoicing', 'invoiced'].includes(p.status)) {
+      await holdInvoice(ctx, p);
+    }
+  }
+  await holdTradeSupplierOrders(ctx, userId);
+}
+
+export const reviewTradeSession = internalMutation({
+  args: { sessionId: v.string() },
+  handler: async (ctx, { sessionId }) => {
+    const intent = await ctx.db.query('ordCheckoutIntents')
+      .withIndex('by_session', q => q.eq('stripeSessionId', sessionId)).unique();
+    if (intent?.channel === 'trade' && intent.status !== 'paid')
+      await openReview(ctx, 'trade_checkout', 'ordCheckoutIntents', intent._id,
+        'Stripe session expiry was not confirmed after approval withdrawal. Verify payment before fulfillment.');
+  },
+});
+
+const migratedOffer = () => new CommerceError('PRICE_CHANGED', 'Use the current delivery and checkout flow for this approved offer.');
+
+async function hasMigratedOffer(ctx: MutationCtx, p: Doc<'commerceProjects'>) {
+  if (p.channel !== 'house') return false;
+  for (const line of p.lines) {
+    if (line.provider !== 'ashcroft') continue;
+    const listing = await ctx.db.query('commerceListings')
+      .withIndex('by_product_channel', q => q.eq('productId', line.productId).eq('channel', 'house')).unique();
+    if (listing?.pricingMode === 'approved_v2') return true;
+  }
+  return false;
 }
 
 const selection = v.object({
@@ -57,6 +136,8 @@ async function resolveLines(
         .unique();
       const variant = listing?.snapshot.variants.find((v) => v.id === s.variantId);
       const route = listing?.fulfillment?.find((v) => v.id === s.variantId);
+      if (destination === 'house' && product?.provider === 'ashcroft' && listing?.pricingMode === 'approved_v2')
+        throw migratedOffer();
       if (!product || !listing?.published || !variant || !route)
         throw new Error('An item is unavailable. Refresh the selection.');
       if (!(await listingReady(ctx, product, listing)))
@@ -239,6 +320,7 @@ export const save = mutation({
       throw new Error(
         'Quote changed or has an invoice. Reload or void the unpaid invoice before editing.'
       );
+    if (!(await canInvoice(ctx, p))) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
     const lines = await resolveLines(ctx, args.items, p.channel, true);
     totalLines(lines, args.delivery, args.tax);
     if (args.notes.length > 3000 || JSON.stringify(args.address).length > 2000)
@@ -288,6 +370,7 @@ export const accept = mutation({
     )
       throw new Error('Save the current quote before recording acceptance.');
     if (!(await canInvoice(ctx, p))) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
+    if (await hasMigratedOffer(ctx, p)) throw migratedOffer();
     if (
       args.acceptance.trim().length < 8 ||
       args.readiness.trim().length < 8 ||
@@ -347,6 +430,7 @@ export const claimInvoice = internalMutation({
     )
       throw new Error('Record acceptance before invoicing.');
     if (!(await canInvoice(ctx, p))) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
+    if (await hasMigratedOffer(ctx, p)) throw migratedOffer();
     await ctx.db.patch(p._id, {
       invoiceAttemptAt: p.invoiceAttemptAt || Date.now(),
       status: p.stripeInvoiceId ? p.status : 'invoicing',
@@ -368,7 +452,11 @@ export const invoiceState = internalMutation({
     const p = await ctx.db.get(a.id);
     if (!p || p.revision !== a.revision || (p.stripeInvoiceId && p.stripeInvoiceId !== a.invoiceId))
       throw new Error('Invoice revision mismatch.');
-    if (p.paidAt) return;
+    if (p.paidAt !== undefined || p.status === 'paid') return false;
+    if (p.status === 'payment_review' || !(await canInvoice(ctx, p)) || await hasMigratedOffer(ctx, p)) {
+      await holdInvoice(ctx, p, a.invoiceId);
+      return false;
+    }
     await ctx.db.patch(p._id, {
       stripeInvoiceId: a.invoiceId,
       invoiceUrl: a.url,
@@ -376,6 +464,7 @@ export const invoiceState = internalMutation({
       status: a.sent ? 'invoiced' : 'invoicing',
       updatedAt: Date.now(),
     });
+    return true;
   },
 });
 export const voided = internalMutation({
@@ -433,14 +522,16 @@ export const paid = internalMutation({
       !args.paymentIntentIds.length
     )
       throw new Error('Payment does not match the active approved invoice.');
-    if (p.paidAt) return;
+    if (p.paidAt !== undefined || p.status === 'paid') return;
     for (const paymentIntentId of args.paymentIntentIds)
       await ctx.db.insert('commercePaymentLinks', { paymentIntentId, projectId: p._id });
-    if (!(await canInvoice(ctx, p))) {
+    if (p.status === 'payment_review' || !(await canInvoice(ctx, p)) || await hasMigratedOffer(ctx, p)) {
+      const note = 'Payment received on a House invoice requiring review. Reconcile approval and pricing before fulfillment.';
       await ctx.db.patch(p._id, {
         status: 'payment_review', paidAt: Date.now(), paymentIntentIds: args.paymentIntentIds,
-        invoiceError: 'Trade approval missing at payment. Review before fulfillment.', updatedAt: Date.now(),
+        invoiceError: note, updatedAt: Date.now(),
       });
+      await openReview(ctx, 'trade_payment', 'commerceProjects', p._id, note);
       return;
     }
     await ctx.db.patch(p._id, {
@@ -522,7 +613,10 @@ export const manualProgress = mutation({
     const g = await ctx.db.get(args.id);
     if (!g || g.provider === 'cj') throw new Error('Use CJ exception handling for this group.');
     const project = await ctx.db.get(g.projectId);
-    if (project?.status === 'payment_review' && args.status !== 'hold')
+    if (!project) throw new Error('Project missing.');
+    if (args.status !== 'hold' && !['ordered', 'shipped', 'delivered'].includes(g.status) && !(await canInvoice(ctx, project)))
+      throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', 'Review trade approval before supplier release.');
+    if (project.status === 'payment_review' && args.status !== 'hold')
       throw new Error('Payment reversal requires reconciliation before further fulfillment.');
     if (args.status !== 'hold' && !args.reference.trim())
       throw new Error('Record the supplier/order reference.');

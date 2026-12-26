@@ -14,6 +14,7 @@ import { addressArg } from './dlvEstimates';
 import { assertSellable } from './catCore';
 import { checkPackQuantity } from '../lib/catUnits';
 import { assertRequestRevisable } from './dlvQuoteLifecycle';
+import { approvedTradeBuyer } from './holmAccess';
 
 const quoteLine = v.object({
   productId: v.id('commerceProducts'),
@@ -250,6 +251,11 @@ export const accept = mutation({
       throw new CommerceError('QUOTE_EXPIRED');
     const project = await ctx.db.get(q.projectId);
     if (!project) throw new CommerceError('INVALID_INPUT');
+    if (request?.channel === 'trade' || project.channel === 'house') {
+      const buyerId = request ? request.userId : project.tradeBuyerId;
+      if ((project.tradeBuyerId && project.tradeBuyerId !== buyerId) || !(await approvedTradeBuyer(ctx, buyerId)))
+        throw new CommerceError('TRADE_APPROVAL_REQUIRED');
+    }
     const checks = await checkQuoteLines(ctx, q.lines, project.channel);
     if (!checks.map || !checks.margin || !checks.policy)
       throw new CommerceError('COST_REVIEW_REQUIRED');
