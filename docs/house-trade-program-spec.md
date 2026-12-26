@@ -6,7 +6,7 @@
 
 Keep Louie Mae as the consumer store and House of Louie Mae at `/trade` as the professional storefront. Both use the same product identities and inventory. Anyone can explore House. A signed-in buyer with a currently approved business account can buy through House.
 
-**Recommended pricing policy, pending owner decision.** Show the same public retail price on both sites when the identical option and selling unit are available. Reveal the exact trade price, savings and project terms only after approval. A designer can send a client a product link without disclosing their buying cost. A prospective applicant can still set a budget. If there is no public retail offer, show “Trade pricing available with approval.” Never invent a retail comparison.
+**Storefront pricing policy.** Show the same public retail price on both sites when the identical option and selling unit are available. Reveal the exact trade price, savings and project terms only after approval. A designer can send a client a product link without disclosing their buying cost. A prospective applicant can still set a budget. If there is no public retail offer, show “Trade pricing available with approval.” Never invent a retail comparison.
 
 | Visitor | Product page | Next action |
 | --- | --- | --- |

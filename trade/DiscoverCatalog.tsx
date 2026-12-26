@@ -75,6 +75,7 @@ export function DiscoverCatalog(props: Props) {
   const count = materials.length + tones.length + Number(inStock) + Number(maximum !== null);
   function resetFilters() { setMaterials([]); setTones([]); setType('all'); setMaximum(null); setInStock(false); }
   return <main className="wrap">
+    <a className="lnk" href="#planning">Browse additional pieces for project inquiries</a>
     <div className="ph-head"><div><span className="eyebrow">Discover</span><h1>{searching ? <>Results{query.trim() && <> for <em>{query}</em></>}</> : <>Find the piece, <em>then the room.</em></>}</h1></div>
       <form className="search" style={{ maxWidth: 520, margin: 0, flex: '1 1 320px', display: 'flex' }} onSubmit={event => { event.preventDefault(); props.onQuery(query); props.onClearImage(); }}>
         <Search aria-hidden="true" /><input aria-label="Search" maxLength={200} value={query} onChange={event => setDraft({ source: props.query, value: event.target.value })} placeholder="Search by piece, material, color or space" />

@@ -587,16 +587,16 @@ export function Hub({ ctx }: { ctx: HubContext }) {
               ? 'Your trade application is in review'
               : app?.status === 'needs_info'
                 ? 'We need a little more information'
-                : 'Trade pricing for businesses'}
+                : app?.status === 'revoked' ? 'Trade approval withdrawn' : 'Trade pricing for businesses'}
           </h2>
           <p className="mute">
             {app?.status === 'pending'
-              ? `We're checking ${app.businessName}. Most applications are reviewed within one business day, and trade prices appear here as soon as you're approved.`
+              ? `We're checking ${app.businessName}. Trade prices appear here after approval.`
               : app?.status === 'needs_info'
                 ? app.reviewNote || 'Check your email for what we need.'
-                : 'Verified trade accounts see approved prices on eligible pieces, qualifying project savings and client quotes.'}
+                : app?.status === 'revoked' ? 'Contact Monica to discuss your account.' : 'Verified trade accounts see approved prices on eligible pieces, qualifying project savings and client quotes.'}
           </p>
-          {app?.status !== 'pending' && (
+          {app?.status !== 'pending' && app?.status !== 'revoked' && (
             <button className="btn btn-ink" style={{ justifySelf: 'start' }} onClick={() => ctx.go('trade')}>
               Apply for trade
             </button>

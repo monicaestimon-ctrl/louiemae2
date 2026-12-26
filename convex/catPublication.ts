@@ -370,8 +370,13 @@ async function snapshotFor(ctx: MutationCtx, product: Doc<'commerceProducts'>, m
  */
 export const publish = mutation({
   args: { productIds: v.array(v.id('commerceProducts')), channels: v.array(v.union(v.literal('retail'), v.literal('house'))) },
-  handler: async (ctx, a) => {
-    const admin = await requireCjAdminIdentity(ctx);
+  handler: async (ctx, args) => publishReviewed(ctx, args, await requireCjAdminIdentity(ctx)),
+});
+
+/** Use a trigger-wrapped mutation context so publication and indexing commit together. */
+export async function publishReviewed(ctx: MutationCtx, a: {
+  productIds: Id<'commerceProducts'>[]; channels: ('retail' | 'house')[];
+}, admin: { email: string }) {
     requireFlag('CATALOG_PUBLICATION_V2_ENABLED');
     if (!a.productIds.length || a.productIds.length > 50) throw new CommerceError('INVALID_INPUT', 'Publish between 1 and 50 named products at a time.');
     if (!a.channels.length || new Set(a.channels).size !== a.channels.length) throw new CommerceError('INVALID_INPUT', 'Choose distinct channels.');
@@ -422,8 +427,7 @@ export const publish = mutation({
       results.push({ productId, variants: sellable.length, skipped });
     }
     return results;
-  },
-});
+}
 
 /** Stops new sales on the chosen channels. URLs, orders, tracking and obligations keep working. */
 export const unpublish = mutation({

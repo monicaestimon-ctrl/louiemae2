@@ -1,5 +1,5 @@
 /** This device's copy of the signed-in account's HOLM work, removed when the account signs out. */
-export const ACCOUNT_KEYS = ['tray', 'boards', 'collages', 'inspo', 'sync-deleted', 'sync-seen'];
+export const ACCOUNT_KEYS = ['tray', 'boards', 'collages', 'inspo', 'sync-deleted', 'sync-seen', 'qset', 'mode'];
 
 /**
  * `drain` saves what is waiting and never rejects; it resolves false when the person chose to
@@ -36,6 +36,7 @@ export function signOutOfHolm(signOut: () => Promise<unknown>, after: () => void
     if (stay) return;
     await signOut();
     await open?.stop();
+    try { sessionStorage.removeItem('hol:apply-return'); } catch { /* Optional storage. */ }
     for (const key of ACCOUNT_KEYS) {
       try { localStorage.removeItem('hol:' + key); } catch { /* Optional storage. */ }
     }

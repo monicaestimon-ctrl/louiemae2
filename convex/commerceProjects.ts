@@ -181,6 +181,14 @@ export const record = internalQuery({
   args: { id: v.id('commerceProjects') },
   handler: (ctx, { id }) => ctx.db.get(id),
 });
+export const verifiedReply = internalQuery({
+  args: { userId: v.id('users'), address: v.string() },
+  handler: async (ctx, { userId, address }) => {
+    const user = await ctx.db.get(userId);
+    return typeof user?.emailVerificationTime === 'number' && user.email?.toLowerCase() === address
+      ? address : null;
+  },
+});
 export const emailStatus = internalMutation({
   args: {
     id: v.id('commerceProjects'),

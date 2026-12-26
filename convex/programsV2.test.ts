@@ -60,9 +60,9 @@ describe('one identity, two memberships (S24, ACC01)', () => {
     const r = await enrollCreator(s, u.as);
     expect(r.state).toBe('active');
     // trade application approved through the existing review
-    await u.as.mutation(api.holm.applyTrade, { businessType: 'design', businessName: 'Ava Studio LLC', state: 'CA', ein: '12-3456789', website: 'https://ava.studio', credential: 'ASID 123', taxRequested: false });
+    await u.as.mutation(api.holm.applyTrade, { businessType: 'design', buyingFor: 'clients', businessName: 'Ava Studio LLC', contactName: 'Ava', city: 'Oakland', state: 'California', ein: '12-3456789', website: 'https://ava.studio', credential: 'ASID 123', taxRequested: false });
     const app = (await s.t.run((ctx) => ctx.db.query('holmTradeApplications').first()))!;
-    await s.admin.mutation(api.holm.reviewApplication, { id: app._id, decision: 'approved' });
+    await s.admin.mutation(api.holm.reviewApplication, { id: app._id, decision: 'approved', note: 'Portfolio checked' });
     await u.as.mutation(api.prgMemberships.activateTradeReferrals, { referralTermsId: s.referralTerms });
     const programs = await u.as.query(api.prgMemberships.myPrograms, {});
     expect(programs).toMatchObject({ creator: { state: 'active' }, trade: { state: 'approved', referralActivated: true }, beneficiary: { tier: 'base' } });

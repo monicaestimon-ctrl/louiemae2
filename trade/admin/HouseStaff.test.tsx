@@ -88,15 +88,69 @@ it('preserves application notes across a data outage without submitting them', (
     },
   ];
   const view = render(<HouseStaff ctx={ctx} />);
-  const notes = screen.getByPlaceholderText(/Note to the applicant/i);
+  const notes = screen.getByPlaceholderText(/note to the applicant/i);
   fireEvent.input(notes, { target: { value: 'Verify certificate' } });
   state.status = 'unavailable';
   view.rerender(<HouseStaff ctx={ctx} />);
   expect(screen.getByRole('alert')).toBeTruthy();
   state.status = 'ready';
   view.rerender(<HouseStaff ctx={ctx} />);
-  expect(screen.getByPlaceholderText(/Note to the applicant/i)).toHaveValue('Verify certificate');
+  expect(screen.getByPlaceholderText(/note to the applicant/i)).toHaveValue('Verify certificate');
   expect(state.mutation).not.toHaveBeenCalled();
+});
+
+it('requires a reason to revoke, and reviews the tax certificate as its own decision', async () => {
+  state.status = 'ready';
+  state.mutation.mockResolvedValue(null);
+  const row = {
+    _id: 'application-1',
+    businessName: 'Harbor Inn',
+    submittedAt: 1,
+    businessType: 'hotel',
+    buyingFor: 'employer',
+    status: 'approved',
+    city: 'Galveston',
+    state: 'Texas',
+    website: 'javascript:alert(1)',
+    credential: 'Purchasing manager',
+    email: 'buyer@example.test',
+    emailVerified: false,
+    certificateId: 'certificate-1',
+    certificateUrl: 'https://files.example/certificate',
+    tax: { status: 'in_review', states: [], note: null },
+    superseded: false,
+  };
+  state.rows = [row];
+  const view = render(<HouseStaff ctx={ctx} />);
+  expect(screen.getByText('Hotels, resorts and lodging')).toBeTruthy();
+  expect(screen.getByText('My employer')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'javascript:alert(1)' })).toBeNull();
+  const revoke = screen.getByRole('button', { name: 'Revoke trade access' });
+  expect(revoke).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Reason for this decision'), { target: { value: 'Closed' } });
+  await act(async () => fireEvent.click(revoke));
+  expect(state.mutation).toHaveBeenLastCalledWith({ id: 'application-1', decision: 'revoked', note: 'Closed' });
+
+  const verify = screen.getByRole('button', { name: 'Verify certificate' });
+  expect(verify).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(/Destination states/), { target: { value: 'TX, OK' } });
+  fireEvent.change(screen.getByLabelText('Valid until'), { target: { value: '2027-12-31' } });
+  fireEvent.change(screen.getByLabelText(/What the certificate shows/), { target: { value: 'Permit checked' } });
+  await act(async () => fireEvent.click(verify));
+  expect(state.mutation).toHaveBeenLastCalledWith({
+    id: 'application-1',
+    certificateId: 'certificate-1',
+    decision: 'verified',
+    reason: 'Permit checked',
+    states: ['TX', 'OK'],
+    validUntil: new Date('2027-12-31T23:59:59').getTime(),
+  });
+
+  state.rows = [{ ...row, superseded: true }];
+  view.rerender(<HouseStaff ctx={{ ...ctx }} />);
+  expect(screen.getByText(/has a newer application/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Revoke trade access' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Verify certificate' })).toBeNull();
 });
 
 it('discards an asynchronous cutout if staff switches products before it completes', async () => {

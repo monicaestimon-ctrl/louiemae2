@@ -1,6 +1,21 @@
 import type { HolmProduct } from './catalog';
 import { resolveProjectProduct, type SavedProductIdentity } from './projectIdentity';
 
+/** Divide by current eligibility, retaining the original saved identities, order and rooms. */
+export function checkoutGroups<T extends SavedProductIdentity & { qty: number }>(
+  items: readonly T[], products: ReadonlyMap<number, HolmProduct>
+) {
+  const checkout: T[] = [];
+  const review: T[] = [];
+  for (const item of items) {
+    const product = resolveProjectProduct(item, products);
+    const ready = product?.checkoutMode === 'v2' && product.trade != null && product.trade > 0
+      && !projectLines([item], products).errors.length;
+    (ready ? checkout : review).push(item);
+  }
+  return { checkout, review };
+}
+
 /** Saved numeric IDs must resolve exactly; a missing piece can never become another product. */
 export function projectLines(items: (SavedProductIdentity & { qty: number })[], products: ReadonlyMap<number, HolmProduct>) {
   const lines: { productId: string; variantId: string; packs: number }[] = [];

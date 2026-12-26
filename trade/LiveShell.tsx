@@ -9,6 +9,7 @@ import { usePendingTimeout } from '../contexts/usePendingTimeout';
 import { liveProducts, type LiveItem } from './catalog';
 import { App, setProducts } from './app';
 import { deferredFeature } from './deferredFeature';
+const PlanningLibrary = deferredFeature(() => import('./PlanningLibrary'), 'Project library');
 const PartnerTerms = deferredFeature(() => import('./PartnerTerms').then(m => ({ default: m.PartnerTerms })), 'Partner terms');
 const Turntable = deferredFeature(() => import('./Turntable').then(m => ({ default: m.Turntable })), '3D preview');
 import { CURATED_SOURCES } from './curatedSources';
@@ -23,7 +24,7 @@ function Recovery({ retry, empty = false }: { retry: () => void; empty?: boolean
     <h1 id="holm-recovery-title">House of Louie Mae</h1>
     <p role="status">{empty ? 'No products are available to browse right now. Please contact us for help.' : 'The trade catalog is temporarily unavailable. We cannot verify current account pricing or availability.'}</p>
     <button onClick={retry}>Try again</button>
-    <nav aria-label="Recovery navigation"><a href="#account">My account / sign in</a>{' · '}<a href="#hub">Quotes and trade pass</a>{' · '}<a href="/">Louie Mae retail</a>{' · '}<a href="/#support/contact">Contact support</a></nav>
+    <nav aria-label="Recovery navigation"><a href="#planning">Project library</a>{' · '}<a href="#account">My account / sign in</a>{' · '}<a href="#hub">Quotes and trade pass</a>{' · '}<a href="/">Louie Mae retail</a>{' · '}<a href="/#support/contact">Contact support</a></nav>
   </main>;
 }
 
@@ -102,7 +103,7 @@ function CatalogShell({
 }
 
 const isIndependentEntryRoute = (route: string) =>
-  route === 'account' || route === 'welcome' || route === 'hub' || route === 'trade' || route === 'admin' || route === 'partner-terms';
+  route === 'account' || route === 'welcome' || route === 'hub' || route === 'trade' || route === 'admin' || route === 'planning' || route === 'partner-terms';
 
 /** Resolve account access before starting a viewer-specific catalog subscription. */
 export function LiveShell() {
@@ -158,6 +159,7 @@ function ViewerRoutes({
     </div>}
     {accountReady && me && (route === 'welcome' || route === 'account' || route === 'hub' || route === 'trade') && <AccountEntry me={me} route={route} />}
     {accountReady && me && route === 'admin' && <StaffEntry admin={Boolean(me.admin)} signedIn={me.signedIn} Turntable={Turntable} />}
+    {accountReady && me && route === 'planning' && <PlanningLibrary key={me.signedIn ? me.email : 'guest'} me={me} />}
     {accountReady && route === 'partner-terms' && <TermsEntry />}
   </>;
 }

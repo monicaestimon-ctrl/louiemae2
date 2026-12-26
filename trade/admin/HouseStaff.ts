@@ -8,7 +8,8 @@ import { Modal } from '../../components/Modal';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import type { Id } from '../../convex/_generated/dataModel';
 import { api } from '../../convex/_generated/api';
-import { BUSINESS_TYPES as BTYPES } from '../application';
+import { TradeApplicationsAdmin } from './TradeApplicationsAdmin';
+import { HouseSupportAdmin } from './HouseSupportAdmin';
 import { formatHolmPrice as fmt } from '../formatHolmPrice';
 import { Plus, X } from 'lucide-react';
 import type { StaffContext } from './types';
@@ -34,8 +35,6 @@ type SourcingEdit = {
   note: string;
   options: { title: string; price: string; leadTime: string; note: string }[];
 };
-type ApplicationStatus = NonNullable<FunctionArgs<typeof api.holm.adminApplications>['status']>;
-type ReviewArgs = FunctionArgs<typeof api.holm.reviewApplication>;
 type Asset = FunctionReturnType<typeof api.holmAssets.readiness>[number];
 type Pricing = FunctionReturnType<typeof api.holm.adminPricing>[number];
 type Sourcing = FunctionReturnType<typeof api.holmSourcing.adminList>[number];
@@ -442,6 +441,7 @@ export default function AdminPage({ ctx }: { ctx: StaffContext }) {
     <div className="seg" style=${{ margin: '28px 0 0' }}>
       ${[
         ['apps', 'Trade applications'],
+        ['support', 'Trade support'],
         ['sourcing', 'Sourcing'],
         ['partners', 'Partners'],
         ['pricing', 'Pricing'],
@@ -457,6 +457,7 @@ export default function AdminPage({ ctx }: { ctx: StaffContext }) {
       ${(
         {
           apps: 'Trade applications',
+          support: 'Trade support',
           sourcing: 'Sourcing',
           partners: 'Partners',
           pricing: 'Pricing',
@@ -467,7 +468,9 @@ export default function AdminPage({ ctx }: { ctx: StaffContext }) {
     ${tab === 'assets'
       ? html`<${AssetsAdmin} ctx=${ctx} />`
       : tab === 'apps'
-        ? html`<${TradeAdmin} ctx=${ctx} />`
+        ? html`<${TradeApplicationsAdmin} ctx=${ctx} />`
+        : tab === 'support'
+          ? html`<${HouseSupportAdmin} ctx=${ctx} />`
         : tab === 'sourcing'
           ? html`<${SourcingAdmin} ctx=${ctx} />`
           : tab === 'pricing'
@@ -1306,142 +1309,4 @@ function PartnersAdmin({ ctx }: { ctx: StaffContext }) {
       )}
     </div>`
   );
-}
-
-function TradeAdmin({ ctx }: { ctx: StaffContext }) {
-  const [status, setStatus] = useState<ApplicationStatus>('pending');
-  const query = useRecoverableQuery(api.holm.adminApplications, ctx.me.admin ? { status } : 'skip');
-  const rows = query.data;
-  const review = useMutation(api.holm.reviewApplication);
-  const [notes, setNotes] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState('');
-  if (!ctx.me.admin) return null;
-  const decide = async (id: ReviewArgs['id'], decision: ReviewArgs['decision']) => {
-    setBusy(id + decision);
-    try {
-      await review({ id, decision, note: notes[id] || undefined });
-      ctx.toast('Saved');
-    } catch (e) {
-      ctx.toast(errText(e));
-    } finally {
-      setBusy('');
-    }
-  };
-  return html`<div>
-    <div className="ph-head">
-      <div className="seg">
-        ${[
-          ['pending', 'In review'],
-          ['needs_info', 'Needs info'],
-          ['approved', 'Approved'],
-          ['rejected', 'Not approved'],
-        ].map(
-          ([k, l]) =>
-            html`<button
-              key=${k}
-              className=${status === k ? 'on' : ''}
-              onClick=${() => setStatus(k as typeof status)}
-            >
-              ${l}
-            </button>`
-        )}
-      </div>
-    </div>
-    ${rows === undefined
-      ? html`<${StaffQueryState} query=${query} />`
-      : !rows.length
-        ? html`<div className="empty">
-            <h3>Nothing here</h3>
-            <p>No applications with this status.</p>
-          </div>`
-        : html`<div style=${{ display: 'grid', gap: 14 }}>
-            ${rows.map(
-              (r) =>
-                html`<div key=${r._id} className="panel" style=${{ display: 'grid', gap: 10 }}>
-                  <div
-                    className="row"
-                    style=${{ justifyContent: 'space-between', flexWrap: 'wrap' }}
-                  >
-                    <h3>${r.businessName}</h3>
-                    <span className="mono mute">${new Date(r.submittedAt).toLocaleString()}</span>
-                  </div>
-                  <dl
-                    className="specs"
-                    style=${{ gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))' }}
-                  >
-                    <div>
-                      <dt>Type</dt>
-                      <dd>${BTYPES[r.businessType]?.l || r.businessType}</dd>
-                    </div>
-                    <div>
-                      <dt>State</dt>
-                      <dd>${r.state}</dd>
-                    </div>
-                    <div>
-                      <dt>EIN</dt>
-                      <dd className="num">••-•••${r.einLast4}</dd>
-                    </div>
-                    <div>
-                      <dt>Online</dt>
-                      <dd>${r.website}</dd>
-                    </div>
-                    <div>
-                      <dt>Credential</dt>
-                      <dd>
-                        ${r.businessType === 'pm' ? `${r.company} · ${r.workEmail}` : r.credential}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Account</dt>
-                      <dd>${r.email}</dd>
-                    </div>
-                    <div>
-                      <dt>Tax exemption</dt>
-                      <dd>
-                        ${r.taxRequested
-                          ? r.certificateUrl
-                            ? html`<a href=${r.certificateUrl} target="_blank" rel="noopener"
-                                >View certificate</a
-                              >`
-                            : 'Requested, no file'
-                          : 'No'}
-                      </dd>
-                    </div>
-                  </dl>
-                  ${status === 'pending' || status === 'needs_info'
-                    ? html`<textarea
-                          className="field"
-                          rows="2"
-                          aria-label="Note to the applicant"
-                          placeholder="Note to the applicant (sent with needs info or not approved)"
-                          value=${notes[r._id] || ''}
-                          onInput=${(e: ValueEvent) =>
-                            setNotes({ ...notes, [r._id]: e.target.value })}
-                        ></textarea>
-                        <div className="row" style=${{ flexWrap: 'wrap' }}>
-                          <button
-                            className="btn btn-ink"
-                            disabled=${!!busy}
-                            onClick=${() => decide(r._id, 'approved')}
-                          >
-                            Approve</button
-                          ><button
-                            className="btn btn-line"
-                            disabled=${!!busy}
-                            onClick=${() => decide(r._id, 'needs_info')}
-                          >
-                            Ask for more information</button
-                          ><button
-                            className="btn btn-line"
-                            disabled=${!!busy}
-                            onClick=${() => decide(r._id, 'rejected')}
-                          >
-                            Don't approve
-                          </button>
-                        </div>`
-                    : r.reviewNote && html`<p className="help">${r.reviewNote}</p>`}
-                </div>`
-            )}
-          </div>`}
-  </div>`;
 }

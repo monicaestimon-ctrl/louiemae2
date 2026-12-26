@@ -113,7 +113,12 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
   const product = await ctx.db.get(listing.productId);
   if (!product || !listing.published || listing.channel !== 'house') return null;
   const s = listing.snapshot;
-  let variants: { id: string; name: string; image?: string; minimum: number; increment: number; retail: number | null; trade: number | null; displayTrade: number | null }[] = [];
+  // A private price revision or the internal legacy pricing basis isn't a public comparison.
+  const store = await ctx.db.query('commerceListings')
+    .withIndex('by_product_channel', q => q.eq('productId', product._id).eq('channel', 'retail')).unique();
+  const publicOption = (id: string) => store?.published && !store.planningOnly
+    ? store.snapshot.variants.find(v => v.id === id) : undefined;
+  let variants: { id: string; name: string; image?: string; minimum: number; increment: number; piecesPerPack?: number; retail: number | null; trade: number | null }[] = [];
   let inStock = true;
   if (product.provider === 'zuo') {
     if (!flag('TRADE_CHECKOUT_V2_ENABLED')) return null;
@@ -127,7 +132,9 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
         if (cv.productId !== product._id ||
           !isCurrentPrice(approved, id, 'trade', now) || approved.packPriceMinor !== option.price) continue;
         variants.push({ id, name: option.name, image: option.image, minimum: cv.orderMinimumPacks,
-          increment: cv.orderIncrementPacks, retail: isCurrentPrice(retail, id, 'retail', now) ? retail.packPriceMinor : null, displayTrade: approved.packPriceMinor, trade: trade ? approved.packPriceMinor : null });
+          increment: cv.orderIncrementPacks, piecesPerPack: cv.piecesPerPack, retail: process.env.RETAIL_ZUO_CHECKOUT_ENABLED === 'true' &&
+            isCurrentPrice(retail, id, 'retail', now) && publicOption(id)?.price === retail.packPriceMinor
+            ? retail.packPriceMinor : null, trade: trade ? approved.packPriceMinor : null });
       } catch (error) {
         if (!isCommerceError(error)) throw error;
       }
@@ -136,15 +143,16 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
     const priced = await pricedListing(ctx, listing);
     if (!priced) return null;
     inStock = priced.inStock;
-    variants = priced.variants.map(x => ({ id: x.id, name: x.name, image: x.image,
-      minimum: x.minimum, increment: x.increment, retail: x.retail > 0 ? x.retail : null,
-      // Legacy Ashcroft uses the supplier's 120% wholesale advertising floor.
-      // Landed cost includes freight, so this check is conservative.
-      // Suppress the comparison when a cost-derived floor sets the exact price.
-      displayTrade: product.provider === 'ashcroft' && listing.pricingMode !== 'approved_v2'
-        ? (x.trade > x.floor && x.trade >= Math.ceil(x.cost * 120 / 100) ? x.trade : null)
-        : x.trade,
-      trade: trade ? x.trade : null }));
+    variants = priced.variants.map(x => {
+      const match = publicOption(x.id);
+      const rate = match && store && product.provider === 'ashcroft' && store.pricingMode !== 'approved_v2'
+        ? retailDelivery(store.snapshot.category, store.snapshot.name) : null;
+      const amount = match && rate ? launchPrice(match.price, rate.freight, rate.delivery) : match?.price;
+      return { id: x.id, name: x.name, image: x.image,
+        minimum: x.minimum, increment: x.increment,
+        retail: x.retail > 0 && amount === x.retail && match?.minimum === x.minimum && match.increment === x.increment ? x.retail : null,
+        trade: trade ? x.trade : null };
+    });
   }
   if (!variants.length) return null;
   const imageMedia = s.imageMedia?.filter(m => m.variantIds.some(id => variants.some(v => v.id === id)));

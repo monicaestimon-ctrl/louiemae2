@@ -95,7 +95,15 @@ export const page = query({
       const item = resolved.get(listing._id);
       if (!item || (filter.inStock && !item.inStock)) continue;
       const selected = representativeDiscoveryVariant(item.variants, filter.channel);
-      if (!selected) continue;
+      if (!selected) {
+        // Unpriced public pieces remain discoverable without being ranked by a private amount.
+        if (filter.channel === 'retail' && !priceOrdered && filter.maximumMinor === null && item.variants.length) {
+          const identities = await ctx.db.query('holmCatalogIdentities').withIndex('by_legacy', q => q.eq('legacyId', holmLegacyId(item.id))).take(2);
+          if (identities.length === 1 && identities[0].productId === item.id)
+            items.push({ ...item, defaultVariantId: item.variants[0].id });
+        }
+        continue;
+      }
       const price = selected[filter.channel]!;
       if (filter.maximumMinor !== null && price > filter.maximumMinor) continue;
       if ('variantId' in row) {

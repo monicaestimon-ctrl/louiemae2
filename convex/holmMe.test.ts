@@ -1,6 +1,6 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
 import schema from './schema';
 import { api, internal } from './_generated/api';
@@ -32,39 +32,10 @@ async function viewer(profile: { tradeStatus: 'none' | 'pending' | 'approved' | 
   return { t, userId, taxExemptApproved };
 }
 
-describe('trade account tax exemption', () => {
-  it('reports exemption only for a verified account whose certificate was approved', async () => {
-    expect(await (await viewer({ tradeStatus: 'approved', taxExempt: true })).taxExemptApproved()).toBe(true);
-    expect(await (await viewer({ tradeStatus: 'approved' })).taxExemptApproved()).toBe(false);
-    expect(await (await viewer({ tradeStatus: 'rejected', taxExempt: true })).taxExemptApproved()).toBe(false);
-  });
-
-  it('clears an earlier exemption when staff re-approve an application without a certificate', async () => {
-    const { t, userId, taxExemptApproved } = await viewer({ tradeStatus: 'approved', taxExempt: true });
-    const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-    const appId = await t.run((ctx) =>
-      ctx.db.insert('holmTradeApplications', {
-        userId, email: 'buyer@studio.com', businessType: 'design', businessName: 'Buyer Studio', state: 'TX',
-        einLast4: '6789', website: 'https://buyer.studio', credential: 'ASID 1', taxRequested: false,
-        status: 'pending', submittedAt: 0,
-      })
-    );
-    await t.withIdentity({ subject: `${adminId}|s`, email: ADMIN }).mutation(api.holm.reviewApplication, { id: appId, decision: 'approved' });
-    expect(await taxExemptApproved()).toBe(false);
-  });
-
-  it('keeps a newer certificate when staff decide an older application', async () => {
-    const { t, userId, taxExemptApproved } = await viewer({ tradeStatus: 'approved', taxExempt: true });
-    const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-    const base = {
-      userId, email: 'buyer@studio.com', businessType: 'design' as const, businessName: 'Buyer Studio', state: 'TX',
-      einLast4: '6789', website: 'https://buyer.studio', credential: 'ASID 1', submittedAt: 0,
-    };
-    const older = await t.run((ctx) => ctx.db.insert('holmTradeApplications', { ...base, taxRequested: false, status: 'needs_info' }));
-    await t.run((ctx) => ctx.db.insert('holmTradeApplications', { ...base, taxRequested: true, status: 'approved' }));
-    await t.withIdentity({ subject: `${adminId}|s`, email: ADMIN }).mutation(api.holm.reviewApplication, { id: older, decision: 'approved' });
-    expect(await taxExemptApproved()).toBe(true);
-  });
+it('never treats the old application flag as a tax exemption', async () => {
+  // Documented certificate review is covered in holmApplications.test.ts.
+  for (const tradeStatus of ['approved', 'rejected'] as const)
+    expect(await (await viewer({ tradeStatus, taxExempt: true })).taxExemptApproved()).toBe(false);
 });
 
 it('keeps staff access separate from trade purchasing and checks the buyer again at invoicing', async () => {

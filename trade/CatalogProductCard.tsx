@@ -157,9 +157,6 @@ export function CatalogProductCard({
         <span className="p">
           {!tradePriced && Number.isFinite(price) && 'Retail '}{Number.isFinite(price) ? formatPrice(price) : 'Price on request'}
           {tradePriced && <em className="pin-trade">Trade price</em>}
-          {mode === 'retail' && p.displayTrade != null && p.displayTrade > 0 && (!Number.isFinite(p.price) || p.displayTrade < p.price) && (
-            <em className="pin-trade">Trade {formatPrice(p.displayTrade)} with approval</em>
-          )}
         </span>
       </div>
     </div>

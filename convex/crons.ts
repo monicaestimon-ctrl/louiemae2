@@ -46,6 +46,7 @@ crons.interval('reconcile-uncertain-payouts', { hours: 1 }, internal.ldgPayoutAc
 
 // v2 monitoring: alerts for backlog, duplicate money events, payout exceptions and missed jobs.
 crons.interval('v2-alerts', { minutes: 30 }, internal.sysAlerts.check, {});
+crons.interval('house-inventory-warnings', { minutes: 30 }, internal.houseRolloutInventory.check, {});
 // Published-variant checks (Zuo 24h stock expiry, negative contribution) run as a 4h paged sweep
 // so every published product is checked without scheduling continuations every 30 minutes.
 crons.interval('v2-variant-alerts', { hours: 4 }, internal.sysAlerts.sweepVariantAlerts, {});
@@ -115,4 +116,5 @@ if (cjWorkersEnabled) crons.interval(
 if (monitoringEnabled) crons.interval('monitor-cj-pricing', { minutes: 15 }, internal.cjPricingReview.dispatchMonitor, {});
 crons.interval('delivery-request-retention', { hours: 1 }, internal.dlvPerimeter.purge, {});
 crons.interval('data-lifecycle-cleanup', { hours: 6 }, internal.dataLifecycle.cleanupExpiredScheduled, {});
+crons.daily('house-spec-backfill', { hourUTC: 9, minuteUTC: 15 }, internal.specSheets.sweep, { cursor: null });
 export default crons;

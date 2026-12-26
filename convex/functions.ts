@@ -1,3 +1,4 @@
+import { internal } from './_generated/api';
 import { legacySearchProjection, listingSearchProjection, sameSearchProjection, syncPublicSearch } from './publicSearchMaintenance';
 import { discoveryProjection, sameDiscovery, syncDiscovery } from './holmDiscoveryMaintenance';
 import { listingPriceInputs, productPriceInputs, variantPriceInputs, syncDiscoveryOffers, syncProductDiscoveryOffers } from './holmDiscoveryOffers';
@@ -33,6 +34,12 @@ triggers.register('cjSourcingJobs', async (ctx, change) => {
   await syncSourcingCount(ctx, change.id, change.newDoc);
 });
 triggers.register('commerceListings', async (ctx, change) => {
+  const house = change.newDoc;
+  if (house?.channel === 'house' && house.published &&
+      (!change.oldDoc?.published || house.revision !== change.oldDoc.revision ||
+        !sameCatalogValue(house.snapshot, change.oldDoc.snapshot))) {
+    await ctx.scheduler.runAfter(0, internal.specSheets.refresh, { listingId: house._id });
+  }
   // Retail Ashcroft changes can alter the matching House price, too.
   if (!sameCatalogValue(listingPriceInputs(change.oldDoc), listingPriceInputs(change.newDoc))) {
     if (change.oldDoc?.channel === 'house' && change.newDoc?.channel !== 'house') await syncDiscoveryOffers(ctx, change.id);

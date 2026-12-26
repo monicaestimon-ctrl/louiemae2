@@ -3442,6 +3442,28 @@ describe('approved Ashcroft checkout lifecycle', () => {
     expect(await s.t.run(ctx => ctx.db.query('ordPaidExceptions').collect())).toHaveLength(0);
   });
 
+  it('uses the approved pack price for a designer proposal while hiding the buying cost from the client', async () => {
+    const s = await approvedAshcroftSetup();
+    const email = 'designer@example.com';
+    const userId = await s.t.run(async ctx => {
+      const uid = await ctx.db.insert('users', { email });
+      await ctx.db.insert('holmProfiles', { userId: uid, displayName: 'Designer', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      return uid;
+    });
+    const buyer = s.t.withIdentity({ subject: userId + '|fixture', email });
+    const input = {
+      show: 'markup' as const, markupBps: 2000, replyEmail: email, clientName: 'Client',
+      title: 'Lobby', note: '', space: 'work', leadTime: 'Confirm before ordering', validDays: 14,
+      items: [{ productId: s.ashId, variantId: 'b1', quantity: 1, zone: 'Lobby' }],
+    };
+    await expect(s.t.mutation(api.holm.createClientQuote, input)).rejects.toThrow();
+    const slug = await buyer.mutation(api.holm.createClientQuote, input);
+    const quote = await s.t.query(api.holm.clientQuote, { slug });
+    expect(quote?.lines[0]).toMatchObject({ productId: s.ashId, variantId: 'b1', unitSellCents: 72000 });
+    expect(JSON.stringify(quote)).not.toMatch(/60000|markupBps|tradePrice|replyEmail/);
+    expect(await s.t.run(ctx => ctx.db.query('commerceProjects').collect())).toHaveLength(0);
+  });
+
   it.each([false, true])('requires trade approval at payment and never creates retail referral earnings (revoked: %s)', async revoked => {
     const s = await approvedAshcroftSetup();
     const userId = await s.t.run(async ctx => {

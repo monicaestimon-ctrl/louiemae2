@@ -27,7 +27,12 @@ it.each([0,5000])('withdraws a missing-cost or unfunded offer (%s) from reads an
   await t.run(ctx=>ctx.db.patch(source.listingId,{fulfillment:source.variants.map(v=>({...v,cost}))}));
   expect((await page()).page).toEqual([]);
   expect((await t.query(api.holm.catalogItems,{productIds:[source.productId]}))[0].item).toBeNull();
-  await expect(t.mutation(api.holm.requestQuote,{
+  const buyer = await t.run(async ctx => {
+    const userId = await ctx.db.insert('users', {email: 'fixture@example.com'});
+    await ctx.db.insert('holmProfiles', {userId, displayName: 'Buyer', tradeStatus: 'approved', createdAt: 1, updatedAt: 1});
+    return userId;
+  });
+  await expect(t.withIdentity({subject: buyer + '|fixture'}).mutation(api.holm.requestQuote,{
     token:'price-eligibility-fixture',projectName:'Fixture',name:'Fixture Buyer',email:'fixture@example.com',phone:'',business:'',
     address:{line1:'1 Main',city:'Stockton',state:'CA',postalCode:'95206',country:'US'},timing:'asap',date:'',receiving:'threshold',notes:'',website:'',
     items:[{productId:source.productId,variantId:'tan',quantity:1,zone:'Room'}],

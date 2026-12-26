@@ -9,6 +9,7 @@ import { authTables } from "@convex-dev/auth/server";
 import { furnitureTables } from './furnitureTables';
 import { commerceTables } from './commerceTables';
 import { holmTables } from './holmTables';
+import { holmSupportTables } from './holmSupportTables';
 import { v2Tables } from './v2Tables';
 
 const cjInventoryStatusValidator = v.union(
@@ -57,6 +58,11 @@ const cjFulfillmentReadinessValidator = v.union(
 );
 
 export default defineSchema({
+    houseSpecFiles: defineTable({
+        productId: v.id('commerceProducts'), variantId: v.string(),
+        source: v.string(), revision: v.number(), generatedAt: v.number(),
+        fileId: v.optional(v.id('_storage')), error: v.optional(v.string()),
+    }).index('by_option', ['productId', 'variantId']),
     ...trendsiTables,
     ...qualityTables,
     ...publicSearchTables,
@@ -76,6 +82,7 @@ export default defineSchema({
     ...furnitureTables,
     ...commerceTables,
     ...holmTables,
+    ...holmSupportTables,
     ...v2Tables,
 
     webhookSummaries: defineTable({

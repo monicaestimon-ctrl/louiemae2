@@ -98,8 +98,8 @@ describe('typed catalog product controls', () => {
     expect(retail.closest('.pin-meta')).not.toBeNull();
     expect(retail.closest('.pin-ov')).toBeNull();
     expect(screen.queryByText('Trade price')).toBeNull();
-    props.rerender(<CatalogProductCard {...props} product={{ ...p, trade: null, displayTrade: 179.1 }} />);
-    expect(screen.getByText('Trade $179.10 with approval')).toBeInTheDocument();
+    props.rerender(<CatalogProductCard {...props} product={{ ...p, trade: null }} />);
+    expect(screen.queryByText(/179\.10/)).toBeNull();
     props.rerender(<CatalogProductCard {...props} mode="trade" />);
     expect(screen.getByText('$179.10').closest('.pin-meta')).not.toBeNull();
     expect(screen.getByText('Trade price')).toBeInTheDocument();

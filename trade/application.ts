@@ -1,112 +1,108 @@
-export const BUSINESS_TYPES = {
-  hosp: {
-    l: 'Restaurant, café or bar',
-    s: 'Buying for your own space',
-    cred: 'Food service permit, health permit or liquor license number',
-    how: 'Checked against state or city license lookup. Liquor licenses are public record.',
-  },
-  design: {
-    l: 'Interior designer',
-    s: 'Buying for clients',
-    cred: 'Resale certificate, ASID or IIDA member number, or portfolio link',
-    how: 'Checked against the sales tax permit lookup or member directory.',
-  },
-  re: {
-    l: 'Real estate or stager',
-    s: 'Staging and model homes',
-    cred: 'Real estate license number',
-    how: 'Checked against your state real estate commission search.',
-  },
-  build: {
-    l: 'Home builder or contractor',
-    s: 'Builds and developments',
-    cred: 'Contractor or builder license number',
-    how: 'Checked against state or city contractor license lookup.',
-  },
-  pm: {
-    l: 'Project manager',
-    s: 'Buying on behalf of a company',
-    cred: 'Company work email, or a letter of authorization from the owner',
-    how: 'We verify the company itself. Orders ship and bill to that business.',
-  },
-  retail: {
-    l: 'Retailer',
-    s: 'Reselling in your shop',
-    cred: 'Resale certificate',
-    how: 'Checked against the state sales tax permit lookup.',
-  },
-};
-export const REGISTRATION_STATES = [
-  'Alabama',
-  'Arizona',
-  'California',
-  'Colorado',
-  'Connecticut',
-  'Florida',
-  'Georgia',
-  'Illinois',
-  'Massachusetts',
-  'Michigan',
-  'Minnesota',
-  'New Jersey',
-  'New York',
-  'North Carolina',
-  'Ohio',
-  'Oregon',
-  'Pennsylvania',
-  'Tennessee',
-  'Texas',
-  'Virginia',
-  'Washington',
-  'Other',
-];
+import {
+  MAX_TRADE_UPLOAD_BYTES,
+  OTHER_LOCATION,
+  TRADE_BUSINESS_TYPES,
+  tradeApplicationErrors,
+  type BuyingFor,
+  type TradeApplicationInput,
+  type TradeBusinessType,
+} from '../lib/tradeApplication';
 
-export type BusinessType = keyof typeof BUSINESS_TYPES;
-export type ApplicationValues = {
-  type: BusinessType | '';
-  name: string;
-  state: string;
-  ein: string;
-  web: string;
-  cred: string;
-  company: string;
-  email: string;
-  tax: boolean;
-  cert: File | null;
+export const BUSINESS_TYPES = TRADE_BUSINESS_TYPES;
+export type BusinessType = TradeBusinessType;
+
+/** The form draft. `region` replaces `state` for businesses outside the listed US jurisdictions. */
+export type ApplicationValues = Omit<TradeApplicationInput, 'businessType' | 'buyingFor'> & {
+  businessType: BusinessType | '';
+  buyingFor: BuyingFor | '';
+  region: string;
+  evidenceFile: File | null;
+  taxRequested: boolean;
+  certificate: File | null;
 };
 export type ApplicationField = keyof ApplicationValues | '_form';
-/** Mirror the existing application input requirements before changing steps or uploading files. */
+
+export const BLANK_APPLICATION: ApplicationValues = {
+  businessType: '',
+  buyingFor: '',
+  businessName: '',
+  contactName: '',
+  city: '',
+  state: '',
+  region: '',
+  ein: '',
+  website: '',
+  credential: '',
+  company: '',
+  workEmail: '',
+  evidenceFile: null,
+  expectedSpend: '',
+  projectTiming: '',
+  referralSource: '',
+  taxRequested: false,
+  certificate: null,
+};
+
+/** The fields each step collects, in the order the form shows them. */
+const STEP_FIELDS: ApplicationField[][] = [
+  ['businessType', 'buyingFor'],
+  ['businessName', 'contactName', 'city', 'state', 'region', 'ein'],
+  ['website', 'evidenceFile', 'credential', 'company', 'workEmail'],
+  ['expectedSpend', 'projectTiming', 'referralSource', 'certificate'],
+];
+
+/** The location to submit: the chosen state, or what was typed for anywhere else. */
+export const applicationLocation = (values: ApplicationValues) =>
+  values.state === OTHER_LOCATION ? values.region.trim() : values.state;
+
+/** Industries matching a search, by name, common job title or accepted evidence. */
+export function matchBusinessTypes(search: string): BusinessType[] {
+  const plain = (text: string) =>
+    text
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .toLowerCase();
+  const words = plain(search).split(/\s+/).filter(Boolean);
+  return (Object.keys(BUSINESS_TYPES) as BusinessType[]).filter((type) => {
+    const { l, k, evidence } = BUSINESS_TYPES[type];
+    const text = plain(`${l} ${k} ${evidence}`);
+    return words.every((word) => text.includes(word));
+  });
+}
+
+/** The server's own rules, applied before changing steps or uploading. `onFile` counts a document already saved. */
 export function applicationErrors(
   values: ApplicationValues,
-  step?: number
+  step?: number,
+  onFile = false
 ): Partial<Record<ApplicationField, string>> {
-  const errors: Partial<Record<ApplicationField, string>> = {};
-  if (step === undefined || step === 0) {
-    if (!values.type || !Object.hasOwn(BUSINESS_TYPES, values.type))
-      errors.type = 'Choose your business type.';
+  const { state, ...found } = tradeApplicationErrors(
+    { ...values, state: applicationLocation(values) },
+    onFile || !!values.evidenceFile
+  );
+  const errors: Partial<Record<ApplicationField, string>> = { ...found };
+  if (state) {
+    if (values.state === OTHER_LOCATION)
+      errors.region = 'Enter the state, province or territory and the country.';
+    else errors.state = state;
   }
-  if (step === undefined || step === 1) {
-    if (!values.name.trim() || values.name.length > 200)
-      errors.name = 'Enter your legal business name (up to 200 characters).';
-    if (!/^\d{2}-\d{7}$/.test(values.ein))
-      errors.ein = 'Enter the 9-digit EIN, written 12-3456789.';
-    if (!values.web.trim() || values.web.length > 300)
-      errors.web = 'Add a website or business Instagram (up to 300 characters).';
+  for (const field of ['evidenceFile', 'certificate'] as const) {
+    const file = field === 'certificate' && !values.taxRequested ? null : values[field];
+    if (file) {
+      const problem = fileProblem(file);
+      if (problem) errors[field] = problem;
+    }
   }
-  if (step === undefined || step === 2) {
-    if (values.type === 'pm') {
-      if (!values.company.trim()) errors.company = 'Enter the company you are buying for.';
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email))
-        errors.email = 'Enter your work email at that company.';
-    } else if (!values.cred.trim() || values.cred.length > 500)
-      errors.cred = 'Add your industry credential (up to 500 characters).';
-  }
-  if (
-    (step === undefined || step === 3) &&
-    values.tax &&
-    values.cert &&
-    values.cert.size > 10 * 1024 * 1024
-  )
-    errors.cert = 'Use a certificate file no larger than 10 MB.';
-  return errors;
+  if (step === undefined) return errors;
+  return Object.fromEntries(
+    Object.entries(errors).filter(([field]) =>
+      STEP_FIELDS[step]?.includes(field as ApplicationField)
+    )
+  );
+}
+
+export function fileProblem(file: File): string | null {
+  if (file.size > MAX_TRADE_UPLOAD_BYTES) return 'Use a file no larger than 10 MB.';
+  if (file.type && !/^(application\/pdf|image\/)/.test(file.type)) return 'Use a PDF or a photo.';
+  return null;
 }
