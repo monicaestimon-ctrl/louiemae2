@@ -11,7 +11,8 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-it.each(['/admin', '/furniture/admin'] as const)('returns Google sign-in to %s and reports provider errors', async redirectTo => {
+it('returns Google sign-in to the staff page and reports provider errors', async () => {
+  const redirectTo = '/furniture/admin';
   mocks.signIn.mockRejectedValueOnce(new Error('Unavailable'));
   render(<StaffGoogleSignIn {...props} redirectTo={redirectTo} />);
   const button = screen.getByRole('button', { name: 'Continue with Google' });

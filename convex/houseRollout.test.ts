@@ -178,12 +178,20 @@ it.each([false, true])('validates approved Ashcroft manual freight through trade
     requestKey: 'b'.repeat(64), lines, channel: 'trade', postalCode: address.postalCode, name: 'Fixture customer',
     email: 'buyer@example.com', phone: address.phone, service: 'curbside', notes: 'Test', consent: true,
   });
+  // Simulate a price change since the customer's original request.
+  await t.run(async ctx => {
+    const request = (await ctx.db.get(id))!;
+    const project = (await ctx.db.get(request.projectId))!;
+    await ctx.db.patch(project._id, { lines: project.lines.map((l, i) => i ? l : { ...l, unitPrice: 95000 }) });
+  });
   const detail = (await owner.query(api.dlvOperations.quoteDetail, { id }))!;
+  expect(detail.draftUnavailable).toBe(false);
+  expect(detail.lines[0].unitPrice).toBe(100000);
   expect(detail.groups).toHaveLength(lines.length);
   expect(detail.groups[0]).toEqual({ supplierCode: 'ashcroft', originZip: '' });
   const quote = {
     projectId: detail.request.projectId, address, service: 'curbside', terms: 'Fixture', validDays: 1,
-    lines: lines.map((l, i) => ({ ...l, unitPackMinor: i ? 108000 : 100000, discountMinor: 0 })),
+    lines: lines.map((l, i) => ({ ...l, unitPackMinor: detail.lines[i].unitPrice, discountMinor: 0 })),
     freight: detail.groups.map(g => ({ ...g, freightMinor: g.supplierCode === 'ashcroft' ? 11900 : 1000,
       supplierFeeMinor: 0, evidence: 'Fixture freight' })),
     fixedPaymentMinor: 30, taxMinor: 0, taxEvidence: 'Fixture tax', deliveryMinor: mixed ? 7900 : 2900,

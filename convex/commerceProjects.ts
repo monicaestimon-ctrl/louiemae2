@@ -16,7 +16,7 @@ import { CommerceError } from '../lib/errors';
 import { openReview } from './sysCore';
 import { holdTradeSupplierOrders } from './ordFulfillment';
 
-async function canInvoice(ctx: MutationCtx, project: Doc<'commerceProjects'>) {
+export async function canInvoice(ctx: MutationCtx, project: Doc<'commerceProjects'>) {
   if (project.channel !== 'house') return true;
   const request = await ctx.db.query('holmQuoteRequests')
     .withIndex('by_project', q => q.eq('commerceProjectId', project._id)).unique();

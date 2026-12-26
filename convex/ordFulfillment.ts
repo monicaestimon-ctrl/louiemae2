@@ -183,6 +183,14 @@ export async function holdTradeSupplierOrders(ctx: MutationCtx, userId: Id<'user
   }
 }
 
+// A manual handoff may resume only after approval is restored. A different
+// exception, prior submission or cancelled order still requires reconciliation.
+function tradeHoldOnly(c: Doc<'ordSupplierOrders'>, order: Doc<'ordOrders'> | null) {
+  return order?.channel === 'trade' && ['paid', 'partially_shipped', 'partially_delivered'].includes(order.status)
+    && c.status === 'exception' && c.submission.mode === 'none' && c.exceptions.length > 0
+    && c.exceptions.every(e => e.kind === 'trade_approval');
+}
+
 /** The manual dealer-order queue for a route: what to order, for whom, and its state. */
 export const dealerQueue = query({
   args: { route: v.union(v.literal('manual_dealer_zuo'), v.literal('manual_dealer_ashcroft')), status: v.optional(v.string()) },
@@ -196,7 +204,8 @@ export const dealerQueue = query({
     return Promise.all(
       rows.map(async (c) => {
         const order = await ctx.db.get(c.orderId);
-        const blocked = c.status === 'queued' && order?.channel === 'trade' && !(await approvedTradeBuyer(ctx, order.buyerUserId));
+        const held = tradeHoldOnly(c, order);
+        const blocked = (c.status === 'queued' || held) && order?.channel === 'trade' && !(await approvedTradeBuyer(ctx, order.buyerUserId));
         const allocs = await ctx.db.query('ordAllocations').withIndex('by_supplier_order', (q) => q.eq('supplierOrderId', c._id)).collect();
         const items = await Promise.all(
           allocs.map(async (al) => {
@@ -205,7 +214,7 @@ export const dealerQueue = query({
             return { allocationId: al._id, name: line?.name ?? '', supplierSku: line?.supplierSku ?? variant?.supplierSku ?? '', packs: al.packs, pieces: al.pieces, status: al.status };
           })
         );
-        return { ...c, status: blocked ? 'exception' as const : c.status, orderNumber: order?.number, shippingAddress: order?.shippingAddress, paidAt: order?.paidAt, items };
+        return { ...c, canResume: held && !blocked, status: blocked ? 'exception' as const : c.status, orderNumber: order?.number, shippingAddress: order?.shippingAddress, paidAt: order?.paidAt, items };
       })
     );
   },
@@ -223,7 +232,7 @@ export const markSubmitted = mutation({
     const order = await ctx.db.get(c.orderId);
     if (!order || (order.channel === 'trade' && !(await approvedTradeBuyer(ctx, order.buyerUserId))))
       throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', tradeHold);
-    if (c.status !== 'queued') throw new CommerceError('INVALID_INPUT', `Already ${c.status}`);
+    if (c.status !== 'queued' && !tradeHoldOnly(c, order)) throw new CommerceError('INVALID_INPUT', `Already ${c.status}`);
     if (!a.supplierPo.trim()) throw new CommerceError('INVALID_INPUT', 'Record the supplier PO');
     await ctx.db.patch(c._id, { status: 'submitted', supplierPo: a.supplierPo.trim(), acceptedCostMinor: a.acceptedCostMinor, submission: { mode: 'manual', handoffAt: Date.now(), by: admin.email }, updatedAt: Date.now() });
     await audit(ctx, { actor: admin.email, action: 'supplier_order.submit', entityTable: 'ordSupplierOrders', entityId: c._id, reason: a.note });

@@ -3525,15 +3525,26 @@ describe('approved Ashcroft checkout lifecycle', () => {
       const creating = await insert('in_creating', { status: 'invoicing', stripeInvoiceId: undefined, invoiceUrl: undefined });
       const linked = await insert('in_old', { tradeBuyerId: undefined });
       const retail = await insert('in_retail', {});
-      for (const commerceProjectId of [linked, retail])
+      const disputed = await insert('in_disputed', { status: 'payment_review', paidAt: NOW });
+      const group = await ctx.db.insert('commerceFulfillments', {
+        projectId: paid, provider: 'cj', status: 'queued', note: '', updatedAt: NOW,
+      });
+      for (const commerceProjectId of [linked, retail, disputed])
         await ctx.db.insert('holmQuoteRequests', {
           commerceProjectId, userId, projectName: 'Fixture', priceMode: commerceProjectId === retail ? 'retail' : 'trade',
           retailSubtotal: 100, subtotal: 100, projectDiscount: 0, tierBps: 0, createdAt: NOW,
         });
       await ctx.db.patch(profileId, { tradeStatus: 'pending' });
       await retireTradeInvoices(ctx, userId);
-      return { direct, linked, creating, paid, unrelated, retail, profileId };
+      return { direct, linked, creating, paid, unrelated, retail, profileId, userId, group };
     });
+    const history = await s.t.withIdentity({ subject: ids.userId + '|s' }).query(api.holm.myQuoteRequests, {});
+    expect(history.map(r => r.invoiceUrl).sort()).toEqual(['https://invoice.example/in_disputed', 'https://invoice.example/in_retail']);
+    await s.t.mutation(internal.commerceFulfillment.outcome, { id: ids.group, success: false, note: 'Late refresh failure' });
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('hold');
+    await s.t.run(ctx => ctx.db.patch(ids.group, { status: 'queued' }));
+    expect(await s.t.mutation(internal.commerceFulfillment.prepare, { id: ids.group })).toBeNull();
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('hold');
     const state = { id: ids.creating, revision: 1, invoiceId: 'in_creating' };
     expect(await s.t.mutation(internal.commerceProjects.invoiceState, { ...state, sent: false })).toBe(false);
     await s.t.run(ctx => ctx.db.patch(ids.profileId, { tradeStatus: 'approved' }));
@@ -3552,7 +3563,8 @@ describe('approved Ashcroft checkout lifecycle', () => {
     });
     await s.t.mutation(internal.commerceProjects.paid, { ...state, currency: 'usd', amount: 100, paymentIntentIds: ['pi_race'] });
     expect(await s.t.run(ctx => ctx.db.get(ids.creating))).toMatchObject({ status: 'payment_review', paidAt: NOW });
-    expect(await s.t.run(ctx => ctx.db.query('commerceFulfillments').collect())).toHaveLength(0);
+    expect(await s.t.run(ctx => ctx.db.query('commerceFulfillments')
+      .withIndex('by_project', q => q.eq('projectId', ids.creating)).collect())).toHaveLength(0);
   });
 
   it('refuses migrated Ashcroft items at every legacy House commitment boundary', async () => {
@@ -3640,6 +3652,15 @@ describe('approved Ashcroft checkout lifecycle', () => {
       expect(await s.t.run(ctx => ctx.db.get(child._id))).toMatchObject({ status: 'exception', submission: { mode: 'none' } });
       expect(await s.t.run(ctx => ctx.db.query('sysReviewItems').collect())).toContainEqual(expect.objectContaining({ entityId: child._id, status: 'open' }));
       expect(await trade.query(api.ordFulfillment.orderStatus, { number: order.number })).toMatchObject({ status: 'paid', totals: order.totals });
+      const queue = () => s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_ashcroft' });
+      expect((await queue())[0].canResume).toBe(false);
+      await s.t.run(async ctx => {
+        const profile = await ctx.db.query('holmProfiles').withIndex('by_user', q => q.eq('userId', userId)).unique();
+        await ctx.db.patch(profile!._id, { tradeStatus: 'approved' });
+      });
+      expect((await queue())[0].canResume).toBe(true);
+      await s.admin.mutation(api.ordFulfillment.markSubmitted, po);
+      expect((await queue())[0].status).toBe('submitted');
     }
     expect(await s.t.run(ctx => ctx.db.query('prgAttributionSnapshots').collect())).toHaveLength(0);
     expect(await s.t.run(ctx => ctx.db.query('ldgObligations').collect())).toHaveLength(0);

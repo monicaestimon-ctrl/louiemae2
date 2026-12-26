@@ -405,9 +405,11 @@ function LoadedQuoteEditor({
           </fieldset>
         );
       })}
+      {detail.draftUnavailable && <p role="status">Confirm the current Ashcroft offer and stock before creating a new draft.</p>}
       <button
         disabled={
           busy ||
+          detail.draftUnavailable ||
           !confirmedAccess ||
           !recipientName.trim() ||
           !terms.trim() ||

@@ -6,6 +6,7 @@ import {
   evaluateProductCjReadiness,
   evaluateCheckoutItemCjReadiness,
 } from '../lib/cjFulfillmentReadiness';
+import { canInvoice } from './commerceProjects';
 import { totalLines } from '../lib/commerce';
 export const prepare = internalMutation({
   args: { id: v.id('commerceFulfillments') },
@@ -15,6 +16,10 @@ export const prepare = internalMutation({
     const p = await ctx.db.get(g.projectId);
     if (!p?.paidAt || p.status !== 'paid')
       throw new Error('Customer payment not verified or is under review.');
+    if (!(await canInvoice(ctx, p))) {
+      await ctx.db.patch(id, { status: 'hold', note: 'Review trade approval before supplier release.', updatedAt: Date.now() });
+      return null;
+    }
     const hold = async (note: string) => {
       await ctx.db.patch(g._id, { status: 'needs_attention', note, updatedAt: Date.now() });
       return null;
@@ -113,7 +118,7 @@ export const outcome = internalMutation({
   handler: async (ctx, a) => {
     const g = await ctx.db.get(a.id),
       p = g ? await ctx.db.get(g.projectId) : null;
-    if (!g || p?.status !== 'paid' || g.status === 'submitted') return;
+    if (!g || p?.status !== 'paid' || g.status === 'submitted' || g.status === 'hold') return;
     await ctx.db.patch(a.id, {
       status: a.success ? 'submitted' : 'needs_attention',
       note: a.note,
@@ -211,7 +216,7 @@ export const retry = mutation({
     if (!g || g.provider !== 'cj' || g.status !== 'needs_attention')
       throw new Error('This group is not awaiting resolution.');
     const project = await ctx.db.get(g.projectId);
-    if (project?.status !== 'paid')
+    if (project?.status !== 'paid' || !(await canInvoice(ctx, project)))
       throw new Error('Resolve the payment review before any supplier release.');
     const o = g.orderId ? await ctx.db.get(g.orderId) : null;
     if (o && (o.cjOrderId || o.cjFulfillmentStep !== 'not_started'))
@@ -244,7 +249,7 @@ export const review = mutation({
       !p?.paidAt ||
       g.status !== 'needs_attention' ||
       g.orderId ||
-      p.status !== 'paid'
+      p.status !== 'paid' || !(await canInvoice(ctx, p))
     )
       throw new Error(
         'An existing CJ attempt must be reconciled before changing its release instructions.'

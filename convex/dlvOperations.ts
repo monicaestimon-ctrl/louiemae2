@@ -10,7 +10,8 @@ import { addressArg, lineArg } from './dlvEstimates';
 import { capability, digest } from './dlvSecurity';
 import { approvedTradeBuyer, viewer, isVerified } from './holmAccess';
 import { requireDeliveryRole } from './dlvAccess';
-import { CommerceError } from '../lib/errors';
+import { CommerceError, isCommerceError } from '../lib/errors';
+import { approvedAshcroftOffer } from './catAshcroftOffer';
 import { audit, openReview } from './sysCore';
 import { notify } from './sysNotify';
 import { checkQuoteLines } from './ordQuotes';
@@ -781,7 +782,25 @@ export const quoteDetail = query({
           warehouse?.active && warehouse.supplierId === cv.supplierId ? warehouse.originZip : '';
       groups.set(`${supplierCode}:${originZip}`, { supplierCode, originZip });
     }
-    return { request, lines: project?.lines ?? [], versions, groups: [...groups.values()] };
+    // Keep the request and prior versions frozen. A new draft starts at today's
+    // approved price, which computeManualQuote checks again before sending.
+    let draftUnavailable = false;
+    const lines = await Promise.all((project?.lines ?? []).map(async line => {
+      if (line.provider !== 'ashcroft') return line;
+      const listing = await ctx.db.query('commerceListings').withIndex('by_product_channel',
+        q => q.eq('productId', line.productId).eq('channel', r.channel === 'trade' ? 'house' : 'retail')).unique();
+      if (listing?.published && listing.pricingMode === 'approved_v2') {
+        try {
+          const offer = await approvedAshcroftOffer(ctx, listing, line.variantId, r.channel);
+          if (offer.capacity >= line.quantity) return { ...line, unitPrice: offer.price.packPriceMinor };
+        } catch (error) {
+          if (!isCommerceError(error)) throw error;
+        }
+      }
+      draftUnavailable = true;
+      return line;
+    }));
+    return { request, lines, draftUnavailable, versions, groups: [...groups.values()] };
   },
 });
 

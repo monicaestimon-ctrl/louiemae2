@@ -380,7 +380,8 @@ function DealerQueue({ route }: { route: 'manual_dealer_zuo' | 'manual_dealer_as
           </ul>
           <button className={btn} onClick={() => setSelected(selected === c._id ? null : c._id)}>{selected === c._id ? 'Close shipment details' : 'Manage shipments'}</button>
           {selected === c._id && <FulfillmentShipments key={c._id} supplierOrderId={c._id} />}
-          {c.status === 'queued' && (
+          {c.canResume && <p>Trade approval restored. Reconcile the hold before placing the supplier order.</p>}
+          {(c.status === 'queued' || c.canResume) && (
             <div className="flex gap-2">
               <input className="border border-earth/20 px-2 py-1 text-xs" placeholder="Supplier PO" aria-label="Supplier PO" value={po[c._id] ?? ''} onChange={(e) => setPo({ ...po, [c._id]: e.target.value })} />
               <input className="border border-earth/20 px-2 py-1 text-xs w-28" placeholder="Accepted cost $" aria-label="Accepted supplier cost in dollars" inputMode="decimal" value={cost[c._id] ?? ''} onChange={(e) => setCost({ ...cost, [c._id]: e.target.value })} />

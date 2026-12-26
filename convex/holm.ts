@@ -865,7 +865,8 @@ export const myQuoteRequests = query({
     const requests = await Promise.all(
       rows.map(async (r) => {
         const p = await ctx.db.get(r.commerceProjectId);
-        if (!isVerified(me.profile) && p?.status !== 'paid' && p?.status !== 'fulfilled') return null;
+        if (!isVerified(me.profile) && r.priceMode !== 'retail' && p?.paidAt === undefined &&
+            p?.status !== 'paid' && p?.status !== 'fulfilled') return null;
         return {
           reference: String(r.commerceProjectId).slice(-8).toUpperCase(),
           projectName: r.projectName,
