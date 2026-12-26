@@ -54,6 +54,8 @@ const browser = await puppeteer.launch({
     ? { executablePath: process.env.CHROME_PATH }
     : { channel: 'chrome' }),
   headless: true,
+  // Removing the last unavailable item opens the WebGL2 room planner.
+  args: ['--use-gl=angle', '--use-angle=swiftshader'],
 });
 const page = await browser.newPage();
 const pageErrors = [];
