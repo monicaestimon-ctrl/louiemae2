@@ -15,7 +15,7 @@ import { computeScenarios, qualifyApprovedPrice } from './catEconomics';
 import { recordScenarios } from './catPricing';
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
 const NOW = Date.UTC(2026, 10, 23);
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }); process.env.CJ_ADMIN_EMAILS = 'owner@example.com'; });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW }); process.env.CJ_ADMIN_EMAILS = 'owner@example.com'; });
 afterEach(() => { vi.useRealTimers(); delete process.env.CJ_ADMIN_EMAILS; delete process.env.DELIVERY_ADMIN_ROLES; delete process.env.CATALOG_PUBLICATION_V2_ENABLED; delete process.env.TRADE_CHECKOUT_V2_ENABLED; delete process.env.DELIVERY_AUTOMATION_ENABLED; delete process.env.RETAIL_ZUO_CHECKOUT_ENABLED; });
 
 async function setup() {

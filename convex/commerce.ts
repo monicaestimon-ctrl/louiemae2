@@ -274,6 +274,8 @@ export const unpublish = productMutation({
 export const catalog = query({
   args: { channel, paginationOpts: paginationOptsValidator, customerView: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
+    // Raw House snapshots are a staff editing surface. Customers use holm.catalogPage.
+    if (args.channel === 'house') await requireCjAdminIdentity(ctx);
     const result = await ctx.db
       .query('commerceListings')
       .withIndex('by_channel_published', (q) => q.eq('channel', args.channel).eq('published', true))

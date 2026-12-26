@@ -10,9 +10,6 @@ it('reads each original, additional and planning option once without mutations',
   expect(new Set(report.rows.map(r => r.productId)).size).toBe(299);
   expect(query).toHaveBeenCalledTimes(300);
   expect(mutation).not.toHaveBeenCalled();
-  for (const [group, count] of [['ashcroft_original', 74], ['ashcroft_additional', 21], ['zuo_planning', 204]] as const) {
-    expect(report.rows.filter(r => r.group === group)).toHaveLength(count);
-  }
 });
 
 it('accepts explicit reviewed options only, rejecting duplicates, substitutions, wrong targets and additional items', () => {

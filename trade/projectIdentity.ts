@@ -50,6 +50,8 @@ export function resolveProjectProduct(
   return {
     ...product,
     vid: variant.id,
+    oos: !!variant.stockStatus || (product.oos && !product.stockStatus),
+    stockStatus: variant.stockStatus,
     price: variant.retail === null ? Number.NaN : variant.retail / 100,
     trade: variant.trade === null ? null : variant.trade / 100,
     minimum: variant.minimum,

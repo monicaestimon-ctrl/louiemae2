@@ -79,7 +79,7 @@ export function CatalogProductCard({
             style={{ aspectRatio: p.ar }}
           />
         </button>
-        {p.oos && <span className="oos">Restock on request</span>}
+        {p.oos && <span className="oos">{p.stockStatus === 'unconfirmed' ? 'Check availability' : 'Restock on request'}</span>}
         <div className="pin-ov">
           <div className="r1" onClick={(event) => event.stopPropagation()}>
             <button
@@ -155,7 +155,7 @@ export function CatalogProductCard({
           </span>
         </b>
         <span className="p">
-          {!tradePriced && Number.isFinite(price) && 'Retail '}{Number.isFinite(price) ? formatPrice(price) : 'Price on request'}
+          {!tradePriced && Number.isFinite(price) && 'Retail '}{Number.isFinite(price) ? formatPrice(price) : 'Trade pricing available with approval.'}
           {tradePriced && <em className="pin-trade">Trade price</em>}
         </span>
       </div>

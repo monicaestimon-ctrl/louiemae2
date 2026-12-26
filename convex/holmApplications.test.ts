@@ -199,6 +199,23 @@ describe('tax certificates', () => {
     expect((await s.buyer.query(api.holm.myApplication, {}))?.tax.status).toBe('expired');
   });
 
+  it('retires the existing exemption when its replacement is submitted and declined', async () => {
+    const s = await setup();
+    const certificateId = await s.file();
+    const id = await s.buyer.mutation(api.holm.applyTrade, { ...application, taxRequested: true, certificateId });
+    await s.decide(id, 'approved');
+    await s.staff.mutation(api.holm.reviewTaxCertificate, { id, certificateId, decision: 'verified',
+      reason: 'Verified permit', states: ['TX'], validUntil: Date.now() + YEAR });
+    const exemption = () => s.buyer.run(ctx => exemptionFor(ctx, 'trade', 'TX'));
+    expect(await exemption()).not.toBeNull();
+    const replacement = await s.file('replacement');
+    await s.buyer.mutation(api.holm.submitTaxCertificate, { certificateId: replacement });
+    expect(await exemption()).toBeNull();
+    await s.staff.mutation(api.holm.reviewTaxCertificate, { id, certificateId: replacement, decision: 'declined', reason: 'Unsigned' });
+    expect(await exemption()).toBeNull();
+    expect((await s.me()).verified).toBe(true);
+  });
+
   it('lets an approved member replace a declined certificate without losing trade access', async () => {
     const s = await setup();
     const id = await s.buyer.mutation(api.holm.applyTrade, application);

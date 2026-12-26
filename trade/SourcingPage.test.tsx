@@ -24,20 +24,6 @@ afterEach(() => {
   state.mutation.mockReset();
 });
 
-it('displays Monica trade contact to applicants and omits response-time guarantees', () => {
-  const ctx = {
-    me: { signedIn: true, verified: false, partner: false, admin: false, email: 'app@studio.test', tradeStatus: 'pending' },
-    activeProject: { name: 'Cafe' },
-    go: vi.fn(),
-    signInThen: vi.fn(),
-    toast: vi.fn(),
-  };
-  render(<Sourcing ctx={ctx} />);
-  expect(screen.getByText('Your trade contact · Monica')).toBeTruthy();
-  expect(screen.getByText('Monica@louiemae.com')).toBeTruthy();
-  expect(document.body.textContent).not.toMatch(/2 to 5 business days/i);
-});
-
 it('renders curated alternatives and hides trade pricing when unitCents is null', () => {
   state.data['holmSourcing:mine'] = [
     {

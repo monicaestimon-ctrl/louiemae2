@@ -3,7 +3,7 @@ import { convexToJson, v } from 'convex/values';
 import { internal } from './_generated/api';
 import { action, internalMutation, internalQuery, query, type QueryCtx } from './_generated/server';
 import type { Doc, Id } from './_generated/dataModel';
-import { verifiedImageMatches } from './catMedia';
+import { verifiedImageMatches } from './catMediaEligibility';
 import { specification, type UseEvidence } from '../lib/specSheet';
 
 // Add only reviewed, public use evidence for the exact published revision.
@@ -17,7 +17,7 @@ function listing(ctx: QueryCtx, productId: Id<'commerceProducts'>, channel: 'hou
     .unique();
 }
 
-async function resolve(ctx: QueryCtx, house: Doc<'commerceListings'>, variantId: string) {
+export async function resolveSheet(ctx: QueryCtx, house: Doc<'commerceListings'>, variantId: string) {
   if (!house.published || house.channel !== 'house') return null;
   const { productId, snapshot, revision, updatedAt } = house;
   const matches = snapshot.variants.filter((o) => o.id === variantId);
@@ -120,7 +120,7 @@ export const get = query({
     const id = ctx.db.normalizeId('commerceProducts', productId);
     if (!id || id !== productId) return null;
     const house = await listing(ctx, id, 'house');
-    return house ? resolve(ctx, house, variantId) : null;
+    return house ? resolveSheet(ctx, house, variantId) : null;
   },
 });
 
@@ -135,7 +135,11 @@ export const retailOptions = query({
     ]);
     if (!house?.published || !store?.published) return [];
     const live = new Set(store.snapshot.variants.map((o) => o.id));
-    return house.snapshot.variants.filter((o) => live.has(o.id)).map((o) => o.id);
+    const ids = [];
+    for (const option of house.snapshot.variants) {
+      if (live.has(option.id) && await resolveSheet(ctx, house, option.id)) ids.push(option.id);
+    }
+    return ids;
   },
 });
 
@@ -151,7 +155,7 @@ export const currentFile = internalQuery({
   args: identity,
   handler: async (ctx, { productId, variantId }) => {
     const house = await listing(ctx, productId, 'house');
-    const sheet = house && await resolve(ctx, house, variantId);
+    const sheet = house && await resolveSheet(ctx, house, variantId);
     const file = sheet && await cached(ctx, productId, variantId);
     return file && file.source === JSON.stringify(convexToJson(sheet)) ? file.fileId ?? null : null;
   },
@@ -172,7 +176,7 @@ export const record = internalMutation({
   args: { ...identity, source: v.string(), fileId: v.optional(v.id('_storage')), error: v.optional(v.string()) },
   handler: async (ctx, a) => {
     const house = await listing(ctx, a.productId, 'house');
-    const sheet = house && await resolve(ctx, house, a.variantId);
+    const sheet = house && await resolveSheet(ctx, house, a.variantId);
     const old = await cached(ctx, a.productId, a.variantId);
     if (!sheet || JSON.stringify(convexToJson(sheet)) !== a.source || (old?.fileId && old.source === a.source)) {
       if (a.fileId) await ctx.storage.delete(a.fileId);
@@ -193,7 +197,7 @@ export const refresh = internalMutation({
     if (!house?.published || house.channel !== 'house') return;
     for (const option of house.snapshot.variants) {
       const args = { productId: house.productId, variantId: option.id };
-      const sheet = await resolve(ctx, house, option.id);
+      const sheet = await resolveSheet(ctx, house, option.id);
       if (!sheet) continue;
       const file = await cached(ctx, house.productId, option.id);
       if (!file?.fileId || file.source !== JSON.stringify(convexToJson(sheet)))
@@ -225,7 +229,7 @@ export const reviewPage = internalQuery({
     const page = [];
     for (const house of result.page) {
       for (const option of house.snapshot.variants) {
-        const sheet = await resolve(ctx, house, option.id);
+        const sheet = await resolveSheet(ctx, house, option.id);
         const file = await cached(ctx, house.productId, option.id);
         page.push({
           cacheStatus: !sheet || !file ? 'missing' : file.source !== JSON.stringify(convexToJson(sheet)) ? 'stale'

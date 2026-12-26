@@ -23,7 +23,7 @@ const ADMIN = 'owner@louiemae.com';
 const NOW = Date.now();
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW });
   process.env.CJ_ADMIN_EMAILS = ADMIN;
 });
 afterEach(() => {

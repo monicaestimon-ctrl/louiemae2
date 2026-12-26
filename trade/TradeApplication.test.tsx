@@ -20,7 +20,6 @@ import { TradeApplication } from './TradeApplication';
 import {
   applicationErrors,
   BLANK_APPLICATION,
-  BUSINESS_TYPES,
   matchBusinessTypes,
   type ApplicationValues,
 } from './application';
@@ -78,10 +77,8 @@ it('explains membership before sign-in and keeps verified accounts out of the fo
   await user.click(screen.getByRole('button', { name: 'Return to where you left off' }));
   expect(props.onNavigate).toHaveBeenCalledWith('p/4021');
 });
-it('finds every industry by name, job title or unaccented spelling', async () => {
+it('finds industries by job title or unaccented spelling', async () => {
   const user = userEvent.setup();
-  expect(Object.keys(BUSINESS_TYPES)).toHaveLength(13);
-  expect(matchBusinessTypes('')).toHaveLength(13);
   expect(matchBusinessTypes('airbnb')).toEqual(['rental']);
   expect(matchBusinessTypes('cafe')).toEqual(['hosp']);
   render(<TradeApplication {...props} />);

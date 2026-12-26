@@ -468,8 +468,10 @@ export const adminEmailQueue = query({
   handler: async (ctx, a) => {
     await requireCjAdminIdentity(ctx);
     const all = await ctx.db.query('holmEmailDeliveries').order('desc').take(300);
+    const attention = await ctx.db.query('holmEmailDeliveries')
+      .withIndex('by_attention', q => q.eq('needsAttention', true)).order('asc').collect();
     const counts = {
-      needsAttention: 0,
+      needsAttention: attention.length,
       queued: 0,
       sending: 0,
       accepted: 0,
@@ -478,16 +480,11 @@ export const adminEmailQueue = query({
       failed: 0,
     };
     for (const row of all) {
-      if (row.needsAttention) counts.needsAttention++;
       counts[row.status]++;
     }
     const filter = a.filter ?? 'needs_attention';
-    const filtered = all.filter((row) => {
-      if (filter === 'all') return true;
-      if (filter === 'needs_attention') return row.needsAttention;
-      return row.status === filter;
-    });
-    filtered.sort((x, y) => y.updatedAt - x.updatedAt);
+    const filtered = filter === 'needs_attention' ? attention
+      : all.filter(row => filter === 'all' || row.status === filter).sort((x, y) => y.updatedAt - x.updatedAt);
     return {
       counts,
       items: filtered.slice(0, 100).map(serializeDelivery),

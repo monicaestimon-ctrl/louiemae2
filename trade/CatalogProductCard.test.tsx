@@ -107,7 +107,7 @@ describe('typed catalog product controls', () => {
     expect(screen.getByText('Retail $199')).toBeInTheDocument();
     expect(screen.queryByText('Trade price')).toBeNull();
     props.rerender(<CatalogProductCard {...props} product={{ ...p, price: Number.NaN }} />);
-    expect(screen.getByText('Price on request')).toBeInTheDocument();
+    expect(screen.getByText('Trade pricing available with approval.')).toBeInTheDocument();
     // Trade-only listings carry no retail amount: the shown amount is still marked as the trade price.
     props.rerender(<CatalogProductCard {...props} mode="trade" product={{ ...p, price: Number.NaN }} />);
     expect(screen.getByText('$179.10')).toBeInTheDocument();

@@ -15,7 +15,8 @@ export function inventoryHealth(feed: Feed | null, now: number) {
   const remainingMs = Math.max(0, expiresAt - now);
   return {
     feedId, observedAt, importedAt, expiresAt, remainingMs,
-    dailyMissed: now - Math.min(observedAt, importedAt) >= 24 * hour,
+    // Supplier reports are effective around 01:00 Central but imported at 07:30.
+    dailyMissed: now - Math.min(observedAt, importedAt) >= 32 * hour,
     state: observedAt > now || !remainingMs ? 'expired' as const
       : remainingMs <= 12 * hour ? 'approaching' as const : 'current' as const,
   };

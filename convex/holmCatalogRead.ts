@@ -1,7 +1,9 @@
 import { approvedAshcroftOffer } from './catAshcroftOffer';
 import type { Doc } from './_generated/dataModel';
 import type { MutationCtx, QueryCtx } from './_generated/server';
-import { ashcroftAvailable } from './ashcroftInventory';
+import { ashcroftAvailable, latestFeed } from './ashcroftInventory';
+import { ashcroftQuantity } from '../lib/ashcroftInventory';
+import { resolveSheet } from './specSheets';
 import { listingReady } from './commerceReadiness';
 import { assertSellable, isCurrentPrice } from './catCore';
 import { isCommerceError } from '../lib/errors';
@@ -109,7 +111,7 @@ export async function pricedListing(ctx: Ctx, listing: Doc<'commerceListings'>, 
 }
 
 /** Resolve a House listing through the same current authority for pages and saved identities. */
-export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'>, trade: boolean, now: number) {
+export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'>, trade: boolean, now: number, includeUnavailable = false) {
   const product = await ctx.db.get(listing.productId);
   if (!product || !listing.published || listing.channel !== 'house') return null;
   const s = listing.snapshot;
@@ -118,7 +120,7 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
     .withIndex('by_product_channel', q => q.eq('productId', product._id).eq('channel', 'retail')).unique();
   const publicOption = (id: string) => store?.published && !store.planningOnly
     ? store.snapshot.variants.find(v => v.id === id) : undefined;
-  let variants: { id: string; name: string; image?: string; minimum: number; increment: number; piecesPerPack?: number; retail: number | null; trade: number | null }[] = [];
+  let variants: { id: string; name: string; image?: string; minimum: number; increment: number; piecesPerPack?: number; stockStatus?: 'below_minimum' | 'unconfirmed'; retail: number | null; trade: number | null }[] = [];
   let inStock = true;
   if (product.provider === 'zuo') {
     if (!flag('TRADE_CHECKOUT_V2_ENABLED')) return null;
@@ -141,9 +143,8 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
     }
   } else {
     const priced = await pricedListing(ctx, listing);
-    if (!priced) return null;
-    inStock = priced.inStock;
-    variants = priced.variants.map(x => {
+    inStock = priced?.inStock ?? false;
+    variants = (priced?.variants ?? []).map(x => {
       const match = publicOption(x.id);
       const rate = match && store && product.provider === 'ashcroft' && store.pricingMode !== 'approved_v2'
         ? retailDelivery(store.snapshot.category, store.snapshot.name) : null;
@@ -153,6 +154,21 @@ export async function catalogItem(ctx: QueryCtx, listing: Doc<'commerceListings'
         retail: x.retail > 0 && amount === x.retail && match?.minimum === x.minimum && match.increment === x.increment ? x.retail : null,
         trade: trade ? x.trade : null };
     });
+  }
+  // Saved options and direct links can still show approved documents during a
+  // supplier hold. Never return an expired offer or substitute another option.
+  if (includeUnavailable && product.provider === 'ashcroft' && variants.length < s.variants.length) {
+    const feed = await latestFeed(ctx);
+    for (const option of s.variants) {
+      if (variants.some(v => v.id === option.id)) continue;
+      const sheet = await resolveSheet(ctx, listing, option.id);
+      if (!sheet) continue;
+      const sku = listing.fulfillment?.find(r => r.id === option.id)?.sku;
+      const count = ashcroftQuantity(feed, sku, now);
+      variants.push({ id: option.id, name: option.name, minimum: option.minimum, increment: option.increment,
+        image: sheet.image, retail: null, trade: null,
+        stockStatus: count !== null && count < option.minimum ? 'below_minimum' : 'unconfirmed' });
+    }
   }
   if (!variants.length) return null;
   const imageMedia = s.imageMedia?.filter(m => m.variantIds.some(id => variants.some(v => v.id === id)));

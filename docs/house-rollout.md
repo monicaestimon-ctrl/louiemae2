@@ -51,13 +51,13 @@ Verify each published option in logged-out and approved views. Reconcile availab
 
 ## Inventory and tests
 
-`houseRolloutInventory:health` is operations-only. The half-hourly monitor warns once per feed after 24 hours without a fresh observation/import and again at 12 hours remaining. Existing `sysAlerts.check` handles missing and expired feeds. Both use the operations review queue and notification outbox. Verify actual delivery separately. Reconcile a genuinely newer dated attachment and check the new observation and expiry. Never redate an old file.
+`houseRolloutInventory:health` is operations-only. The half-hourly monitor warns once per feed after 32 hours without a fresh observation/import and again at 12 hours remaining. Existing `sysAlerts.check` handles missing and expired feeds. Both use the operations review queue and notification outbox. Verify actual delivery separately. Reconcile a genuinely newer dated attachment and check the new observation and expiry. Never redate an old file.
 
 ```powershell
 npx.cmd vitest run convex/houseRollout.test.ts scripts/v2/house-rollout.test.ts convex/ashcroftInventory.test.ts convex/catalogV2.test.ts
 ```
 
-Fixtures use synthetic local records, all 74 original Ashcroft public option IDs, approved-buyer checkout line resolution and a representative counted Zuo pack. The CLI test checks all 299 pairs. These checks do not establish live evidence, real payments, customer delivery or supplier acceptance.
+Fixtures use synthetic local records, all 74 original Ashcroft public option IDs, approved-buyer checkout line resolution and a representative counted Zuo pack. The CLI test checks all 299 pairs. A separate local run exercised all 74 original option IDs and one Zuo two-piece pack with synthetic stock, tax and payment events. Each passed a signed estimate, trade checkout intent, session attachment, payment processing and a duplicate notification with exactly one order. These checks do not establish live evidence, real payments, customer delivery or supplier acceptance.
 
 ## Documents and communication
 

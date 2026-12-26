@@ -188,9 +188,9 @@ it('warns once per observation and threshold, leaving expiry to the existing ale
     validUntil: now + 80 * hour, rows: [{ sku: 'TEST', quantity: 1 }] };
   const _id = await t.run(ctx => ctx.db.insert('ashcroftInventoryFeeds', feed));
   expect(inventoryHealth({ ...feed, _id }, now + 72 * hour).state).toBe('expired');
-  for (const elapsed of [23, 24, 24, 60, 61, 72]) {
+  for (const elapsed of [24, 31, 32, 32, 60, 61, 72]) {
     vi.setSystemTime(now + elapsed * hour);
     await t.mutation(internal.houseRolloutInventory.check, {});
-    expect(await t.run(ctx => ctx.db.query('sysNotifications').collect())).toHaveLength(elapsed < 24 ? 0 : elapsed < 60 ? 1 : 2);
+    expect(await t.run(ctx => ctx.db.query('sysNotifications').collect())).toHaveLength(elapsed < 32 ? 0 : elapsed < 60 ? 1 : 2);
   }
 });

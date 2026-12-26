@@ -20,6 +20,19 @@ async function seed(t:Test) {
   await t.mutation(internal.ashcroftInventory.reconcile,{source:'Isolated stock fixture',sha256:'a'.repeat(64),observedAt:Date.now(),rows:[{sku:'SOF00401401',quantity:10}]});
   return source;
 }
+it('keeps raw House snapshots staff-only and withholds comparisons when the retail listing is withdrawn', async () => {
+  const t = convexTest(schema, modules);
+  const source = await seed(t);
+  await expect(t.query(api.commerce.catalog, { channel: 'house', customerView: true,
+    paginationOpts: { cursor: null, numItems: 24 } })).rejects.toThrow();
+  await t.run(async ctx => {
+    const store = await ctx.db.query('commerceListings').withIndex('by_product_channel',
+      q => q.eq('productId', source.productId).eq('channel', 'retail')).unique();
+    await ctx.db.patch(store!._id, { published: false });
+  });
+  expect((await t.query(api.holm.catalog, {})).items[0].variants[0]).toMatchObject({ retail: null, trade: null });
+});
+
 it.each([0,5000])('withdraws a missing-cost or unfunded offer (%s) from reads and authoritative quote creation',async cost=>{
   const t=convexTest(schema,modules),source=await seed(t);
   const page=()=>t.query(api.holm.catalogPage,{paginationOpts:{cursor:null,numItems:24}});

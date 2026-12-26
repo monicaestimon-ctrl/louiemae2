@@ -4,7 +4,6 @@ import { ArrowRight, Minus, Plus, X, ShoppingBag } from 'lucide-react';
 import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { categories, range, type PublicFurniture } from '../lib/furniture';
-import { CommerceCatalog } from '../components/CommerceCatalog';
 
 type Selection = { productId: string; variantId: string; quantity: number };
 const storageKey = 'house-of-louie-mae-quote-v1';
@@ -247,7 +246,7 @@ export function FurnitureCatalog() {
             )}
           </>
         )}
-        {!preview && <CommerceCatalog channel="house" />}
+        {!preview && <p><a href="/trade#discover">Explore trade furniture at House of Louie Mae</a></p>}
         <section id="how-it-works" className="fh-how">
           {[
             ['01', 'Choose your pieces', 'Select your preferred finishes and quantities.'],

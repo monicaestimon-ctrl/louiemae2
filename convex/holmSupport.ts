@@ -1,6 +1,7 @@
 import { v } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import type { Doc } from './_generated/dataModel';
+import { rateLimit } from './sysCore';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { isPartner, isVerified, viewer } from './holmAccess';
 import {
@@ -203,6 +204,9 @@ export const submit = mutation({
     }
 
     const accountStatus = resolveAccountSupportState(me?.profile, Boolean(me));
+    if (!emailVerified && !await rateLimit(ctx, 'house:unverified-support', 20, 0.5)) {
+      throw new Error('Support is busy. Please try again in a few minutes.');
+    }
     const dailyLimit = accountStatus === 'approved' ? 15 : 5;
     const recent = me
       ? await ctx.db
@@ -316,9 +320,8 @@ export const submit = mutation({
       text: formatCustomerSupportAckEmail({
         reference,
         kind: a.kind,
-        subject,
-        projectName,
-        orderReference,
+        subject: emailVerified ? subject : 'House support request',
+        ...(emailVerified ? { projectName, orderReference } : {}),
         ownerName: rep.name,
         ownerEmail: rep.email,
       }),
@@ -381,7 +384,7 @@ export const adminQueue = query({
   },
   handler: async (ctx, a) => {
     await requireCjAdminIdentity(ctx);
-    const status = a.status ?? 'all';
+    const status = a.status ?? 'open';
     const rows =
       status === 'all'
         ? await ctx.db.query('holmSupportRequests').order('desc').take(200)

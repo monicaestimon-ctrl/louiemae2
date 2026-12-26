@@ -10,6 +10,7 @@ export type LiveVariant = {
   minimum: number;
   increment: number;
   piecesPerPack?: number;
+  stockStatus?: 'below_minimum' | 'unconfirmed';
   retail: number | null;
   /** Trade amount in cents, available to approved accounts only. */
   trade: number | null;
@@ -61,6 +62,7 @@ export type HolmProduct = {
   trade: number | null; // trade, dollars (verified accounts only)
   seats: number;
   oos: boolean;
+  stockStatus?: LiveVariant['stockStatus'];
   note: string;
   facts: string;
   img: string;
@@ -142,7 +144,8 @@ export function liveProducts(items: LiveItem[], preserveOrder = false): HolmProd
       price: v0.retail === null ? Number.NaN : v0.retail / 100,
       trade: v0.trade === null ? null : v0.trade / 100,
       seats: facets.seats,
-      oos: !item.inStock,
+      oos: !item.inStock || !!v0.stockStatus,
+      stockStatus: v0.stockStatus,
       note: item.description,
       facts: item.facts,
       img: v0.image || item.images[0] || '',

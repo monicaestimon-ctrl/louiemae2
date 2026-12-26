@@ -3,7 +3,7 @@ import { usePaginatedQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { api } from '../convex/_generated/api';
 import { formatPrice } from '../lib/formatPrice';
-import { SpecSheetLink } from '../components/SpecSheetLink';
+import { RetailSpecSheets } from '../components/SpecSheetLink';
 import { TradeContact } from './TradeContact';
 
 // Use only currently public retail cards. Planning is a reference for an
@@ -36,8 +36,7 @@ export default function PlanningLibrary({ me }: { me: FunctionReturnType<typeof 
           <h2 style={{ fontSize: 24, marginBlock: 12 }}>{p.name}</h2>
         </a>
         <p className="help">Inquiry only · Retail {p.variants.length > 1 && 'from '}{formatPrice(p.price)}</p>
-        {p.fulfillmentProvider === 'ashcroft' && p.variants.map(v =>
-          <SpecSheetLink key={v.id} productId={p._id} variantId={v.id} label={p.variants.length > 1 ? 'Specifications · ' + v.name : undefined} />)}
+        <RetailSpecSheets productId={p._id} variants={p.variants} />
         <div style={{ marginTop: 10 }}>
           <button type="button" className="btn btn-line btn-sm" aria-expanded={selected === p._id}
             onClick={() => setSelected(selected === p._id ? '' : p._id)}>

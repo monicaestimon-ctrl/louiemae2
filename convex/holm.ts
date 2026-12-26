@@ -17,11 +17,10 @@ import { internal } from './_generated/api';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { address } from './commerceTables';
 import { clientShow, holmBusinessType, holmBuyingFor, taxDecision, tradeDecision } from './holmTables';
-import { checkTradeUpload, currentExemptions, latestApplication, recordExemption, taxSummary } from './holmApplications';
+import { checkTradeUpload, currentExemptions, latestApplication, recordExemption, retireExemption, taxSummary } from './holmApplications';
 import { resolveHouseRepForUser } from './holmEmailTracking';
 import { audit } from './sysCore';
 import { BUYING_FOR, TRADE_BUSINESS_TYPES, tradeApplicationErrors, tradeReturnRoute } from '../lib/tradeApplication';
-import { assetIndex, publicAssets } from './holmAssets';
 import { catalogPageOptions } from '../lib/catalogPagination';
 import { holmIdentityState } from './holmIdentityMaintenance';
 import { holmLegacyId } from '../lib/holmProductIdentity';
@@ -173,7 +172,7 @@ export const catalogLegacyItems = query({
       const match = matches[0];
       const listing = match ? await ctx.db.get(match.listingId) : null;
       const valid = match && listing?.productId === match.productId && holmLegacyId(match.productId) === legacyId;
-      const item = valid ? await catalogItem(ctx, listing, trade, now) : null;
+      const item = valid ? await catalogItem(ctx, listing, trade, now, true) : null;
       items.push({ legacyId, status: item ? 'resolved' as const : 'unavailable' as const, item });
     }
     return { ready: true, items };
@@ -194,7 +193,7 @@ export const catalogItems = query({
       const listing = normalized ? await ctx.db.query('commerceListings')
         .withIndex('by_product_channel', q => q.eq('productId', normalized).eq('channel', 'house'))
         .unique() : null;
-      const item = listing ? await catalogItem(ctx, listing, trade, now) : null;
+      const item = listing ? await catalogItem(ctx, listing, trade, now, true) : null;
       results.push({ productId, item });
     }
     return results;
@@ -210,33 +209,11 @@ export const catalog = query({
       .query('commerceListings')
       .withIndex('by_channel_published', (q) => q.eq('channel', 'house').eq('published', true))
       .take(300);
-    const assets = await assetIndex(ctx);
+    const now = Date.now();
     const out = [];
     for (const listing of listings) {
-      const priced = await pricedListing(ctx, listing);
-      if (!priced) continue;
-      const s = listing.snapshot;
-      out.push({
-        id: listing.productId,
-        name: s.name,
-        description: s.description,
-        category: s.category,
-        images: s.images,
-        imageMedia: s.imageMedia,
-        facts: s.facts,
-        assets: await publicAssets(ctx, assets.get(listing.productId), s.facts),
-        inStock: priced.inStock,
-        variants: priced.variants.map((x) => ({
-          id: x.id,
-          name: x.name,
-          image: x.image,
-          minimum: x.minimum,
-          increment: x.increment,
-          retail: x.retail,
-          // Trade prices only reach verified trade accounts.
-          trade: trade ? x.trade : null,
-        })),
-      });
+      const item = await catalogItem(ctx, listing, trade, now);
+      if (item) out.push(item);
     }
     return { trade, items: out };
   },
@@ -382,6 +359,7 @@ export const applyTrade = mutation({
     if (a.certificateId) await checkTradeUpload(ctx, a.certificateId);
     // Keep a certificate already on file, with its review, unless this submission replaces it.
     const kept = a.taxRequested && !a.certificateId ? previous : null;
+    if (previous && !kept) await retireExemption(ctx, previous, me.email);
     const now = Date.now();
     const name = input.businessName;
     // Every submission is a new row, so earlier answers and decisions stay as they were.
@@ -442,6 +420,7 @@ export const submitTaxCertificate = mutation({
     if (!app || app.status === 'rejected' || app.status === 'revoked')
       throw new CommerceError('FORBIDDEN', undefined, `Contact ${await houseContact(ctx, me.userId)} about this certificate.`);
     await checkTradeUpload(ctx, a.certificateId);
+    await retireExemption(ctx, app, me.email);
     await ctx.db.patch(app._id, { certificateId: a.certificateId, taxRequested: true, taxReview: undefined });
     // The replaced file and its review stay in the audit trail.
     await audit(ctx, {
@@ -881,9 +860,10 @@ export const myQuoteRequests = query({
       .withIndex('by_user', (q) => q.eq('userId', me.userId))
       .order('desc')
       .take(50);
-    return Promise.all(
+    const requests = await Promise.all(
       rows.map(async (r) => {
         const p = await ctx.db.get(r.commerceProjectId);
+        if (!isVerified(me.profile) && p?.status !== 'paid' && p?.status !== 'fulfilled') return null;
         return {
           reference: String(r.commerceProjectId).slice(-8).toUpperCase(),
           projectName: r.projectName,
@@ -895,6 +875,7 @@ export const myQuoteRequests = query({
         };
       })
     );
+    return requests.filter(request => request !== null);
   },
 });
 

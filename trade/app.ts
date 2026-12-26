@@ -375,7 +375,7 @@ function FilmStudy({ctx,fk,setFk}){
       ${P0&&html`<div className="rh-card" style=${{left:`clamp(160px, ${pick.x}%, calc(100% - 160px))`,top:`max(260px, ${pick.y}%)`}} onClick=${e=>e.stopPropagation()} role="dialog" aria-label=${P0.name}>
         <button className="rh-x" aria-label="Close" onClick=${()=>setPick(null)}>${I('x',{width:14})}</button>
         <h3>${P0.name}</h3><p>${P0.line}</p>
-        <div className="rh-price"><b>${ctx.mode==='trade'?fmt(tp(P0),true):fmt(P0.price,true)}</b>${ctx.mode==='trade'&&html`<s>${fmt(P0.price,true)}</s>`}</div>
+        <div className="rh-price"><b>${ctx.mode==='trade'?fmt(tp(P0),true):Number.isFinite(P0.price)?fmt(P0.price,true):'Trade pricing available with approval.'}</b>${ctx.mode==='trade'&&Number.isFinite(P0.price)&&P0.price>tp(P0)&&html`<s>${fmt(P0.price,true)}</s>`}</div>
         <div className="rh-card-act"><button className="rh-btn solid sm" onClick=${()=>ctx.addToTray(P0.id,1,null)}>${I('plus',{width:15})} Add to tray</button><button className="rh-btn sm" onClick=${()=>ctx.openPin(P0.id)}>Details</button></div>
       </div>`}
     </div>
@@ -606,7 +606,7 @@ function Collection({ctx}){
         ${list.map((p,i)=>html`<article key=${p.id} className="lx-piece" data-r style=${{'--i':i%4+1}}>
           <button className=${"lx-stage"+([8,12].includes(p.id)?" hang":"")} onClick=${()=>ctx.openPin(p.id)} aria-label=${'View '+p.name+' '+p.line}>
             <span className="lx-cut"><img src=${cut(p.id)} alt="" loading="lazy" style=${{aspectRatio:cutWH(p.id).join('/')}}/></span><i className="lx-floor"></i>
-            ${p.oos&&html`<span className="lx-tag">Restock on request</span>`}
+            ${p.oos&&html`<span className="lx-tag">${p.stockStatus==='unconfirmed'?'Check availability':'Restock on request'}</span>`}
           </button>
           <div className="lx-chip glass light">
             <div className="lx-chip-t"><b>${p.name}</b><span>${p.line}</span></div>
@@ -787,14 +787,6 @@ const CARE={
 
 const CAT_OF={sofa:'Seating',sectional:'Seating',bench:'Seating',ottoman:'Seating',chair:'Seating',stool:'Seating',table:'Tables',lighting:'Décor'};
 
-// Project pricing on a project's trade subtotal: extra 3% over $10,000, extra 5% over $25,000. The server also holds every piece above its margin floor.
-// Legacy tray previews do not promise project discounts; the approved basket calculator resolves them.
-const PROJECT_TIERS=[];
-
-const tierOf=t=>({rate:0,next:null});
-
-const pct=r=>Math.round(r*100)+'%';
-
 const tierLine=()=> 'Project pricing is confirmed for eligible items in your quote.';
 
 function pairsFor(p,n=3){
@@ -903,7 +895,7 @@ function PinDetail({ctx}){
   const onBoards=[...ctx.boards.filter(b=>b.pins.some(x=>sameProjectSelection(x,{pid:p.id,lid:p.lid,vid:p.vid}))).map(b=>({t:b.title,by:'You'})),...COMMUNITY.filter(b=>b.items.includes(p.id)).map(b=>({t:b.title,by:b.by}))];
   const room=ROOMS[ctx.space];const F=texture(room.floor);const L=texture('lime');
   const cm=p.dimsCm?.w??p.widthCm??100,hcm=Math.round(p.dimsCm?.h??cm/(p.cutAR||1));
-  const projectSelection=resolveProjectItems(P.items,ctx.projectCatalog.products);const projTrade=projectSelection.missing.length?NaN:projectSelection.resolved.reduce((s,i)=>s+tp(i.p)*i.qty,0);const after=projTrade+tp(p)*qty;
+
   const add=(el)=>{ctx.addToProject(p.id,qty,P.id,Z,el||stageRef.current?.querySelector('.pp-cut'))};
   const bundleItems=bundle.map(byId);const bundleTot=bundleItems.reduce((s,x)=>s+pr(x,ctx.mode),0);
   const onTilt=e=>{const r=e.currentTarget.getBoundingClientRect();setTilt([((e.clientX-r.left)/r.width-.5)*10,((e.clientY-r.top)/r.height-.5)*-6])};
@@ -959,11 +951,11 @@ function PinDetail({ctx}){
         <span className="mono ix-dim">${p.sku} · ${TYPE[p.type].replace(/s$/,'')} · ${MAT[p.mat]}</span>
         <h1>${p.name}</h1><p className="pp-line">${p.line}</p>
         <div className="pp-price">
-          <b className="num">${Number.isFinite(unit)?(hasTrade?'Trade ':'Retail ')+fmt(unit,true):'Price on request'}</b>
+          <b className="num">${p.oos?'Availability pending':Number.isFinite(unit)?(hasTrade?'Trade ':'Retail ')+fmt(unit,true):'Trade pricing available with approval.'}</b>
           ${hasTrade&&Number.isFinite(p.price)&&unit<p.price&&html`<span className="mono">Retail ${fmt(p.price,true)}</span><span className="save-pill">Save ${fmt(p.price-unit)}</span>`}
-          ${ctx.mode==='retail'&&(!ctx.me.verified||p.trade>0)&&html`<button className="lnk" onClick=${()=>ctx.me.verified?ctx.setMode('trade'):applyFromPiece()}>${ctx.me.tradeStatus==='pending'?'Approval pending':ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='needs_info'||ctx.me.tradeStatus==='rejected'?'Review your application':'Apply to see your trade price'}</button>`}
+          ${ctx.mode==='retail'&&!p.oos&&(!ctx.me.verified||p.trade>0)&&html`<button className="lnk" onClick=${()=>ctx.me.tradeStatus==='revoked'?ctx.go('account'):ctx.me.verified?ctx.setMode('trade'):applyFromPiece()}>${ctx.me.tradeStatus==='revoked'?'Contact Monica about your account':ctx.me.tradeStatus==='pending'?'Approval pending':ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='needs_info'||ctx.me.tradeStatus==='rejected'?'Review your application':'Apply to see your trade price'}</button>`}
         </div>
-        ${p.oos&&html`<div className="note">${I('pin',{width:18})}<span>Out of stock at the supplier. Add it to a project and we'll confirm restock timing with your quote.</span></div>`}
+        ${p.oos&&html`<div className="note">${I('pin',{width:18})}<span>${p.stockStatus==='unconfirmed'?'Availability needs confirmation. Ask Monica before specifying this piece.':'Below the order minimum. Ask Monica about restocking.'}</span></div>`}
 
         <div className="pp-block">
           <span className="pp-lbl">Finish</span>
@@ -981,7 +973,7 @@ function PinDetail({ctx}){
             <div className="qty"><button onClick=${()=>setQty(Math.max(p.minimum||1,qty-(p.increment||1)))} aria-label="Fewer">−</button><span>${qty}</span><button onClick=${()=>setQty(qty+(p.increment||1))} aria-label="More">+</button></div>
             ${[2,4,8,12].filter(n=>n>=(p.minimum||1)&&(n-(p.minimum||1))%(p.increment||1)===0).map(n=>html`<button key=${n} className=${'chip'+(qty===n?' on':'')} onClick=${()=>setQty(n)}>×${n}</button>`)}
           </div>
-          <div className="pp-math"><span>${p.seats?`${p.seats*qty} seats`:'Lighting'}</span><span>·</span><span className="num">${fmt(unit*qty)} ${hasTrade?'trade':'retail'}</span></div>
+          ${Number.isFinite(unit)&&html`<div className="pp-math"><span>${p.seats?`${p.seats*qty} seats`:'Lighting'}</span><span>·</span><span className="num">${fmt(unit*qty)} ${hasTrade?'trade':'retail'}</span></div>`}
         </div>
 
         <div className="pp-block">
@@ -994,7 +986,7 @@ function PinDetail({ctx}){
           <button ref=${addRef} className="btn btn-ink btn-lg pp-add" onClick=${e=>add()}>${I('tray',{width:18})} Add ${qty>1?qty+' ':''}to ${P.name}</button>
           ${p.checkoutMode==='v2'&&hasTrade&&!p.oos&&html`<button className="btn btn-cog btn-lg" aria-expanded=${buying} onClick=${()=>setBuying(!buying)}>${buying?'Close checkout':'Buy now'}</button>
             ${buying&&html`<${DeliveryBoundary}><${ProjectDeliveryPanel} key=${p.lid+':'+p.vid+':'+qty} lines=${[{productId:p.lid,variantId:p.vid,packs:qty}]} automatic=${true} approved=${true}/></>`}`}
-          <div className="pp-tier"><span>${tierLine(after,P.name)}</span></div>
+          <div className="pp-tier"><span>${tierLine()}</span></div>
           <${SpecSheetLink} productId=${p.lid} variantId=${p.vid}/>
           <${TradeContact} context="product" compact=${true} productId=${p.lid} productName=${p.full} ...${ctx.me}/>
           <div className="row pp-acts">
@@ -1037,7 +1029,7 @@ function PinDetail({ctx}){
     </section>
 
     <div className=${'pp-mini'+(mini?' show':'')} inert=${!mini} aria-hidden=${!mini}>
-      <img src=${cut(p.id)} alt=""/><span><b>${p.name}</b><small className="mono">${fmt(unit*qty)} · ${qty} × ${hasTrade?'trade':'retail'}</small></span>
+      <img src=${cut(p.id)} alt=""/><span><b>${p.name}</b>${Number.isFinite(unit)&&html`<small className="mono">${fmt(unit*qty)} · ${qty} × ${hasTrade?'trade':'retail'}</small>`}</span>
       <button className="btn btn-cog" onClick=${()=>add()}>${I('tray',{width:16})} Add to ${P.name}</button>
     </div>
   </div><//>`;
@@ -1250,8 +1242,8 @@ function Tray({ctx,open=true}){
     });
     setTab('tray');
   };
-  const retail=items.reduce((s,i)=>s+i.p.price*i.qty,0);const trade=items.reduce((s,i)=>s+tp(i.p)*i.qty,0);const tier=tierOf(trade);const tierOn=!v2&&ctx.mode==='trade'&&tier.rate>0;const tierSave=tierOn?trade*tier.rate:0;
-  const sub=(ctx.mode==='trade'?trade:retail)-tierSave;const seats=items.reduce((s,i)=>s+i.p.seats*i.qty,0);
+  const retail=items.reduce((s,i)=>s+i.p.price*i.qty,0);const trade=items.reduce((s,i)=>s+tp(i.p)*i.qty,0);
+  const sub=ctx.mode==='trade'?trade:retail;const seats=items.reduce((s,i)=>s+i.p.seats*i.qty,0);
   const palette=[];items.forEach(i=>{const w=i.p.price*i.qty;const f=palette.find(x=>cdist(x.c,i.p.tone)<20);f?f.w+=w:palette.push({c:i.p.tone,w})});
   const line=(i,fn)=>upd(p=>({...p,items:p.items.map(x=>sameSavedRow(x,i)?fn(x):x).filter(Boolean)}));
   const remove=i=>{const projectId=proj.id;const saved={pid:i.pid,lid:i.lid,vid:i.vid,qty:i.qty,zone:i.zone};line(i,()=>null);ctx.toast(`${i.p.name} removed`,{label:'Undo',fn:()=>setTrayState(t=>({...t,projects:restoreProjectItem(t.projects,projectId,saved)}))})};
@@ -1315,7 +1307,7 @@ function Tray({ctx,open=true}){
                 <div className="meta"><span className="row" style=${{gap:5}}><span className="dot" style=${{background:i.p.tone}}></span>${MAT[i.p.mat]}</span><span className="mono">${i.p.sku}</span>${i.p.oos?html`<span className="tv-status warn">Restock check</span>`:html`<span className="tv-status">Ready to quote</span>`}</div>
                 <div className="meta"><button className="lnk" onClick=${()=>saveLater(i)}>Save for later</button><button className="lnk" onClick=${()=>remove(i)}>Remove</button><span className="mute hide-sm">Drag to another area</span></div></div>
               <div className="qty sm"><button aria-label="Fewer" onClick=${()=>line(i,x=>({...x,qty:Math.max(i.p.minimum,x.qty-i.p.increment)}))}>−</button><span>${i.qty}</span><button aria-label="More" onClick=${()=>line(i,x=>({...x,qty:x.qty+i.p.increment}))}>+</button></div>
-              <div className="tot">${ctx.mode==='trade'?html`${fmt(tp(i.p)*i.qty)}<s>${fmt(i.p.price*i.qty)}</s>`:fmt(i.p.price*i.qty)}</div>
+              <div className="tot">${ctx.mode==='trade'?html`${fmt(tp(i.p)*i.qty)}${Number.isFinite(i.p.price)&&i.p.price>tp(i.p)&&html`<s>${fmt(i.p.price*i.qty)}</s>`}`:Number.isFinite(i.p.price)?fmt(i.p.price*i.qty):'Trade pricing available with approval.'}</div>
             </div>`)}
             ${sg&&html`<button className="tv-suggest" onClick=${()=>ctx.addToProject(sg.id,1,proj.id,z,null,true)}><img src=${cut(sg.id)} alt=""/><span><b>Complete the ${z.toLowerCase()}</b><small>Add ${sg.name} ${sg.line.toLowerCase()} · ${fmt(pr(sg,ctx.mode))}</small></span>${I('plus',{width:18})}</button>`}
           </div>`})}
@@ -1359,19 +1351,19 @@ function Tray({ctx,open=true}){
           <div className="meter" style=${{marginTop:8}}><i style=${{width:Math.min(100,seats/proj.target*100)+'%'}}></i></div>
           <p className="help">${seats>=proj.target?'Every planned seat has a piece.':`${proj.target-seats} seats to go.`}</p></div>
         ${palette.length>0&&html`<div><span className="st-h">Material palette</span><div className="palette" style=${{marginTop:8}}>${palette.map(x=>html`<i key=${x.c} style=${{background:x.c,flex:x.w}}></i>`)}</div></div>`}
-        ${!v2&&ctx.mode==='trade'&&html`<div className="tv-tier ${tierOn?'on':''}"><span className="st-h">Project pricing</span><p>${tierLine(trade)}</p></div>`}
+        ${!v2&&ctx.mode==='trade'&&html`<div className="tv-tier"><span className="st-h">Project pricing</span><p>${tierLine()}</p></div>`}
         <div>
           ${Number.isFinite(retail)&&html`<div className="sumrow"><span>Retail subtotal</span><span>${fmt(retail,true)}</span></div>`}
           ${ctx.mode==='trade'&&retail>trade&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Trade savings</span><span>−${fmt(retail-trade,true)}</span></div>`}
-          ${tierOn&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Project pricing · ${pct(tier.rate)}</span><span>−${fmt(tierSave,true)}</span></div>`}
+
           <div className="sumrow"><span>Delivery</span><span>On final quote</span></div>
           <div className="sumrow"><span>Sales tax</span><span>${v2?'Confirmed at checkout':'On final quote'}</span></div>
-          ${!v2&&credit?.balanceCents>0&&html`<label className="sumrow" style=${{cursor:'pointer'}}><span><input type="checkbox" checked=${useCredit} onChange=${e=>setUseCredit(e.target.checked)} style=${{marginRight:8}}/>Use my ${fmt(credit.balanceCents/100,true)} credit</span><span>${useCredit?'−'+fmt(Math.min(credit.balanceCents/100,sub),true):''}</span></label>`}
-          <div className="sumrow total"><span>Merchandise estimate</span><span>${missing.length?ctx.projectReview:fmt(sub-(!v2&&useCredit&&credit?Math.min(credit.balanceCents/100,sub):0),true)}</span></div>
+          ${!v2&&Number.isFinite(sub)&&credit?.balanceCents>0&&html`<label className="sumrow" style=${{cursor:'pointer'}}><span><input type="checkbox" checked=${useCredit} onChange=${e=>setUseCredit(e.target.checked)} style=${{marginRight:8}}/>Use my ${fmt(credit.balanceCents/100,true)} credit</span><span>${useCredit?'−'+fmt(Math.min(credit.balanceCents/100,sub),true):''}</span></label>`}
+          <div className="sumrow total"><span>Merchandise estimate</span><span>${missing.length?ctx.projectReview:!Number.isFinite(sub)?'Pricing pending':fmt(sub-(!v2&&useCredit&&credit?Math.min(credit.balanceCents/100,sub):0),true)}</span></div>
           <p className="help" style=${{marginTop:8}}>Excludes delivery and tax. We confirm your complete total before payment. ${SPLIT_MAY}</p>
         </div>
         ${items.length>0&&(!ctx.me.verified||ctx.mode!=='trade')&&html`<div className="help">
-          <button className="lnk" onClick=${()=>{if(ctx.me.verified)ctx.setMode('trade');else{ctx.setTray(false);ctx.go('trade')}}}>${ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='pending'?'View pending application':'Sign in or apply for a trade account'}</button>
+          <button className="lnk" onClick=${()=>{if(ctx.me.verified)ctx.setMode('trade');else{ctx.setTray(false);ctx.go(ctx.me.tradeStatus==='revoked'?'account':'trade')}}}>${ctx.me.tradeStatus==='revoked'?'Contact Monica about your account':ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='pending'?'View pending application':'Sign in or apply for a trade account'}</button>
           <p>Trade purchases require approval. <a className="lnk" href="https://louiemae.com/collection/furniture?view=products">Shop retail on Louie Mae</a></p>
         </div>`}
         ${!v2&&ctx.me.verified&&ctx.mode==='trade'&&step<2&&html`<button className="btn btn-ink btn-lg" disabled=${!items.length||project.errors.length>0} onClick=${()=>{if(step===1){const errors=contactErrors();if(Object.keys(errors).length){feedback.report(errors);return}}feedback.reset();setStep(step+1)}}>${step===0?'Continue to delivery':'Review request'} ${I('arrow',{width:17})}</button>`}
@@ -1386,7 +1378,7 @@ function Tray({ctx,open=true}){
         ${step>0&&step<3&&html`<button className="lnk" onClick=${()=>setStep(step-1)}>Back</button>`}
         ${project.errors.length===0&&items.length>0&&html`<button className="tv-quote" onClick=${()=>setQc(true)}>${I('link',{width:17})}<span><b>Create a client quote</b><small>One link, your branding, your pricing</small></span>${I('arrow',{width:16})}</button>`}
         <${SpecSheetSet} items=${items.map(i=>({productId:i.p.lid,variantId:i.p.vid}))}/>
-        <${TradeContact} context="project" compact=${true} projectId=${proj.id} projectName=${proj.name} ...${ctx.me}/>
+        <${TradeContact} key=${proj.id} context="project" compact=${true} projectId=${proj.id} projectName=${proj.name} ...${ctx.me}/>
         <div className="note">${I('pin',{width:18})}<span>We confirm availability, lead time and your final price before any payment.</span></div>
       </aside>
     </fieldset>

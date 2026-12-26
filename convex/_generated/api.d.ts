@@ -31,6 +31,7 @@ import type * as catCostValidity from "../catCostValidity.js";
 import type * as catEconomics from "../catEconomics.js";
 import type * as catEvidence from "../catEvidence.js";
 import type * as catMedia from "../catMedia.js";
+import type * as catMediaEligibility from "../catMediaEligibility.js";
 import type * as catMediaProcessing from "../catMediaProcessing.js";
 import type * as catPolicies from "../catPolicies.js";
 import type * as catPriceValidity from "../catPriceValidity.js";
@@ -256,6 +257,7 @@ declare const fullApi: ApiFromModules<{
   catEconomics: typeof catEconomics;
   catEvidence: typeof catEvidence;
   catMedia: typeof catMedia;
+  catMediaEligibility: typeof catMediaEligibility;
   catMediaProcessing: typeof catMediaProcessing;
   catPolicies: typeof catPolicies;
   catPriceValidity: typeof catPriceValidity;

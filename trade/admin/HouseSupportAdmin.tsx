@@ -43,7 +43,7 @@ function blankAlternative(): CuratedAlternative {
 }
 
 function SupportInboxPanel({ ctx }: { ctx: StaffContext }) {
-  const [statusFilter, setStatusFilter] = useState<SupportStatus | 'all'>('all');
+  const [statusFilter, setStatusFilter] = useState<SupportStatus | 'all'>('open');
   const queueQuery = useRecoverableQuery(holmSupportApi.adminQueue, { status: statusFilter });
   const repsQuery = useRecoverableQuery(holmSupportApi.adminListRepresentatives, {});
   const respond = useMutation(holmSupportApi.adminRespond);

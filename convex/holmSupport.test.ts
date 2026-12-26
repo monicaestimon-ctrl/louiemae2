@@ -420,6 +420,9 @@ describe('Section 7: Monica inbox routing, tracked support, sourcing, and delive
     const guestOwnerDelivery = deliveries.find((d) => d.key === `support:${guestReq.id}:owner`);
     const approvedOwnerDelivery = deliveries.find((d) => d.key === `support:${orderIssue.id}:owner`);
     expect(guestOwnerDelivery?.replyTo).toBeUndefined();
+    const guestAck = deliveries.find((d) => d.key === `support:${guestReq.id}:customer`);
+    expect(guestAck?.text).toContain(guestReq.reference);
+    expect(guestAck?.text).not.toContain('Commercial fire rating question');
     expect(approvedOwnerDelivery?.replyTo).toBe('designer@studio.test');
     expect(approvedOwnerDelivery?.to).toBe('Monica@louiemae.com');
 

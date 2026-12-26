@@ -157,7 +157,7 @@ export const submit = mutation({
       `House of Louie Mae — sourcing request ${number}`,
       `Assigned representative: ${rep.name}`,
       `Account: ${me.profile?.businessName || me.email} (${accountStatus})`,
-      `Verified reply email: ${me.email}`,
+      `${me.emailVerified ? 'Verified reply email' : 'Unverified account email'}: ${me.email}`,
       `Piece: ${title}`,
       `Type: ${a.type} · Category: ${a.category}`,
       `Quantity: ${a.quantity}`,
@@ -220,7 +220,7 @@ export const mine = query({
   handler: async (ctx) => {
     const me = await viewer(ctx);
     if (!me) return [];
-    const canViewTradePrice = isVerified(me.profile) || (await isAdmin(ctx));
+    const canViewTradePrice = isVerified(me.profile);
     const defaultRep = await resolveHouseRepForUser(ctx, me.userId);
     const rows = await ctx.db
       .query('holmSourcing')

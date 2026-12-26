@@ -207,6 +207,7 @@ describe('retailLaunch.storefrontPreview', () => {
   });
 
   it('updates listing.collection on recategorize-after-publish and honors meta decor in commerce.publish while marking CJ/owner_managed as none', async () => {
+    vi.useFakeTimers();
     process.env.COMMERCE_PUBLISHING_ENABLED = 'true';
     process.env.CJ_ADMIN_EMAILS = ADMIN;
     const t = convexTest(schema, modules);

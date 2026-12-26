@@ -1,7 +1,8 @@
 // Reads shared by the trade application functions in holm.ts.
 import type { Doc, Id } from './_generated/dataModel';
 import type { MutationCtx, QueryCtx } from './_generated/server';
-import { membership } from './prgCore';
+import { membership, syncTrade } from './prgCore';
+import { approvedTradeBuyer } from './holmAccess';
 import { requireDeliveryRole } from './dlvAccess';
 import { audit } from './sysCore';
 import { US_STATES } from '../lib/delivery/destination';
@@ -65,6 +66,15 @@ export async function taxSummary(ctx: Ctx, app: Doc<'holmTradeApplications'>) {
   };
 }
 
+/** Retire only the exemption issued for this particular certificate. */
+export async function retireExemption(ctx: MutationCtx, app: Doc<'holmTradeApplications'>, actor: string) {
+  const id = app.taxReview?.exemptionId;
+  if (!id || (await ctx.db.get(id))?.status !== 'verified') return;
+  await ctx.db.patch(id, { status: 'revoked' });
+  await audit(ctx, { actor, entityTable: 'dlvTaxExemptions', entityId: id,
+    action: 'delivery.tax_exemption.revoke', reason: 'Certificate superseded on application ' + app._id });
+}
+
 /** Records a reviewed certificate for the buyer's business, in the table checkout reads. */
 export async function recordExemption(
   ctx: MutationCtx,
@@ -72,7 +82,13 @@ export async function recordExemption(
   a: { states: string[]; evidence: string; validFrom: number; validUntil: number }
 ) {
   const actor = await requireDeliveryRole(ctx, 'finance');
-  const member = await membership(ctx, app.userId, 'trade');
+  let member = await membership(ctx, app.userId, 'trade');
+  if ((!member || (member.state === 'approved' && !member.organizationId)) &&
+      app.status === 'approved' && await approvedTradeBuyer(ctx, app.userId)) {
+    // Restore a missing legacy identity only. Never override a suspended program membership.
+    await syncTrade(ctx, app.userId, 'approved', app.businessName);
+    member = await membership(ctx, app.userId, 'trade');
+  }
   const org = member?.organizationId ? await ctx.db.get(member.organizationId) : null;
   if (app.status !== 'approved' || member?.state !== 'approved' || org?.verification !== 'verified')
     throw new CommerceError(
