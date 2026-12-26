@@ -15,6 +15,7 @@ import type { MutationCtx, QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { requireCjAdminIdentity } from './cjAdminAccess';
+import { retireTradeInvoices } from './commerceProjects';
 import { address } from './commerceTables';
 import { clientShow, holmBusinessType, holmBuyingFor, taxDecision, tradeDecision } from './holmTables';
 import { checkTradeUpload, currentExemptions, latestApplication, recordExemption, retireExemption, taxSummary } from './holmApplications';
@@ -290,6 +291,7 @@ export const uploadUrl = mutation({
 // Close open trade authorizations when a profile loses approval. Stripe may
 // have received payment concurrently, so keep reservations until confirmation.
 async function closeTradeSessions(ctx: MutationCtx, userId: Id<'users'>) {
+  await retireTradeInvoices(ctx, userId);
   for (const status of ['created', 'session_open'] as const) {
     const open = await ctx.db.query('ordCheckoutIntents')
       .withIndex('by_trade_buyer', q => q.eq('buyer.userId', userId).eq('channel', 'trade').eq('status', status))
