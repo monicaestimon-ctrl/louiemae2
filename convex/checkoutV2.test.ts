@@ -3545,9 +3545,12 @@ describe('approved Ashcroft checkout lifecycle', () => {
     await s.t.run(ctx => ctx.db.patch(ids.group, { status: 'queued' }));
     expect(await s.t.mutation(internal.commerceFulfillment.prepare, { id: ids.group })).toBeNull();
     expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('hold');
+    await expect(s.admin.mutation(api.commerceFulfillment.retry, { id: ids.group })).rejects.toThrow('trade approval');
     const state = { id: ids.creating, revision: 1, invoiceId: 'in_creating' };
     expect(await s.t.mutation(internal.commerceProjects.invoiceState, { ...state, sent: false })).toBe(false);
     await s.t.run(ctx => ctx.db.patch(ids.profileId, { tradeStatus: 'approved' }));
+    await s.admin.mutation(api.commerceFulfillment.retry, { id: ids.group });
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('queued');
     expect(await s.t.mutation(internal.commerceProjects.invoiceState, { ...state, sent: true, url: 'https://invoice.example/stale' })).toBe(false);
     await s.t.run(async ctx => {
       for (const id of [ids.direct, ids.linked, ids.creating]) {
@@ -3605,7 +3608,8 @@ describe('approved Ashcroft checkout lifecycle', () => {
     expect(await s.t.run(ctx => ctx.db.query('commercePaymentLinks').collect())).toHaveLength(1);
   });
 
-  it.each([false, true])('requires trade approval at payment and never creates retail referral earnings (revoked: %s)', async revoked => {
+  it.each(['paid', 'revoked', 'refund', 'dispute'])('requires trade approval at payment and a clear payment at handoff (%s)', async scenario => {
+    const revoked = scenario === 'revoked';
     const s = await approvedAshcroftSetup();
     const userId = await s.t.run(async ctx => {
       const userId = await ctx.db.insert('users', { email: 'approved-trade@example.com' });
@@ -3659,8 +3663,21 @@ describe('approved Ashcroft checkout lifecycle', () => {
         await ctx.db.patch(profile!._id, { tradeStatus: 'approved' });
       });
       expect((await queue())[0].canResume).toBe(true);
-      await s.admin.mutation(api.ordFulfillment.markSubmitted, po);
-      expect((await queue())[0].status).toBe('submitted');
+      if (scenario === 'refund' || scenario === 'dispute') {
+        const refund = scenario === 'refund';
+        await s.t.mutation(internal.ordPayments.receive, {
+          eventId: 'evt_reversal', type: refund ? 'charge.refunded' : 'charge.dispute.created',
+          livemode: false, payloadHash: 'fixture',
+          payload: { kind: scenario, paymentIntentId: 'pi_trade_fixture', chargeId: 'ch_trade',
+            disputeId: refund ? null : 'dp_trade', amountMinor: intent.totalMinor,
+            refundedMinor: refund ? intent.totalMinor : 0, created: NOW },
+        });
+        expect((await queue())[0].canResume).toBe(false);
+        await expect(s.admin.mutation(api.ordFulfillment.markSubmitted, po)).rejects.toThrow('PAYMENT_RECONCILIATION_REQUIRED');
+      } else {
+        await s.admin.mutation(api.ordFulfillment.markSubmitted, po);
+        expect((await queue())[0].status).toBe('submitted');
+      }
     }
     expect(await s.t.run(ctx => ctx.db.query('prgAttributionSnapshots').collect())).toHaveLength(0);
     expect(await s.t.run(ctx => ctx.db.query('ldgObligations').collect())).toHaveLength(0);

@@ -394,7 +394,7 @@ function Fulfillment({
             {g.order?.cjPaymentStatus || 'Not started'}
           </p>
           <p>{g.order?.cjError}</p>
-          {g.status === 'needs_attention' && (
+          {(g.status === 'needs_attention' || g.status === 'hold') && (
             <button onClick={() => void run(() => retry({ id: g._id }))}>
               Retry after resolving readiness
             </button>

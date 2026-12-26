@@ -216,8 +216,6 @@ function LoadedQuoteEditor({
     [feedback, setFeedback] = useState(''),
     [busy, setBusy] = useState(false);
   const [delivery, setDelivery] = useState(''),
-    [tax, setTax] = useState(''),
-    [taxEvidence, setTaxEvidence] = useState(''),
     [terms, setTerms] = useState(''),
     [days, setDays] = useState(7);
   const [line1, setLine1] = useState(detail.request.address?.line1 ?? ''),
@@ -241,6 +239,14 @@ function LoadedQuoteEditor({
     }
   }
   const r = detail.request;
+  const subtotal = detail.lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+  // A live price update must invalidate both tax fields in the same render.
+  const taxBasis = JSON.stringify([detail.lines.map(l => [l.variantId, l.quantity, l.unitPrice]),
+    detail.draftUnavailable, delivery, line1, line2, city, state, r.postalCode]);
+  const [verification, setVerification] = useState({ basis: taxBasis, tax: '', taxEvidence: '' });
+  const changed = verification.basis !== taxBasis;
+  const tax = changed ? '' : verification.tax;
+  const taxEvidence = changed ? '' : verification.taxEvidence;
   return (
     <div className="border p-4 space-y-2">
       <h4>
@@ -280,8 +286,7 @@ function LoadedQuoteEditor({
       </div>
       <h4>New quote version</h4>
       <p>
-        Uses the request's merchandise lines. Confirm the current prices and delivery evidence
-        before sending; automatic checks can block this quote.
+        Confirm current prices and delivery evidence before sending.
       </p>
       <label>
         Recipient name
@@ -346,13 +351,17 @@ function LoadedQuoteEditor({
           maxLength={25}
         />
       </label>
+      <p aria-live="polite">
+        {detail.draftUnavailable ? 'Draft merchandise subtotal unavailable' : `Draft merchandise subtotal ${money(subtotal)}`}
+        {changed && (verification.tax || verification.taxEvidence) && ' · Quote details changed. Verify tax again.'}
+      </p>
       <label>
         Verified tax ($)
         <input
           className={input}
           inputMode="decimal"
           value={tax}
-          onChange={(e) => setTax(e.target.value)}
+          onChange={(e) => setVerification({ basis: taxBasis, tax: e.target.value, taxEvidence })}
         />
       </label>
       <label>
@@ -360,7 +369,7 @@ function LoadedQuoteEditor({
         <input
           className={input}
           value={taxEvidence}
-          onChange={(e) => setTaxEvidence(e.target.value)}
+          onChange={(e) => setVerification({ basis: taxBasis, tax, taxEvidence: e.target.value })}
           maxLength={2000}
         />
       </label>
@@ -410,6 +419,8 @@ function LoadedQuoteEditor({
         disabled={
           busy ||
           detail.draftUnavailable ||
+          !tax.trim() ||
+          !taxEvidence.trim() ||
           !confirmedAccess ||
           !recipientName.trim() ||
           !terms.trim() ||

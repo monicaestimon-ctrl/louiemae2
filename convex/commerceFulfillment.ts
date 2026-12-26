@@ -213,13 +213,13 @@ export const retry = mutation({
   handler: async (ctx, { id }) => {
     await requireCjAdminIdentity(ctx);
     const g = await ctx.db.get(id);
-    if (!g || g.provider !== 'cj' || g.status !== 'needs_attention')
+    if (!g || g.provider !== 'cj' || !['needs_attention', 'hold'].includes(g.status))
       throw new Error('This group is not awaiting resolution.');
     const project = await ctx.db.get(g.projectId);
-    if (project?.status !== 'paid' || !(await canInvoice(ctx, project)))
-      throw new Error('Resolve the payment review before any supplier release.');
+    if (!project?.paidAt || project.status !== 'paid' || !(await canInvoice(ctx, project)))
+      throw new Error('Confirm payment and any required trade approval before supplier release.');
     const o = g.orderId ? await ctx.db.get(g.orderId) : null;
-    if (o && (o.cjOrderId || o.cjFulfillmentStep !== 'not_started'))
+    if (g.orderId && (!o || o.cjOrderId || o.cjFulfillmentStep !== 'not_started'))
       throw new Error(
         'An existing supplier attempt must be reconciled in CJ Control Room before another dispatch.'
       );

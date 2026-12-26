@@ -191,6 +191,22 @@ function tradeHoldOnly(c: Doc<'ordSupplierOrders'>, order: Doc<'ordOrders'> | nu
     && c.exceptions.every(e => e.kind === 'trade_approval');
 }
 
+// The order can still say paid after a reversal. Only projected refunds and
+// blocking disputes have a paymentIntentId on sysPaymentEvents. Read the same
+// index in the queue and in the transaction that records first handoff.
+async function releaseHold(ctx: QueryCtx, order: Doc<'ordOrders'> | null) {
+  if (!order) return 'Reconcile the missing parent order before supplier release.';
+  if (order.channel !== 'trade') return null;
+  if (!(await approvedTradeBuyer(ctx, order.buyerUserId))) return tradeHold;
+  if (!['paid', 'partially_shipped', 'partially_delivered'].includes(order.status))
+    return 'Review the current order status before supplier release.';
+  const payment = order.paymentIntentId;
+  if ((order.confirmedCashRefundMinor ?? 0) > 0 || (payment && await ctx.db.query('sysPaymentEvents')
+    .withIndex('by_payment_intent', q => q.eq('paymentIntentId', payment)).first()))
+    return 'Reconcile the refund or payment dispute before supplier release.';
+  return null;
+}
+
 /** The manual dealer-order queue for a route: what to order, for whom, and its state. */
 export const dealerQueue = query({
   args: { route: v.union(v.literal('manual_dealer_zuo'), v.literal('manual_dealer_ashcroft')), status: v.optional(v.string()) },
@@ -205,7 +221,7 @@ export const dealerQueue = query({
       rows.map(async (c) => {
         const order = await ctx.db.get(c.orderId);
         const held = tradeHoldOnly(c, order);
-        const blocked = (c.status === 'queued' || held) && order?.channel === 'trade' && !(await approvedTradeBuyer(ctx, order.buyerUserId));
+        const blocked = c.status === 'queued' || held ? await releaseHold(ctx, order) : null;
         const allocs = await ctx.db.query('ordAllocations').withIndex('by_supplier_order', (q) => q.eq('supplierOrderId', c._id)).collect();
         const items = await Promise.all(
           allocs.map(async (al) => {
@@ -214,7 +230,7 @@ export const dealerQueue = query({
             return { allocationId: al._id, name: line?.name ?? '', supplierSku: line?.supplierSku ?? variant?.supplierSku ?? '', packs: al.packs, pieces: al.pieces, status: al.status };
           })
         );
-        return { ...c, canResume: held && !blocked, status: blocked ? 'exception' as const : c.status, orderNumber: order?.number, shippingAddress: order?.shippingAddress, paidAt: order?.paidAt, items };
+        return { ...c, releaseHold: blocked, canResume: held && !blocked, status: blocked ? 'exception' as const : c.status, orderNumber: order?.number, shippingAddress: order?.shippingAddress, paidAt: order?.paidAt, items };
       })
     );
   },
@@ -230,8 +246,8 @@ export const markSubmitted = mutation({
     if (!Number.isSafeInteger(a.acceptedCostMinor) || a.acceptedCostMinor < 0 || a.supplierPo.length > 200) throw new CommerceError('INVALID_INPUT', 'Use a valid supplier PO and nonnegative whole-cent cost');
     if (c.submission.mode === 'manual' && c.supplierPo === a.supplierPo.trim() && c.acceptedCostMinor === a.acceptedCostMinor) return;
     const order = await ctx.db.get(c.orderId);
-    if (!order || (order.channel === 'trade' && !(await approvedTradeBuyer(ctx, order.buyerUserId))))
-      throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', tradeHold);
+    const blocked = await releaseHold(ctx, order);
+    if (blocked) throw new CommerceError('PAYMENT_RECONCILIATION_REQUIRED', blocked);
     if (c.status !== 'queued' && !tradeHoldOnly(c, order)) throw new CommerceError('INVALID_INPUT', `Already ${c.status}`);
     if (!a.supplierPo.trim()) throw new CommerceError('INVALID_INPUT', 'Record the supplier PO');
     await ctx.db.patch(c._id, { status: 'submitted', supplierPo: a.supplierPo.trim(), acceptedCostMinor: a.acceptedCostMinor, submission: { mode: 'manual', handoffAt: Date.now(), by: admin.email }, updatedAt: Date.now() });

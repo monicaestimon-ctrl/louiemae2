@@ -380,6 +380,7 @@ function DealerQueue({ route }: { route: 'manual_dealer_zuo' | 'manual_dealer_as
           </ul>
           <button className={btn} onClick={() => setSelected(selected === c._id ? null : c._id)}>{selected === c._id ? 'Close shipment details' : 'Manage shipments'}</button>
           {selected === c._id && <FulfillmentShipments key={c._id} supplierOrderId={c._id} />}
+          {c.releaseHold && <p>{c.releaseHold}</p>}
           {c.canResume && <p>Trade approval restored. Reconcile the hold before placing the supplier order.</p>}
           {(c.status === 'queued' || c.canResume) && (
             <div className="flex gap-2">
