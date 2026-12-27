@@ -63,11 +63,10 @@ export const inspect = internalQuery({
 /** Sets the explicit category for future eligibility. Historical commissions are not changed. */
 export const commit = mutation({
   args: { productIds: v.array(v.id('commerceProducts')), category: commissionCategory, reason: v.string() },
-  handler: commitCategories,
+  handler: async (ctx, args) => commitCategories(ctx, args, await requireCjAdminIdentity(ctx)),
 });
 
-export async function commitCategories(ctx: MutationCtx, a: { productIds: Id<'commerceProducts'>[]; category: CommissionCategory; reason: string }) {
-    const admin = await requireCjAdminIdentity(ctx);
+export async function commitCategories(ctx: MutationCtx, a: { productIds: Id<'commerceProducts'>[]; category: CommissionCategory; reason: string }, admin: { email: string }) {
     if (!a.reason.trim()) throw new Error('Add a reason for the category change.');
     if (a.productIds.length > 100) throw new Error('Change at most 100 products at a time.');
     const now = Date.now();

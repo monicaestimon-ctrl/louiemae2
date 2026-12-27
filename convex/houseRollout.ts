@@ -259,9 +259,10 @@ export const approveOriginalContent = mutation({
       throw new CommerceError('INVALID_INPUT', 'The product changed. Review the current photos again.');
     const { productId, variantId } = row;
     const reason = 'Owner reviewed original House selling unit, category and approved listing photos';
-    await prepareAshcroftReview(ctx, { productId, expectedRevision: row.revision, reason });
+    const approver = await requireDeliveryRole(ctx, 'approver');
+    await prepareAshcroftReview(ctx, { productId, expectedRevision: row.revision, reason }, approver);
     await reconcileCanonicalIdentity(ctx, { productId, variantIds: [variantId] }, actor, true);
-    await commitCategories(ctx, { productIds: [productId], category: row.category, reason });
+    await commitCategories(ctx, { productIds: [productId], category: row.category, reason }, actor);
     for (const [i, photo] of row.photos.entries()) {
       if (photo.verified) continue;
       await verifyAsset(ctx, { assetId: photo.id, altText: args.alt[i], sku: row.sku,

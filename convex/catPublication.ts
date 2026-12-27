@@ -73,11 +73,10 @@ export const ashcroftPreparationQueue = query({
 /** Prepare existing Ashcroft content for explicit review; does not copy approvals or publish. */
 export const prepareAshcroft = mutation({
   args: { productId: v.id('commerceProducts'), expectedRevision: v.number(), reason: v.string() },
-  handler: prepareAshcroftReview,
+  handler: async (ctx, args) => prepareAshcroftReview(ctx, args, await requireDeliveryRole(ctx, 'approver')),
 });
 
-export async function prepareAshcroftReview(ctx: MutationCtx, a: { productId: Id<'commerceProducts'>; expectedRevision: number; reason: string }) {
-    const actor = await requireDeliveryRole(ctx, 'approver');
+export async function prepareAshcroftReview(ctx: MutationCtx, a: { productId: Id<'commerceProducts'>; expectedRevision: number; reason: string }, actor: { email: string }) {
     const product = await ctx.db.get(a.productId);
     if (product?.provider !== 'ashcroft' || product.revision !== a.expectedRevision || (a.reason.trim().length < 10 || a.reason.length > 1000))
       throw new CommerceError('INVALID_INPUT', 'Review the current Ashcroft product and record a reason');
