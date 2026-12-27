@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
@@ -10,8 +11,7 @@ beforeEach(() => vi.stubEnv('CJ_ADMIN_EMAILS', email));
 afterEach(() => vi.unstubAllEnvs());
 async function setup() {
   const t = convexTest(schema, modules);
-  const id = await t.run(ctx => ctx.db.insert('users', { email }));
-  const admin = t.withIdentity({ subject: `${id}|s`, email });
+  const admin = await verifiedStaff(t, email);
   await t.mutation(internal.sysConfig.seed, {});
   const rows = await t.run(ctx => ctx.db.query('sysConfig').collect());
   const ladder = rows.find(r => r.kind === 'deliveryLadder')!;

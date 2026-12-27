@@ -37,7 +37,10 @@ import { useAuthActions } from '@convex-dev/auth/react';
 import { api } from '../convex/_generated/api';
 import { phoneCut } from './phoneCut.mjs';
 import {LazyDeliveryQuoteAccess as DeliveryQuoteAccess} from '../components/delivery/LazyDeliveryQuoteAccess';
-import { projectLines } from './projectLines';
+import { SpecSheetLink, SpecSheetSet } from '../components/SpecSheetLink';
+import { deferredFeature } from './deferredFeature';
+const TradeContact=deferredFeature(()=>import('./TradeContact').then(m=>({default:m.TradeContact})),'Trade support');
+import { checkoutGroups, projectLines } from './projectLines';
 import { resolveProjectProduct, resolveProjectItems, sameProjectSelection, sameSavedRow, restoreProjectItem, projectItemKey, mergeProjectItem } from './projectIdentity';
 import { SafeImage } from '../components/SafeImage';
 import DeliveryBoundary from '../components/delivery/DeliveryBoundary';
@@ -372,7 +375,7 @@ function FilmStudy({ctx,fk,setFk}){
       ${P0&&html`<div className="rh-card" style=${{left:`clamp(160px, ${pick.x}%, calc(100% - 160px))`,top:`max(260px, ${pick.y}%)`}} onClick=${e=>e.stopPropagation()} role="dialog" aria-label=${P0.name}>
         <button className="rh-x" aria-label="Close" onClick=${()=>setPick(null)}>${I('x',{width:14})}</button>
         <h3>${P0.name}</h3><p>${P0.line}</p>
-        <div className="rh-price"><b>${ctx.mode==='trade'?fmt(tp(P0),true):fmt(P0.price,true)}</b>${ctx.mode==='trade'&&html`<s>${fmt(P0.price,true)}</s>`}</div>
+        <div className="rh-price"><b>${ctx.mode==='trade'?fmt(tp(P0),true):Number.isFinite(P0.price)?fmt(P0.price,true):'Trade pricing available with approval.'}</b>${ctx.mode==='trade'&&Number.isFinite(P0.price)&&P0.price>tp(P0)&&html`<s>${fmt(P0.price,true)}</s>`}</div>
         <div className="rh-card-act"><button className="rh-btn solid sm" onClick=${()=>ctx.addToTray(P0.id,1,null)}>${I('plus',{width:15})} Add to tray</button><button className="rh-btn sm" onClick=${()=>ctx.openPin(P0.id)}>Details</button></div>
       </div>`}
     </div>
@@ -596,14 +599,14 @@ function Collection({ctx}){
   const saved=id=>ctx.boards.some(b=>b.pins.some(x=>x.pid===id));
   return html`<section className="lx lx-coll" ref=${ref}>
     <div className="lx-in">
-      <header className="lx-h row" data-r style=${{'--i':0}}><div><h2>The collection</h2><p>Commercial-grade pieces, chosen for ${sp.label.toLowerCase()}s.</p></div>
+      <header className="lx-h row" data-r style=${{'--i':0}}><div><h2>The collection</h2><p>Selected pieces for ${sp.label.toLowerCase()}s.</p></div>
         <div className="lx-tabs glass light" role="tablist">${[['all','All'],...Object.entries(TYPE)].map(([k,l])=>html`<button key=${k} role="tab" aria-selected=${cat===k} className=${cat===k?'on':''} onClick=${()=>{ctx.requestCatalog();setCat(k)}}>${l}</button>`)}</div>
       </header>
       <div className="lx-grid" key=${cat} aria-busy=${cat!=='all'&&!ctx.catalogComplete}>
         ${list.map((p,i)=>html`<article key=${p.id} className="lx-piece" data-r style=${{'--i':i%4+1}}>
           <button className=${"lx-stage"+([8,12].includes(p.id)?" hang":"")} onClick=${()=>ctx.openPin(p.id)} aria-label=${'View '+p.name+' '+p.line}>
             <span className="lx-cut"><img src=${cut(p.id)} alt="" loading="lazy" style=${{aspectRatio:cutWH(p.id).join('/')}}/></span><i className="lx-floor"></i>
-            ${p.oos&&html`<span className="lx-tag">Restock on request</span>`}
+            ${p.oos&&html`<span className="lx-tag">${p.stockStatus==='unconfirmed'?'Check availability':'Restock on request'}</span>`}
           </button>
           <div className="lx-chip glass light">
             <div className="lx-chip-t"><b>${p.name}</b><span>${p.line}</span></div>
@@ -624,7 +627,7 @@ function Collection({ctx}){
 function QuoteShow({ctx}){
   const ref=useLux();
   const [show,setShow]=useState('markup');const [mk,setMk]=useState(40);
-  const pick=(n,i)=>PRODUCTS.find(p=>p.name===n)||PRODUCTS[i];
+  const pick=(n,i)=>{const p=PRODUCTS.find(p=>p.name===n)||PRODUCTS[i];return p&&Number.isFinite(p.price)?{...p,trade:null}:null};
   const lines=useMemo(()=>[[pick('Roscoe',0),2],[pick('Ansel',1),4],[pick('Elara',2),3]].filter(([p])=>p),[catalogGeneration]);
   const set={show,markup:mk};const cost=lines.reduce((s,[p,q])=>s+(p.trade??p.price)*q,0);
   const sell=lines.reduce((s,[p,q])=>s+qSellOf(p,set)*q,0);const profit=useTween(sell-cost,500);const total=useTween(sell+2400,500);
@@ -705,7 +708,7 @@ function TradeBand({ctx}){
               <span><b className="foil">${pc.commissionHeadline}</b>${pc.cardCommission}</span>
               <span><b className="foil">${pc.referralHeadline}</b>${pc.cardReferral}</span>
             </span>
-            <span className="tc-meta"><span>Sourcing on request</span><span>Tax-exempt with a resale certificate</span></span>
+            <span className="tc-meta"><span>Sourcing on request</span><span>Tax exemption subject to certificate and destination review</span></span>
           </span>
         </button>
         <i className="tc-floor" aria-hidden="true"></i>
@@ -784,14 +787,6 @@ const CARE={
 
 const CAT_OF={sofa:'Seating',sectional:'Seating',bench:'Seating',ottoman:'Seating',chair:'Seating',stool:'Seating',table:'Tables',lighting:'Décor'};
 
-// Project pricing on a project's trade subtotal: extra 3% over $10,000, extra 5% over $25,000. The server also holds every piece above its margin floor.
-// Legacy tray previews do not promise project discounts; the approved basket calculator resolves them.
-const PROJECT_TIERS=[];
-
-const tierOf=t=>({rate:0,next:null});
-
-const pct=r=>Math.round(r*100)+'%';
-
 const tierLine=()=> 'Project pricing is confirmed for eligible items in your quote.';
 
 function pairsFor(p,n=3){
@@ -808,10 +803,10 @@ function pairsFor(p,n=3){
 // are left to those pages.
 const IX_MAIN=[['home','The Floor'],['discover','Discover'],['studio','Studio'],['room','Space Planner']];
 
-const IX_MORE=[['boards','Boards'],['inspo','My Inspo'],['hub','Your quotes'],['sourcing','Sourcing'],['quiz','Style Quiz']];
+const IX_MORE=[['boards','Boards'],['inspo','My Inspo'],['hub','Your quotes'],['sourcing','Sourcing'],['planning','Project library'],['quiz','Style Quiz']];
 
 // The piece that floats beside the panel on wide screens: [room photo behind it, cut-out piece].
-const IX_PIECE={home:[2,2],discover:[7,7],studio:[13,13],room:[5,5],boards:[12,12],inspo:[4,4],hub:[17,17],sourcing:[9,9],quiz:[21,21]};
+const IX_PIECE={home:[2,2],discover:[7,7],studio:[13,13],room:[5,5],boards:[12,12],inspo:[4,4],hub:[17,17],sourcing:[9,9],planning:[10,10],quiz:[21,21]};
 
 const IX_LABEL=Object.fromEntries([...IX_MAIN,...IX_MORE]);
 
@@ -888,24 +883,29 @@ function PinDetail({ctx}){
   useEffect(()=>{setQty(p.minimum||1);setBundle(pairs.map(x=>x.id));setView('studio');setScale(false);scRef.current&&scRef.current.scrollTo(0,0)},[p.id]);
   const productKeys=e=>{if(idx<0||!PRODUCTS.length||['INPUT','TEXTAREA','SELECT'].includes(e.target?.tagName))return;if(e.key==='ArrowRight')ctx.openPin(PRODUCTS[(idx+1)%PRODUCTS.length].id);if(e.key==='ArrowLeft')ctx.openPin(PRODUCTS[(idx-1+PRODUCTS.length)%PRODUCTS.length].id)};
   useEffect(()=>{const el=addRef.current,root=scRef.current;if(!el||!root)return;const io=new IntersectionObserver(([e])=>setMini(!e.isIntersecting&&e.boundingClientRect.top<0),{root});io.observe(el);return()=>io.disconnect()},[p.id]);
-  const liked=ctx.likes.includes(p.id);const hasTrade=ctx.mode==='trade'&&p.trade>0&&(!Number.isFinite(p.price)||p.trade<p.price);
+  const liked=ctx.likes.includes(p.id);const hasTrade=ctx.mode==='trade'&&ctx.me.verified&&p.trade>0;
   const unit=hasTrade?p.trade:p.price;
-  const comparison=p.displayTrade>0&&(!Number.isFinite(p.price)||p.displayTrade<p.price);
+  const [buying,setBuying]=useState(false);
+  const piecesPerPack=p.variants?.find(v=>v.id===p.vid)?.piecesPerPack;
+  const applyFromPiece=()=>{
+    try {sessionStorage.setItem('hol:apply-return','p/'+p.id+'?'+new URLSearchParams({product:p.lid,option:p.vid}))} catch {}
+    ctx.go('trade');
+  };
   const sim=PRODUCTS.filter(x=>x.id!==p.id).filter(x=>simF==='mat'?x.mat===p.mat:simF==='type'?x.type===p.type:true).sort((a,b)=>simF==='tone'?cdist(a.tone,p.tone)-cdist(b.tone,p.tone):0).slice(0,8);
   const onBoards=[...ctx.boards.filter(b=>b.pins.some(x=>sameProjectSelection(x,{pid:p.id,lid:p.lid,vid:p.vid}))).map(b=>({t:b.title,by:'You'})),...COMMUNITY.filter(b=>b.items.includes(p.id)).map(b=>({t:b.title,by:b.by}))];
   const room=ROOMS[ctx.space];const F=texture(room.floor);const L=texture('lime');
   const cm=p.dimsCm?.w??p.widthCm??100,hcm=Math.round(p.dimsCm?.h??cm/(p.cutAR||1));
-  const projectSelection=resolveProjectItems(P.items,ctx.projectCatalog.products);const projTrade=projectSelection.missing.length?NaN:projectSelection.resolved.reduce((s,i)=>s+tp(i.p)*i.qty,0);const after=projTrade+tp(p)*qty;
+
   const add=(el)=>{ctx.addToProject(p.id,qty,P.id,Z,el||stageRef.current?.querySelector('.pp-cut'))};
   const bundleItems=bundle.map(byId);const bundleTot=bundleItems.reduce((s,x)=>s+pr(x,ctx.mode),0);
   const onTilt=e=>{const r=e.currentTarget.getBoundingClientRect();setTilt([((e.clientX-r.left)/r.width-.5)*10,((e.clientY-r.top)/r.height-.5)*-6])};
   const onLoupe=e=>{const r=e.currentTarget.getBoundingClientRect();setLoupe({x:e.clientX-r.left,y:e.clientY-r.top,w:r.width,h:r.height})};
   const ACC=[
-    ['details','Details & materials',html`<p>${p.note}</p><dl className="specs" style=${{marginTop:12}}><div><dt>Material</dt><dd>${MAT[p.mat]}</dd></div><div><dt>Seats</dt><dd>${p.seats||'n/a'}</dd></div><div><dt>Approx. width</dt><dd>${cm} cm · ${inch(cm)} in</dd></div><div><dt>SKU</dt><dd className="mono" style=${{textTransform:'none'}}>${p.sku}</dd></div></dl><p className="help">Dimensions are visual estimates for planning. The spec sheet sent with your quote has exact measurements.</p>`],
+    ['details','Details & materials',html`<p>${p.note}</p><dl className="specs" style=${{marginTop:12}}><div><dt>Material</dt><dd>${MAT[p.mat]}</dd></div><div><dt>Seats</dt><dd>${p.seats||'n/a'}</dd></div><div><dt>Approx. width</dt><dd>${cm} cm · ${inch(cm)} in</dd></div><div><dt>SKU</dt><dd className="mono" style=${{textTransform:'none'}}>${p.sku}</dd></div></dl><p className="help">Dimensions are visual estimates for planning. Check the product sheet for verified measurements before ordering.</p>`],
     ['care','Care & durability',html`<ul className="pp-list">${(CARE[p.mat]||[]).map(t=>html`<li key=${t}>${t}</li>`)}</ul>`],
     ['contract','Commercial use',html`<p>Planning heavy daily use in a café, restaurant or lobby? Ask about contract-grade upholstery, flame-code compliance for your city, and replacement cushion cores. We confirm what's available for this piece with your quote.</p>`],
     ['delivery','Delivery & receiving',html`<ul className="pp-list"><li><b>White glove:</b> placed in the room, packaging removed.</li><li><b>Threshold:</b> delivered inside the first door.</li><li><b>Commercial dock:</b> scheduled with your receiving hours.</li></ul><p className="help">Lead time and delivery cost are confirmed with your quote before payment.</p>`],
-    ['terms','Trade terms',html`<p>Trade pricing applies to verified businesses. Sales tax is charged unless a valid resale or exemption certificate is on file. Payment is due once you approve the final quote.</p>`],
+    ['terms','Trade terms',html`<p>Trade pricing applies to verified businesses. Sales tax applies unless a reviewed exemption covers this purchase. Review delivery and the final total before paying.</p>`],
   ];
   return html`<${Modal} open=${true} label=${p.name+' '+p.line} onClose=${()=>ctx.openPin(null)}><div className="pp" ref=${scRef} onKeyDown=${productKeys}>
     <header className="pp-bar">
@@ -951,11 +951,11 @@ function PinDetail({ctx}){
         <span className="mono ix-dim">${p.sku} · ${TYPE[p.type].replace(/s$/,'')} · ${MAT[p.mat]}</span>
         <h1>${p.name}</h1><p className="pp-line">${p.line}</p>
         <div className="pp-price">
-          <b className="num">${Number.isFinite(unit)?(hasTrade?'Trade ':'Retail ')+fmt(unit,true):'Price on request'}</b>
-          ${hasTrade&&Number.isFinite(p.price)&&html`<span className="mono">Retail ${fmt(p.price,true)}</span><span className="save-pill">Save ${fmt(p.price-unit)}</span>`}
-          ${ctx.mode==='retail'&&(!ctx.me.verified||p.trade>0)&&html`<button className="lnk" onClick=${()=>ctx.me.verified?ctx.setMode('trade'):ctx.go('trade')}>${comparison?'Trade '+fmt(p.displayTrade,true)+' / ':''}${ctx.me.tradeStatus==='pending'?'Approval pending':ctx.me.verified?'Switch to trade pricing':'Apply for a trade account to buy at trade prices'}</button>`}
+          <b className="num">${p.oos?'Availability pending':Number.isFinite(unit)?(hasTrade?'Trade ':'Retail ')+fmt(unit,true):'Trade pricing available with approval.'}</b>
+          ${hasTrade&&Number.isFinite(p.price)&&unit<p.price&&html`<span className="mono">Retail ${fmt(p.price,true)}</span><span className="save-pill">Save ${fmt(p.price-unit)}</span>`}
+          ${ctx.mode==='retail'&&!p.oos&&(!ctx.me.verified||p.trade>0)&&html`<button className="lnk" onClick=${()=>ctx.me.tradeStatus==='revoked'?ctx.go('account'):ctx.me.verified?ctx.setMode('trade'):applyFromPiece()}>${ctx.me.tradeStatus==='revoked'?'Contact Monica about your account':ctx.me.tradeStatus==='pending'?'Approval pending':ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='needs_info'||ctx.me.tradeStatus==='rejected'?'Review your application':'Apply to see your trade price'}</button>`}
         </div>
-        ${p.oos&&html`<div className="note">${I('pin',{width:18})}<span>Out of stock at the supplier. Add it to a project and we'll confirm restock timing with your quote.</span></div>`}
+        ${p.oos&&html`<div className="note">${I('pin',{width:18})}<span>${p.stockStatus==='unconfirmed'?'Availability needs confirmation. Ask Monica before specifying this piece.':'Below the order minimum. Ask Monica about restocking.'}</span></div>`}
 
         <div className="pp-block">
           <span className="pp-lbl">Finish</span>
@@ -967,12 +967,13 @@ function PinDetail({ctx}){
         </div>
 
         <div className="pp-block">
-          <span className="pp-lbl">Quantity</span>
+          <span className="pp-lbl">${piecesPerPack?'Quantity in packs':'Quantity'}</span>
+          <p className="help">Minimum ${p.minimum} · Order in increments of ${p.increment}${piecesPerPack?' · '+piecesPerPack+' per pack · '+qty*piecesPerPack+' pieces total':''}</p>
           <div className="row" style=${{flexWrap:'wrap',gap:8}}>
             <div className="qty"><button onClick=${()=>setQty(Math.max(p.minimum||1,qty-(p.increment||1)))} aria-label="Fewer">−</button><span>${qty}</span><button onClick=${()=>setQty(qty+(p.increment||1))} aria-label="More">+</button></div>
             ${[2,4,8,12].filter(n=>n>=(p.minimum||1)&&(n-(p.minimum||1))%(p.increment||1)===0).map(n=>html`<button key=${n} className=${'chip'+(qty===n?' on':'')} onClick=${()=>setQty(n)}>×${n}</button>`)}
           </div>
-          <div className="pp-math"><span>${p.seats?`${p.seats*qty} seats`:'Lighting'}</span><span>·</span><span className="num">${fmt(unit*qty)} ${hasTrade?'trade':'retail'}</span></div>
+          ${Number.isFinite(unit)&&html`<div className="pp-math"><span>${p.seats?`${p.seats*qty} seats`:'Lighting'}</span><span>·</span><span className="num">${fmt(unit*qty)} ${hasTrade?'trade':'retail'}</span></div>`}
         </div>
 
         <div className="pp-block">
@@ -983,7 +984,11 @@ function PinDetail({ctx}){
           </div>
           ${naming&&html`<${Manage} kind="name" onClose=${()=>setNaming(null)} ...${naming==='project'?{title:'New project',label:'Project name',placeholder:'e.g. Harbor Street lobby',taken:ctx.tray.projects.map(x=>x.name),submit:n=>{setProj(ctx.createProject(n));setZone('')}}:{title:'New area in '+P.name,label:'Area name',placeholder:'e.g. Patio or Bar',taken:P.zones,submit:n=>{ctx.addZone(P.id,n);setZone(n)}}}/>`}
           <button ref=${addRef} className="btn btn-ink btn-lg pp-add" onClick=${e=>add()}>${I('tray',{width:18})} Add ${qty>1?qty+' ':''}to ${P.name}</button>
-          <div className="pp-tier"><span>${tierLine(after,P.name)}</span></div>
+          ${p.checkoutMode==='v2'&&hasTrade&&!p.oos&&html`<button className="btn btn-cog btn-lg" aria-expanded=${buying} onClick=${()=>setBuying(!buying)}>${buying?'Close checkout':'Buy now'}</button>
+            ${buying&&html`<${DeliveryBoundary}><${ProjectDeliveryPanel} key=${p.lid+':'+p.vid+':'+qty} lines=${[{productId:p.lid,variantId:p.vid,packs:qty}]} automatic=${true} approved=${true}/></>`}`}
+          <div className="pp-tier"><span>${tierLine()}</span></div>
+          <${SpecSheetLink} productId=${p.lid} variantId=${p.vid}/>
+          <${TradeContact} context="product" compact=${true} productId=${p.lid} productName=${p.full} ...${ctx.me}/>
           <div className="row pp-acts">
             <span style=${{position:'relative'}}><button className="btn btn-line btn-sm" aria-haspopup="dialog" aria-expanded=${Boolean(save)} onClick=${event=>setSave(save?null:event.currentTarget)}>${I('pin',{width:15})} Save</button>${save&&html`<${SaveMenu} ctx=${ctx} pid=${p.id} product=${p} align="left" onDone=${()=>setSave(null)} returnFocus=${save}/>`}</span>
             <button className="btn btn-line btn-sm" disabled=${!has(p.id)} title=${!has(p.id)?"Studio is unavailable for this saved product":undefined} onClick=${()=>ctx.toStudio([{pid:p.id,lid:p.lid,vid:p.vid}])}>${I('brush',{width:15})} Studio</button>
@@ -998,7 +1003,7 @@ function PinDetail({ctx}){
 
         <div className="pp-block pp-zip">
           <span className="pp-lbl">Delivering to</span>
-          ${ctx.me.verified&&ctx.mode==='trade'?html`<${DeliveryBoundary} key=${p.id}><${ProductDeliveryEstimate} productId=${p.lid} variantId=${p.vid} selectedPacks=${qty} channel="trade" disabledMessage="Add this item to your project to request confirmed delivery pricing. Delivery depends on the items, destination and service."/></>`:html`<p className="help">Use an approved trade account for project delivery estimates. <a className="lnk" href=${"https://louiemae.com/products/"+encodeURIComponent(p.lid)}>Shop retail on Louie Mae</a>.</p>`}
+          ${ctx.me.verified&&ctx.mode==='trade'?html`<${DeliveryBoundary} key=${p.id}><${ProductDeliveryEstimate} productId=${p.lid} variantId=${p.vid} selectedPacks=${qty} channel="trade" disabledMessage="Add this item to your project to request confirmed delivery pricing. Delivery depends on the items, destination and service."/></>`:html`<p className="help">Use an approved trade account for project delivery estimates. ${p.price>0&&html`<a className="lnk" href=${"/products/"+encodeURIComponent(p.lid)+"?variant="+encodeURIComponent(p.vid)}>Shop retail on Louie Mae</a>`}</p>`}
         </div>
 
         ${onBoards.length>0&&html`<div className="pp-block"><span className="pp-lbl">Saved on ${onBoards.length} board${onBoards.length>1?'s':''}</span>${onBoards.slice(0,3).map(b=>html`<div key=${b.t} className="pp-board"><span>${b.t}</span><small>${b.by}</small></div>`)}</div>`}
@@ -1024,7 +1029,7 @@ function PinDetail({ctx}){
     </section>
 
     <div className=${'pp-mini'+(mini?' show':'')} inert=${!mini} aria-hidden=${!mini}>
-      <img src=${cut(p.id)} alt=""/><span><b>${p.name}</b><small className="mono">${fmt(unit*qty)} · ${qty} × ${hasTrade?'trade':'retail'}</small></span>
+      <img src=${cut(p.id)} alt=""/><span><b>${p.name}</b>${Number.isFinite(unit)&&html`<small className="mono">${fmt(unit*qty)} · ${qty} × ${hasTrade?'trade':'retail'}</small>`}</span>
       <button className="btn btn-cog" onClick=${()=>add()}>${I('tray',{width:16})} Add to ${P.name}</button>
     </div>
   </div><//>`;
@@ -1040,14 +1045,14 @@ const qSellOf=(p,set)=>set.show==='cost'?tp(p):set.show==='retail'?p.price:Math.
 
 // The home page sample, built locally from real pieces.
 function sampleQuote(space){
-  const pick=(n,i)=>PRODUCTS.find(p=>p.name===n)||PRODUCTS[i];
+  const pick=(n,i)=>{const p=PRODUCTS.find(p=>p.name===n)||PRODUCTS[i];return p&&Number.isFinite(p.price)?{...p,trade:null}:null};
   const lines=[[pick('Roscoe',0),2],[pick('Ansel',1),4],[pick('Elara',2),3]].filter(([p])=>p).map(([p,q],i)=>({key:'s'+i,name:p.name,line:p.line,img:cut(p.id),tone:p.tone,mat:p.mat,z:'Main dining',q,u:Math.round((p.trade??p.price)*1.4)}));
   const d=Date.now();
   return {x:true,ref:'Q-1042',by:'Studio Ama',studio:true,c:'Ama Owusu',t:'Fernwood Café',n:'Warm cognac leather and rattan light, chosen to wear in beautifully with daily service.',sp:space,d,until:d+30*864e5,dl:2400,dep:50,lt:'8 to 10 weeks',lines,approved:null,changed:false};
 }
 
 function fromServer(q){
-  const lines=q.lines.map((l,i)=>{const p=PRODUCTS.find(x=>x.full===l.name);return {key:'l'+i,name:p?p.name:l.name.split(' ')[0],line:p?p.line:l.name.split(' ').slice(1).join(' '),img:p?cut(p.id):l.image,tone:p?p.tone:'#B07A4A',mat:p?p.mat:null,z:l.zone,q:l.quantity,u:l.unitSellCents/100}});
+  const lines=q.lines.map((l,i)=>{const p=PRODUCTS.find(x=>x.full===l.name);return {key:'l'+i,productId:l.productId,variantId:l.variantId,name:p?p.name:l.name.split(' ')[0],line:p?p.line:l.name.split(' ').slice(1).join(' '),img:p?cut(p.id):l.image,tone:p?p.tone:'#B07A4A',mat:p?p.mat:null,z:l.zone,q:l.quantity,u:l.unitSellCents/100}});
   return {x:false,ref:q.number,by:q.studioName||'House of Louie Mae',studio:!!q.studioName,c:q.clientName,t:q.title,n:q.note,sp:q.space,d:q.createdAt,until:q.validUntil,dl:q.deliveryCents==null?-1:q.deliveryCents/100,dep:q.depositBps/100,lt:q.leadTime,lines,approved:q.approval,changed:!!q.changeRequest};
 }
 
@@ -1061,6 +1066,7 @@ function QuoteComposer({ctx,onClose}){
   const up=o=>{setSet(s=>({...s,...o}));setLink('');Object.keys(o).forEach(k=>feedback.clear(k));feedback.clear('_form');if(o.brand==='hol')feedback.clear('studio')};
   useEffect(()=>{const {show,markup,brand,studio,email,valid,lead}=set;store('qset',{show,markup,brand,studio,email,valid,lead})},[set]);
   const {resolved:items,missing:missingQuoteItems}=resolveProjectItems(proj.items,ctx.projectCatalog.products);const quoteErrors=projectLines(proj.items,ctx.projectCatalog.products).errors;
+  if(set.show==='retail'&&items.some(i=>!Number.isFinite(i.p.price)))quoteErrors.push('Choose markup or your cost for items without a retail price.');
   const cost=items.reduce((s,i)=>s+tp(i.p)*i.qty,0);const sell=items.reduce((s,i)=>s+qSellOf(i.p,set)*i.qty,0);const profit=sell-cost;
   const errs={client:!set.client.trim()&&'Add who this is for',email:!set.email.trim()?'Add the email where approvals should go':!/^\S+@\S+\.\S+$/.test(set.email)&&'Check this email address',studio:set.brand==='studio'&&!set.studio.trim()&&'Add your studio name'};
   const ok=!errs.client&&!errs.email&&!errs.studio&&items.length>0&&!missingQuoteItems.length&&!quoteErrors.length;
@@ -1102,6 +1108,7 @@ function QuoteComposer({ctx,onClose}){
       <div className="qc-side">
         <div className="qc-private">
           <span className="qc-l">${I('lock',{width:14})} Only you see this</span>
+          <p className="help">Based on current unit prices. Project reductions and delivery are confirmed separately at checkout.</p>
           <div className="qc-row"><span>Your trade cost</span><b className="num">${fmt(cost)}</b></div>
           <div className="qc-row"><span>Client pays for furniture</span><b className="num">${fmt(sell)}</b></div>
           <div className="qc-row qc-profit"><span>Your profit</span><b className="num">${fmt(profit)}${sell>0&&html`<small>${Math.round(profit/sell*100)}% margin</small>`}</b></div>
@@ -1162,7 +1169,7 @@ function ClientQuote({ctx,code}){
           ${zones.length>1&&html`<h2>${z}</h2>`}
           ${lines.filter(l=>l.z===z).map(l=>html`<article key=${l.key} className="cq-line">
             <div className="cq-th">${l.img&&html`<img src=${l.img} alt=${l.name} loading="lazy"/>`}</div>
-            <div className="cq-what"><h3>${l.name}</h3><p>${l.line}</p>${l.mat&&MAT[l.mat]&&html`<span><i style=${{background:l.tone}}></i>${MAT[l.mat]}</span>`}</div>
+            <div className="cq-what"><h3>${l.name}</h3><p>${l.line}</p>${l.productId&&l.variantId&&html`<${SpecSheetLink} productId=${l.productId} variantId=${l.variantId}/>`}${l.mat&&MAT[l.mat]&&html`<span><i style=${{background:l.tone}}></i>${MAT[l.mat]}</span>`}</div>
             <div className="cq-qty"><b className="num">${l.q}</b><span>× ${fmt(l.u)}</span></div>
             <div className="cq-sum num">${fmt(l.u*l.q)}</div>
           </article>`)}
@@ -1224,8 +1231,19 @@ function Tray({ctx,open=true}){
   const {missing, resolved:items}=resolveProjectItems(proj.items,ctx.projectCatalog.products);
   const {resolved:later,missing:missingLater}=resolveProjectItems(tray.later||[],ctx.projectCatalog.products);
   const project=projectLines(proj.items,ctx.projectCatalog.products);const v2=items.some(i=>i.p.checkoutMode==='v2');
-  const retail=items.reduce((s,i)=>s+i.p.price*i.qty,0);const trade=items.reduce((s,i)=>s+tp(i.p)*i.qty,0);const tier=tierOf(trade);const tierOn=!v2&&ctx.mode==='trade'&&tier.rate>0;const tierSave=tierOn?trade*tier.rate:0;
-  const sub=(ctx.mode==='trade'?trade:retail)-tierSave;const seats=items.reduce((s,i)=>s+i.p.seats*i.qty,0);
+  const groups=checkoutGroups(proj.items,ctx.projectCatalog.products);
+  const mixed=groups.checkout.length>0&&groups.review.length>0;
+  const splitProject=()=>{
+    const id=uid();
+    setTrayState(current=>{
+      if(current.active!==proj.id||current.projects.find(p=>p.id===proj.id)!==proj)return current;
+      const ready={...proj,id,name:proj.name.slice(0,90)+' · Checkout',items:groups.checkout};
+      return {...current,active:id,projects:[...current.projects.map(p=>p.id===proj.id?{...p,items:groups.review}:p),ready]};
+    });
+    setTab('tray');
+  };
+  const retail=items.reduce((s,i)=>s+i.p.price*i.qty,0);const trade=items.reduce((s,i)=>s+tp(i.p)*i.qty,0);
+  const sub=ctx.mode==='trade'?trade:retail;const seats=items.reduce((s,i)=>s+i.p.seats*i.qty,0);
   const palette=[];items.forEach(i=>{const w=i.p.price*i.qty;const f=palette.find(x=>cdist(x.c,i.p.tone)<20);f?f.w+=w:palette.push({c:i.p.tone,w})});
   const line=(i,fn)=>upd(p=>({...p,items:p.items.map(x=>sameSavedRow(x,i)?fn(x):x).filter(Boolean)}));
   const remove=i=>{const projectId=proj.id;const saved={pid:i.pid,lid:i.lid,vid:i.vid,qty:i.qty,zone:i.zone};line(i,()=>null);ctx.toast(`${i.p.name} removed`,{label:'Undo',fn:()=>setTrayState(t=>({...t,projects:restoreProjectItem(t.projects,projectId,saved)}))})};
@@ -1289,7 +1307,7 @@ function Tray({ctx,open=true}){
                 <div className="meta"><span className="row" style=${{gap:5}}><span className="dot" style=${{background:i.p.tone}}></span>${MAT[i.p.mat]}</span><span className="mono">${i.p.sku}</span>${i.p.oos?html`<span className="tv-status warn">Restock check</span>`:html`<span className="tv-status">Ready to quote</span>`}</div>
                 <div className="meta"><button className="lnk" onClick=${()=>saveLater(i)}>Save for later</button><button className="lnk" onClick=${()=>remove(i)}>Remove</button><span className="mute hide-sm">Drag to another area</span></div></div>
               <div className="qty sm"><button aria-label="Fewer" onClick=${()=>line(i,x=>({...x,qty:Math.max(i.p.minimum,x.qty-i.p.increment)}))}>−</button><span>${i.qty}</span><button aria-label="More" onClick=${()=>line(i,x=>({...x,qty:x.qty+i.p.increment}))}>+</button></div>
-              <div className="tot">${ctx.mode==='trade'?html`${fmt(tp(i.p)*i.qty)}<s>${fmt(i.p.price*i.qty)}</s>`:fmt(i.p.price*i.qty)}</div>
+              <div className="tot">${ctx.mode==='trade'?html`${fmt(tp(i.p)*i.qty)}${Number.isFinite(i.p.price)&&i.p.price>tp(i.p)&&html`<s>${fmt(i.p.price*i.qty)}</s>`}`:Number.isFinite(i.p.price)?fmt(i.p.price*i.qty):'Trade pricing available with approval.'}</div>
             </div>`)}
             ${sg&&html`<button className="tv-suggest" onClick=${()=>ctx.addToProject(sg.id,1,proj.id,z,null,true)}><img src=${cut(sg.id)} alt=""/><span><b>Complete the ${z.toLowerCase()}</b><small>Add ${sg.name} ${sg.line.toLowerCase()} · ${fmt(pr(sg,ctx.mode))}</small></span>${I('plus',{width:18})}</button>`}
           </div>`})}
@@ -1315,7 +1333,7 @@ function Tray({ctx,open=true}){
         ${proj.zones.map(z=>{const zi=items.filter(i=>i.zone===z);if(!zi.length)return null;return html`<div key=${z} className="tv-review"><b>${z}</b><span>${zi.map(i=>`${i.qty} × ${i.p.name}`).join(' · ')}</span></div>`})}
         <div className="tv-review"><b>Delivery</b><span>${{asap:'As soon as ready',date:'Scheduled'+(del.date?' for '+del.date:''),split:'Ship as available'}[del.when]} · ${{white:'White glove',threshold:'Threshold',dock:'Commercial dock'}[del.recv]}</span></div>
         <div className="tv-review"><b>Ship to</b><span>${[del.business,del.line1,[del.city,del.state,del.postal].filter(Boolean).join(' ')].filter(Boolean).join(', ')} · ${del.name}${del.phone?' · '+del.phone:''}</span></div><div className="tv-review"><b>Pricing</b><span>${ctx.me.verified?'Trade, confirmed on our server':'Retail. Verified trade accounts get trade pricing.'}</span></div>
-        <div className="tv-review"><b>Tax</b><span>${v2?'Confirmed at checkout':ctx.me.taxExemptApproved===true?'Exempt, certificate on file':'Sales tax calculated on the final quote'}</span></div>
+        <div className="tv-review"><b>Tax</b><span>Sales tax and any applicable exemption are confirmed for this destination.</span></div>
         
         <div><label className="lbl" htmlFor="tv-team">Note to the House team</label><textarea id="tv-team" className="field" rows="3" placeholder="Opening date, finish questions, anything we should know" value=${del.teamNote} onInput=${e=>setDel({...del,teamNote:e.target.value})}></textarea></div>
       </div>`}
@@ -1333,27 +1351,34 @@ function Tray({ctx,open=true}){
           <div className="meter" style=${{marginTop:8}}><i style=${{width:Math.min(100,seats/proj.target*100)+'%'}}></i></div>
           <p className="help">${seats>=proj.target?'Every planned seat has a piece.':`${proj.target-seats} seats to go.`}</p></div>
         ${palette.length>0&&html`<div><span className="st-h">Material palette</span><div className="palette" style=${{marginTop:8}}>${palette.map(x=>html`<i key=${x.c} style=${{background:x.c,flex:x.w}}></i>`)}</div></div>`}
-        ${!v2&&ctx.mode==='trade'&&html`<div className="tv-tier ${tierOn?'on':''}"><span className="st-h">Project pricing</span><p>${tierLine(trade)}</p></div>`}
+        ${!v2&&ctx.mode==='trade'&&html`<div className="tv-tier"><span className="st-h">Project pricing</span><p>${tierLine()}</p></div>`}
         <div>
-          <div className="sumrow"><span>Retail subtotal</span><span>${fmt(retail,true)}</span></div>
-          ${ctx.mode==='trade'&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Trade savings</span><span>−${fmt(retail-trade,true)}</span></div>`}
-          ${tierOn&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Project pricing · ${pct(tier.rate)}</span><span>−${fmt(tierSave,true)}</span></div>`}
+          ${Number.isFinite(retail)&&html`<div className="sumrow"><span>Retail subtotal</span><span>${fmt(retail,true)}</span></div>`}
+          ${ctx.mode==='trade'&&retail>trade&&html`<div className="sumrow" style=${{color:'var(--ok)'}}><span>Trade savings</span><span>−${fmt(retail-trade,true)}</span></div>`}
+
           <div className="sumrow"><span>Delivery</span><span>On final quote</span></div>
-          <div className="sumrow"><span>Sales tax</span><span>${v2?'Confirmed at checkout':ctx.me.taxExemptApproved===true?'Exempt':'On final quote'}</span></div>
-          ${!v2&&credit?.balanceCents>0&&html`<label className="sumrow" style=${{cursor:'pointer'}}><span><input type="checkbox" checked=${useCredit} onChange=${e=>setUseCredit(e.target.checked)} style=${{marginRight:8}}/>Use my ${fmt(credit.balanceCents/100,true)} credit</span><span>${useCredit?'−'+fmt(Math.min(credit.balanceCents/100,sub),true):''}</span></label>`}
-          <div className="sumrow total"><span>Merchandise estimate</span><span>${missing.length?ctx.projectReview:fmt(sub-(!v2&&useCredit&&credit?Math.min(credit.balanceCents/100,sub):0),true)}</span></div>
+          <div className="sumrow"><span>Sales tax</span><span>${v2?'Confirmed at checkout':'On final quote'}</span></div>
+          ${!v2&&Number.isFinite(sub)&&credit?.balanceCents>0&&html`<label className="sumrow" style=${{cursor:'pointer'}}><span><input type="checkbox" checked=${useCredit} onChange=${e=>setUseCredit(e.target.checked)} style=${{marginRight:8}}/>Use my ${fmt(credit.balanceCents/100,true)} credit</span><span>${useCredit?'−'+fmt(Math.min(credit.balanceCents/100,sub),true):''}</span></label>`}
+          <div className="sumrow total"><span>Merchandise estimate</span><span>${missing.length?ctx.projectReview:!Number.isFinite(sub)?'Pricing pending':fmt(sub-(!v2&&useCredit&&credit?Math.min(credit.balanceCents/100,sub):0),true)}</span></div>
           <p className="help" style=${{marginTop:8}}>Excludes delivery and tax. We confirm your complete total before payment. ${SPLIT_MAY}</p>
         </div>
         ${items.length>0&&(!ctx.me.verified||ctx.mode!=='trade')&&html`<div className="help">
-          <button className="lnk" onClick=${()=>{if(ctx.me.verified)ctx.setMode('trade');else{ctx.setTray(false);ctx.go('trade')}}}>${ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='pending'?'View pending application':'Sign in or apply for a trade account'}</button>
+          <button className="lnk" onClick=${()=>{if(ctx.me.verified)ctx.setMode('trade');else{ctx.setTray(false);ctx.go(ctx.me.tradeStatus==='revoked'?'account':'trade')}}}>${ctx.me.tradeStatus==='revoked'?'Contact Monica about your account':ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='pending'?'View pending application':'Sign in or apply for a trade account'}</button>
           <p>Trade purchases require approval. <a className="lnk" href="https://louiemae.com/collection/furniture?view=products">Shop retail on Louie Mae</a></p>
         </div>`}
         ${!v2&&ctx.me.verified&&ctx.mode==='trade'&&step<2&&html`<button className="btn btn-ink btn-lg" disabled=${!items.length||project.errors.length>0} onClick=${()=>{if(step===1){const errors=contactErrors();if(Object.keys(errors).length){feedback.report(errors);return}}feedback.reset();setStep(step+1)}}>${step===0?'Continue to delivery':'Review request'} ${I('arrow',{width:17})}</button>`}
         ${!v2&&ctx.me.verified&&ctx.mode==='trade'&&step===2&&html`<button className="btn btn-cog btn-lg" disabled=${busy||project.errors.length>0} onClick=${submit}>${busy?'Sending…':'Request final quote'} ${I('arrow',{width:17})}</button>`}
         ${project.errors.map(message=>html`<p key=${message} role="alert" className="help">${message}</p>`)}
-        ${v2&&ctx.me.verified&&ctx.mode==='trade'&&project.errors.length===0&&html`<${DeliveryBoundary}><${ProjectDeliveryPanel} key=${JSON.stringify(project.lines)} lines=${project.lines} automatic=${items.every(i=>i.p.checkoutMode==='v2')} approved=${ctx.me.verified}/></>`}
+        ${mixed&&ctx.me.verified&&ctx.mode==='trade'&&!ctx.projectCatalog.pending&&html`<div className="tv-card">
+          <b>Separate checkout available</b>
+          <p className="help">Move ${groups.checkout.length} ready line(s) to a new checkout project. The other ${groups.review.length} will stay in ${proj.name} for a quote or review.</p>
+          <button type="button" className="btn btn-ink" onClick=${splitProject}>Separate ready items</button>
+        </div>`}
+        ${v2&&!mixed&&ctx.me.verified&&ctx.mode==='trade'&&project.errors.length===0&&html`<${DeliveryBoundary}><${ProjectDeliveryPanel} key=${JSON.stringify(project.lines)} lines=${project.lines} automatic=${items.every(i=>i.p.checkoutMode==='v2')} approved=${ctx.me.verified}/></>`}
         ${step>0&&step<3&&html`<button className="lnk" onClick=${()=>setStep(step-1)}>Back</button>`}
-        ${!v2&&project.errors.length===0&&items.length>0&&html`<button className="tv-quote" onClick=${()=>setQc(true)}>${I('link',{width:17})}<span><b>Create a client quote</b><small>One link, your branding, your pricing</small></span>${I('arrow',{width:16})}</button>`}
+        ${project.errors.length===0&&items.length>0&&html`<button className="tv-quote" onClick=${()=>setQc(true)}>${I('link',{width:17})}<span><b>Create a client quote</b><small>One link, your branding, your pricing</small></span>${I('arrow',{width:16})}</button>`}
+        <${SpecSheetSet} items=${items.map(i=>({productId:i.p.lid,variantId:i.p.vid}))}/>
+        <${TradeContact} key=${proj.id} context="project" compact=${true} projectId=${proj.id} projectName=${proj.name} ...${ctx.me}/>
         <div className="note">${I('pin',{width:18})}<span>We confirm availability, lead time and your final price before any payment.</span></div>
       </aside>
     </fieldset>
@@ -1566,7 +1591,7 @@ export function App({catalogComplete=true,onCatalogIntent=()=>{},suspended=false
   const [menu,setMenu]=useState(false);const [toastS,setToastS]=useState(null);
   const [query,setQuery]=useState('');const [imgQ,setImgQ]=useState(null);const [imgSearching,setImgSearching]=useState(false);const imgSearchSeq=useRef(0);
   const [studioSeed,setStudioSeed]=usePendingStudioSeed();const [nonce,setNonce]=useState(0);const [roomSeed,setRoomSeed]=useState(null);const [board,setBoard]=useState('b1');const [trend,setTrend]=useState('t1');
-  useEffect(()=>{const h=()=>{const r=getRoute();setPinReturnsToTray(false);if(r.startsWith('p/')){const id=+r.slice(2);if(Number.isSafeInteger(id)&&id>0){setPinIdentity({pid:id});setPin(id);return}}setRoute(r);setPin(null);scrollTo(0,0)};h();addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h)},[]);
+  useEffect(()=>{const h=()=>{const r=getRoute();setPinReturnsToTray(false);if(r.startsWith('p/')){const id=+r.slice(2);if(Number.isSafeInteger(id)&&id>0){const params=new URLSearchParams(location.hash.split('?')[1]);const lid=params.get('product'),vid=params.get('option');setPinIdentity(lid&&vid?{pid:id,lid,vid}:{pid:id});setPin(id);return}}setRoute(r);setPin(null);scrollTo(0,0)};h();addEventListener('hashchange',h);return()=>removeEventListener('hashchange',h)},[]);
   // a visit through a partner link (?ref=CODE&ch=channel)
   const recordClick=useMutation(api.holmPartners.recordClick);
   useEffect(()=>{if(!/^#?admin/.test(location.hash))captureRefFromUrl(recordClick,getRoute())},[]);

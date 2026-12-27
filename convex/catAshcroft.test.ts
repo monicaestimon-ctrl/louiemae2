@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { internal, api } from './_generated/api';
 import { blankCommerceDraft } from '../lib/commerce';
@@ -14,7 +15,7 @@ afterEach(() => { delete process.env.CJ_ADMIN_EMAILS; });
 async function setup() {
   const t = convexTest(schema, modules);
   process.env.CJ_ADMIN_EMAILS = ADMIN;
-  const admin = t.withIdentity({ subject: 'owner', email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
   const ids = await t.run(async ctx => {
     const productId = await ctx.db.insert('commerceProducts', { provider: 'ashcroft', sourceKey: 'ashcroft:set',
       draft: blankCommerceDraft(), revision: 1, updatedAt: 1 });

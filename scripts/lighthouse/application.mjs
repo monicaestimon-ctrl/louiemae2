@@ -7,8 +7,11 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 const assets = await readdir('dist/assets').catch((cause) => {
   throw new Error('Run npm run build before the application browser check.', { cause });
 });
-const css = assets.find((file) => /^trade-.*\.css$/.test(file));
-assert.ok(css, 'Missing trade stylesheet. Run npm run build first.');
+// House styles are split: the critical trade sheet, then app.css with the form layout.
+const css = ['trade', 'app'].map((name) =>
+  assets.find((file) => file.startsWith(`${name}-`) && file.endsWith('.css'))
+);
+assert.ok(css.every(Boolean), 'Missing trade stylesheets. Run npm run build first.');
 const bundle = await build({
   stdin: {
     contents: `import React from'react';import{createRoot}from'react-dom/client';import{TradeApplication}from'./trade/TradeApplication';createRoot(document.getElementById('root')).render(<TradeApplication me={{signedIn:true,verified:false}} onNavigate={()=>{throw Error('Navigation prohibited')}} onSignIn={()=>{throw Error('Sign-in prohibited')}}/>);`,
@@ -57,7 +60,8 @@ try {
     await page.setContent(
       '<!doctype html><html lang="en"><head><title>Trade application fixture</title><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'"></head><body><div id="root"></div></body></html>'
     );
-    await page.addStyleTag({ content: await readFile('dist/assets/' + css, 'utf8') });
+    for (const file of css)
+      await page.addStyleTag({ content: await readFile('dist/assets/' + file, 'utf8') });
     for (const file of bundle.outputFiles.filter((file) => file.path.endsWith('.css')))
       await page.addStyleTag({ content: file.text });
     await page.addScriptTag({
@@ -86,13 +90,39 @@ try {
         label
       );
       assert.ok(id, label);
-      await page.type(`[id="${id}"]`, text);
+      if (await page.$(`select[id="${id}"]`)) await page.select(`[id="${id}"]`, text);
+      else await page.type(`[id="${id}"]`, text);
     };
     const next = () => page.click('form > .row > .btn-ink');
     await next();
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('role')), 'alert');
     await check('business-type-error');
+    // Every industry can be found by its own name and selected.
+    const industries = () =>
+      page.$$eval('.typec', (items) => items.map((item) => item.textContent));
+    const search = async (text) => {
+      await page.$eval('input[type=search]', (input) => {
+        input.focus();
+        input.select();
+      });
+      if (text) await page.type('input[type=search]', text);
+      else await page.keyboard.press('Backspace');
+    };
+    const labels = await industries();
+    assert.equal(labels.length, 13);
+    for (const label of labels) {
+      await search(label);
+      assert.deepEqual(await industries(), [label]);
+      await page.click('.typec');
+      assert.equal(await page.$eval('.typec', (e) => e.getAttribute('aria-pressed')), 'true');
+    }
+    await search('no such industry');
+    assert.deepEqual(await industries(), []);
+    await check('no-industry-match');
+    await search('');
     await page.click('.typec:nth-child(2)');
+    await fill('Who are you buying for?', 'clients');
+    await check('industry-selected');
     await next();
     assert.equal(
       await page.evaluate(() => document.activeElement.textContent),
@@ -102,13 +132,19 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('role')), 'alert');
     assert.equal(await page.evaluate(() => window.fixtureCommands || 0), 0);
     await check('business-details-errors');
-    await fill('Legal business name', 'Fixture Studio');
-    await fill('EIN', '123456789');
-    await fill('Website or business Instagram', '@fixturestudio');
+    await fill('Business name', 'Fixture Studio');
+    await fill('Contact name', 'Ava Fixture');
+    await fill('City', 'Toronto');
+    await fill('State', 'Other');
+    await fill('State, province or territory, and country', 'Ontario, Canada');
+    await fill('EIN (optional)', '123456789');
+    await check('manual-location');
     await next();
     await next();
-    await check('credential-error');
-    await page.type('form fieldset input', 'Fixture portfolio');
+    await check('evidence-error');
+    await fill('Link to the business', 'fixturestudio.example');
+    await fill('Your connection to the business', 'Owner');
+    await check('evidence');
     await next();
     await page.click('input[type=checkbox]');
     await check('tax-certificate');

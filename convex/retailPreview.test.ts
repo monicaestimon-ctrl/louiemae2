@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { blankCommerceDraft, listingSnapshot } from '../lib/commerce';
 import { api, internal } from './_generated/api';
@@ -207,11 +208,11 @@ describe('retailLaunch.storefrontPreview', () => {
   });
 
   it('updates listing.collection on recategorize-after-publish and honors meta decor in commerce.publish while marking CJ/owner_managed as none', async () => {
+    vi.useFakeTimers();
     process.env.COMMERCE_PUBLISHING_ENABLED = 'true';
     process.env.CJ_ADMIN_EMAILS = ADMIN;
     const t = convexTest(schema, modules);
-    const { adminId, ashcroftId, ashcroftDecorId, cjId, ownerManagedId } = await t.run(async (ctx) => {
-      const adminId = await ctx.db.insert('users', { email: ADMIN });
+    const { ashcroftId, ashcroftDecorId, cjId, ownerManagedId } = await t.run(async (ctx) => {
       const makeDraft = (name: string, category: string) => ({
         ...blankCommerceDraft(),
         name,
@@ -342,10 +343,10 @@ describe('retailLaunch.storefrontPreview', () => {
         revision: 1,
         updatedAt: 1,
       });
-      return { adminId, ashcroftId, ashcroftDecorId, cjId, ownerManagedId };
+      return { ashcroftId, ashcroftDecorId, cjId, ownerManagedId };
     });
 
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+    const admin = await verifiedStaff(t, ADMIN);
     await admin.mutation(api.commerce.publish, { id: ashcroftId, revision: 1, channels: ['retail'] });
     await admin.mutation(api.commerce.publish, { id: ashcroftDecorId, revision: 1, channels: ['retail'] });
     await admin.mutation(api.commerce.publish, { id: cjId, revision: 1, channels: ['retail', 'house'] });

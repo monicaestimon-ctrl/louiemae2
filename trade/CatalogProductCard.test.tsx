@@ -98,8 +98,8 @@ describe('typed catalog product controls', () => {
     expect(retail.closest('.pin-meta')).not.toBeNull();
     expect(retail.closest('.pin-ov')).toBeNull();
     expect(screen.queryByText('Trade price')).toBeNull();
-    props.rerender(<CatalogProductCard {...props} product={{ ...p, trade: null, displayTrade: 179.1 }} />);
-    expect(screen.getByText('Trade $179.10 with approval')).toBeInTheDocument();
+    props.rerender(<CatalogProductCard {...props} product={{ ...p, trade: null }} />);
+    expect(screen.queryByText(/179\.10/)).toBeNull();
     props.rerender(<CatalogProductCard {...props} mode="trade" />);
     expect(screen.getByText('$179.10').closest('.pin-meta')).not.toBeNull();
     expect(screen.getByText('Trade price')).toBeInTheDocument();
@@ -107,7 +107,7 @@ describe('typed catalog product controls', () => {
     expect(screen.getByText('Retail $199')).toBeInTheDocument();
     expect(screen.queryByText('Trade price')).toBeNull();
     props.rerender(<CatalogProductCard {...props} product={{ ...p, price: Number.NaN }} />);
-    expect(screen.getByText('Price on request')).toBeInTheDocument();
+    expect(screen.getByText('Trade pricing available with approval.')).toBeInTheDocument();
     // Trade-only listings carry no retail amount: the shown amount is still marked as the trade price.
     props.rerender(<CatalogProductCard {...props} mode="trade" product={{ ...p, price: Number.NaN }} />);
     expect(screen.getByText('$179.10')).toBeInTheDocument();

@@ -5,6 +5,8 @@ import { useMutation, useQuery } from 'convex/react';
 import { api } from '../convex/_generated/api';
 import { dataUrlBlob, errText, html, I, uid } from './editorShared';
 import { formatHolmPrice as fmt } from './formatHolmPrice';
+import { TradeContact } from './TradeContact';
+import { sanitizeHouseProjectLink } from '../lib/holmSupport';
 
 async function uploadBlob(getUrl, blob) {
   const url = await getUrl();
@@ -44,9 +46,19 @@ function SourcingList({ ctx, compact }) {
   if (!list.length) return html`<p className="help">No requests yet.</p>`;
   return html`<div className="sr-list">${list.map(r => html`<div key=${r.id} className="sr-row" style=${{ alignItems: 'flex-start' }}>
     <span className="sr-th" style=${r.image ? { backgroundImage: `url(${r.image})` } : {}}>${r.image ? '' : I('search', { width: 18 })}</span>
-    <div style=${{ minWidth: 0 }}><b>${r.title}</b><div className="meta"><span className="mono">${r.number}</span><span>${r.quantity} × ${r.targetCents ? fmt(r.targetCents / 100) + ' target' : 'no target price'}</span>${r.project && html`<span>${r.project}</span>`}<span>${new Date(r.createdAt).toLocaleDateString()}</span></div>
+    <div style=${{ minWidth: 0 }}><b>${r.title}</b><div className="meta"><span className="mono">${r.number}</span><span>${r.quantity} × ${r.targetCents ? fmt(r.targetCents / 100) + ' target' : 'no target price'}</span>${r.project && html`<span>${r.project}</span>`}${r.ownerName && html`<span>Contact: ${r.ownerName}</span>`}<span>${new Date(r.createdAt).toLocaleDateString()}</span></div>
       ${!compact && html`<div className="sr-steps">${SR_STEPS.map((s, i) => html`<i key=${s} className=${i <= SR_STEPS.indexOf(r.status) ? 'on' : ''} title=${SR_LABEL[s]}></i>`)}</div>`}
-      ${!compact && r.options.length > 0 && html`<div style=${{ display: 'grid', gap: 6, marginTop: 10 }}>${r.options.map((o, i) => html`<div key=${i} className="sumrow" style=${{ border: '1px solid var(--line)', borderRadius: 12, padding: '10px 12px' }}><span><b style=${{ fontWeight: 500 }}>${o.title}</b><br/><small className="mute">${fmt(o.unitCents / 100)} each${o.leadTime ? ' · ' + o.leadTime : ''}${o.note ? ' · ' + o.note : ''}</small></span>${r.chosenOption === i ? html`<span className="tv-status">Chosen</span>` : r.status === 'options_ready' && html`<button className="btn btn-line btn-sm" onClick=${() => choose({ id: r.id, option: i }).then(() => ctx.toast('Option chosen. We will follow up by email.')).catch(e => ctx.toast(errText(e)))}>Choose</button>`}</div>`)}</div>`}</div>
+      ${!compact && r.options.length > 0 && html`<div style=${{ display: 'grid', gap: 6, marginTop: 10 }}>${r.options.map((o, i) => html`<div key=${i} className="sumrow" style=${{ border: '1px solid var(--line)', borderRadius: 12, padding: '10px 12px' }}><span><b style=${{ fontWeight: 500 }}>${o.title}</b><br/><small className="mute">${o.unitCents != null ? fmt(o.unitCents / 100) + ' each' : 'Trade pricing available with approval'}${o.leadTime ? ' · ' + o.leadTime : ''}${o.note ? ' · ' + o.note : ''}</small></span>${r.chosenOption === i ? html`<span className="tv-status">Chosen</span>` : r.status === 'options_ready' && html`<button className="btn btn-line btn-sm" onClick=${() => choose({ id: r.id, option: i }).then(() => ctx.toast(`Option saved. ${r.ownerName || 'Monica'} has been queued for notification.`)).catch(e => ctx.toast(errText(e)))}>Choose</button>`}</div>`)}</div>`}
+      ${!compact && r.curatedAlternatives?.length > 0 && html`<div style=${{ display: 'grid', gap: 6, marginTop: 10 }}>${r.curatedAlternatives.map((alt, i) => {
+        const href = sanitizeHouseProjectLink(alt.projectLink);
+        return html`<div key=${i} style=${{ border: '1px solid var(--line)', borderRadius: 12, padding: '10px 12px', display: 'grid', gap: 3 }}>
+          <b style=${{ fontWeight: 500 }}>${alt.title}${alt.sku ? ` (${alt.sku})` : ''}</b>
+          <small className="mute">${[alt.specifications, alt.packQuantity && `Pack: ${alt.packQuantity}`, alt.availability && `Availability: ${alt.availability}`, alt.leadTime && `Lead time: ${alt.leadTime}`].filter(Boolean).join(' · ')}</small>
+          ${alt.note && html`<small className="mute">${alt.note}</small>`}
+          ${href && html`<a className="lnk" href=${href} style=${{ justifySelf: 'start' }}>Open project link</a>`}
+        </div>`;
+      })}</div>`}
+    </div>
     <span className=${'tv-status' + (r.status === 'options_ready' ? ' warn' : '')}>${SR_LABEL[r.status]}</span>
   </div>`)}</div>`;
 }
@@ -72,14 +84,26 @@ export function Sourcing({ ctx }) {
       setSent(n);
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
+  const contactCard = html`<div style=${{ marginTop: 18 }}><${TradeContact}
+    context="sourcing"
+    signedIn=${Boolean(me.signedIn)}
+    email=${me.email}
+    displayName=${me.displayName}
+    businessName=${me.businessName || undefined}
+    tradeStatus=${me.tradeStatus}
+    projectName=${ctx.activeProject?.name || undefined}
+    compact=${true}
+  /></div>`;
   const intro = html`<div><h1 style=${{ fontSize: 'clamp(44px,5.6vw,76px)' }}>Can't find it? <em style=${{ fontStyle: 'italic', color: 'var(--cognac)' }}>We'll source it.</em></h1>
-      <p className="mute" style=${{ marginTop: 18, maxWidth: '48ch', fontSize: 16 }}>Tell us the piece your project needs. Our team finds it through our suppliers and comes back with options, trade pricing and lead times.</p>
-      <ol className="tv-time" style=${{ marginTop: 26 }}>${[['Request', 'Send a link, photo or spec'], ['Sourcing', 'We search our supplier network, usually 2 to 5 business days'], ['Options', 'You get options with pricing and lead times'], ['Ordered', 'Choose an option and we place it in your project']].map(([t, d], i) => html`<li key=${t} className=${i === 0 ? 'on' : ''}><i></i><b>${t}</b><span>${d}</span></li>`)}</ol>
-      <div className="note" style=${{ marginTop: 6 }}>${I('pin', { width: 18 })}<span>Open to verified trade accounts and partners. Sourcing is free to request; you only pay if you order.</span></div></div>`;
-  if (!can) return html`<main className="wrap"><div className="apply">${intro}<div className="formcard" style=${{ textAlign: 'center', justifyItems: 'center', padding: '48px 28px' }}><h2 style=${{ fontSize: 38 }}>For trade accounts and partners</h2><p className="mute" style=${{ maxWidth: '38ch' }}>${me.signedIn ? 'Apply for trade or join the partner program to request sourcing.' : 'Sign in, then apply for trade or join the partner program.'}</p><div className="row" style=${{ flexWrap: 'wrap', justifyContent: 'center' }}><button className="btn btn-ink" onClick=${() => me.signedIn ? ctx.go('trade') : ctx.signInThen('sourcing')}>${me.signedIn ? 'Apply for trade' : 'Sign in'}</button>${me.signedIn && html`<button className="btn btn-line" onClick=${() => ctx.go('hub')}>Partner program</button>`}</div></div></div></main>`;
+      <p className="mute" style=${{ marginTop: 18, maxWidth: '48ch', fontSize: 16 }}>Tell us the piece your project needs. Monica searches our suppliers and follows up with curated options, specifications, availability and lead times.</p>
+      <ol className="tv-time" style=${{ marginTop: 26 }}>${[['Request', 'Send a link, photo or spec'], ['Sourcing', 'Monica searches our supplier network and checks stock'], ['Options', 'Curated alternatives with specifications, pack counts and lead times'], ['Ordered', 'Choose an option and move forward in your project']].map(([t, d], i) => html`<li key=${t} className=${i === 0 ? 'on' : ''}><i></i><b>${t}</b><span>${d}</span></li>`)}</ol>
+      <div className="note" style=${{ marginTop: 6 }}>${I('pin', { width: 18 })}<span>Open to verified trade accounts and partners. Sourcing is free to request; you only pay if you order.</span></div>
+      ${contactCard}
+    </div>`;
+  if (!can) return html`<main className="wrap"><div className="apply">${intro}<div className="formcard" style=${{ textAlign: 'center', justifyItems: 'center', padding: '48px 28px' }}><h2 style=${{ fontSize: 38 }}>For trade accounts and partners</h2><p className="mute" style=${{ maxWidth: '38ch' }}>${me.signedIn ? 'Apply for trade or join the partner program to request sourcing, or use the contact card to reach Monica.' : 'Sign in, then apply for trade or join the partner program. You can also send Monica an inquiry using the contact card.'}</p><div className="row" style=${{ flexWrap: 'wrap', justifyContent: 'center' }}><button className="btn btn-ink" onClick=${() => me.signedIn ? ctx.go('trade') : ctx.signInThen('sourcing')}>${me.signedIn ? 'Apply for trade' : 'Sign in'}</button>${me.signedIn && html`<button className="btn btn-line" onClick=${() => ctx.go('hub')}>Partner program</button>`}</div></div></div></main>`;
   return html`<main className="wrap"><div className="apply">
     ${intro}
-    ${sent ? html`<div className="formcard" style=${{ textAlign: 'center', justifyItems: 'center', padding: '48px 28px' }}><span className="pulse" style=${{ background: 'var(--ok)' }}>${I('check')}</span><h2 style=${{ fontSize: 42 }}>Request received</h2><p className="mono">${sent}</p><p className="mute" style=${{ maxWidth: '40ch' }}>We're on it. You'll get an email when options are ready, and they'll appear under "Your requests".</p><div className="row"><button className="btn btn-ink" onClick=${() => { setSent(null); setF(blank); }}>Request another</button></div></div>` :
+    ${sent ? html`<div className="formcard" style=${{ textAlign: 'center', justifyItems: 'center', padding: '48px 28px' }}><span className="pulse" style=${{ background: 'var(--ok)' }}>${I('check')}</span><h2 style=${{ fontSize: 42 }}>Request saved</h2><p className="mono">${sent}</p><p className="mute" style=${{ maxWidth: '42ch' }}>Your sourcing request is saved and assigned to Monica. Notification and acknowledgment emails have been queued, and curated options will appear under "Your requests".</p><div className="row"><button className="btn btn-ink" onClick=${() => { setSent(null); setF(blank); }}>Request another</button></div></div>` :
     html`<form className="formcard" onSubmit=${e => { e.preventDefault(); if (ok && !busy) send(); }}>
       <span className="pp-lbl">What do you need?</span>
       <div className="types" style=${{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))' }}>${[['specific', 'A specific product', 'You know the exact item'], ['similar', 'Something similar', 'Like a photo or reference'], ['custom', 'A custom spec', 'Size, material or finish']].map(([k, l, s]) => html`<button type="button" key=${k} className=${'typec' + (f.type === k ? ' on' : '')} onClick=${() => set('type', k)} aria-pressed=${f.type === k}><b>${l}</b><small>${s}</small></button>`)}</div>
@@ -94,9 +118,9 @@ export function Sourcing({ ctx }) {
         <div><label className="lbl" htmlFor="sr-b">Target price per unit (optional)</label><input id="sr-b" className="field num" type="number" min="0" value=${f.budget} onInput=${e => set('budget', e.target.value)} placeholder="$"/></div></div>
       <div className="g2f"><div><label className="lbl" htmlFor="sr-d">Needed by</label><input id="sr-d" className="field" type="date" value=${f.date} onInput=${e => set('date', e.target.value)}/></div>
         <div><label className="lbl" htmlFor="sr-p">For project</label><input id="sr-p" className="field" value=${f.project} onInput=${e => set('project', e.target.value)} placeholder="Project or room name"/></div></div>
-      <div><label className="lbl" htmlFor="sr-n">Notes for our team</label><textarea id="sr-n" className="field" rows="3" value=${f.notes} onInput=${e => set('notes', e.target.value)} placeholder="Commercial use, fire code, colour matching, anything we should know"></textarea></div>
+      <div><label className="lbl" htmlFor="sr-n">Notes for Monica</label><textarea id="sr-n" className="field" rows="3" value=${f.notes} onInput=${e => set('notes', e.target.value)} placeholder="Commercial use, fire code, colour matching, anything we should know"></textarea></div>
       ${err && html`<p className="help" style=${{ color: 'var(--bad)' }}>${err}</p>`}
-      <button className="btn btn-ink btn-lg" disabled=${!ok || busy} style=${{ justifySelf: 'start' }}>${busy ? 'Sending…' : 'Send sourcing request'} ${I('arrow', { width: 16 })}</button>
+      <button className="btn btn-ink btn-lg" disabled=${!ok || busy} style=${{ justifySelf: 'start' }}>${busy ? 'Saving…' : 'Send sourcing request'} ${I('arrow', { width: 16 })}</button>
     </form>`}
   </div>
   <section style=${{ paddingBottom: 60 }}>

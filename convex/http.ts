@@ -25,6 +25,21 @@ import { acceptsPlatformPayment } from '../lib/paymentMode';
 import { checkoutRedirects } from '../lib/checkoutRedirects';
 
 const http = httpRouter();
+http.route({
+    path: "/house/email-events",
+    method: "POST",
+    handler: httpAction(async (ctx, request) => {
+        const id = request.headers.get("svix-id");
+        const timestamp = request.headers.get("svix-timestamp");
+        const signature = request.headers.get("svix-signature");
+        if (!id || !timestamp || !signature) return new Response(null, { status: 401 });
+        if (Number(request.headers.get("content-length")) > 262144) return new Response(null, { status: 413 });
+        const payload = await request.text();
+        if (payload.length > 262144) return new Response(null, { status: 413 });
+        const status = await ctx.runAction(internal.holmEmail.deliveryEvent, { payload, id, timestamp, signature });
+        return new Response(null, { status });
+    }),
+});
 http.route({ path: '/quality/config', method: 'GET', handler: qualityConfig });
 http.route({ path: '/quality/config', method: 'OPTIONS', handler: qualityOptions });
 http.route({ path: '/quality', method: 'POST', handler: qualityRecord });

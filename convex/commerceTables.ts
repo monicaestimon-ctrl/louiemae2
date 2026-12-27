@@ -79,7 +79,7 @@ export const commerceTables = {
   ashcroftInventoryFeeds: defineTable({
     source: v.string(), sha256: v.string(), observedAt: v.number(), validUntil: v.number(), importedAt: v.number(),
     rows: v.array(v.object({ sku: v.string(), quantity: v.number() })),
-  }).index('by_observed', ['observedAt']),
+  }).index('by_observed', ['observedAt']).index('by_sha256', ['sha256']),
   retailCheckouts: defineTable({
     items: v.array(v.object({ productId: v.string(), variantId: v.string(), variantName: v.string(), name: v.string(), price: v.number(), quantity: v.number(), image: v.optional(v.string()), supplierSku: v.string(), fulfillmentProvider: v.literal('ashcroft') })),
     subtotal: v.number(), shipping: v.number(), createdAt: v.number(),
@@ -147,6 +147,7 @@ export const commerceTables = {
   })
     .index('by_token', ['token'])
     .index('by_email', ['email'])
+    .index('by_trade_buyer', ['tradeBuyerId'])
     .index('by_invoice', ['stripeInvoiceId']),
   commerceFulfillments: defineTable({
     projectId: v.id('commerceProjects'),

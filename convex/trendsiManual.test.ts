@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 const stripe = vi.hoisted(() => ({
@@ -43,8 +44,7 @@ afterEach(() => {
 });
 async function fixture() {
   const t = convexTest(schema, modules);
-  const { user, product } = await t.run(async (ctx) => ({
-    user: await ctx.db.insert('users', { email: 'owner@example.com' }),
+  const { product } = await t.run(async (ctx) => ({
     product: await ctx.db.insert('products', {
       name: 'Annalise Set',
       description: 'Cotton set.',
@@ -62,7 +62,7 @@ async function fixture() {
       variants: [{ id: 'trendsi-7', name: 'Pink / S', priceAdjustment: 0, inStock: true }],
     }),
   }));
-  const admin = t.withIdentity({ subject: user + '|s', email: 'owner@example.com' });
+  const admin = await verifiedStaff(t, 'owner@example.com');
   const input = {
     token: 'manual-request-token-12345',
     name: 'Test Customer',

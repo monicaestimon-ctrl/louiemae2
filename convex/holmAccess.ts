@@ -14,7 +14,7 @@ export async function viewer(ctx: Ctx) {
     .query('holmProfiles')
     .withIndex('by_user', (q) => q.eq('userId', userId))
     .unique();
-  return { userId, email: (typeof user?.email === 'string' ? user.email : '').toLowerCase(), profile };
+  return { userId, emailVerified: typeof user?.emailVerificationTime === 'number', email: (typeof user?.email === 'string' ? user.email : '').toLowerCase(), profile };
 }
 
 export const isVerified = (p: Doc<'holmProfiles'> | null) => p?.tradeStatus === 'approved';

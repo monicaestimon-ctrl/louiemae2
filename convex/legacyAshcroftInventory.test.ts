@@ -1,6 +1,7 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { blankCommerceDraft, listingSnapshot } from '../lib/commerce';
 import { STANDARD_ACCESS } from '../lib/delivery/destination';
@@ -97,12 +98,8 @@ async function paidLegacyFixture() {
   const operationsEmail = 'operations@example.com';
   vi.stubEnv('CJ_ADMIN_EMAILS', `${approverEmail},${operationsEmail}`);
   vi.stubEnv('DELIVERY_ADMIN_ROLES', JSON.stringify({ [approverEmail]: ['approver'], [operationsEmail]: ['operations'] }));
-  const staff = async (email: string) => {
-    const user = await t.run(ctx => ctx.db.insert('users', { email }));
-    return t.withIdentity({ subject: `${user}|s`, email });
-  };
-  const approver = await staff(approverEmail);
-  const operations = await staff(operationsEmail);
+  const approver = await verifiedStaff(t, approverEmail);
+  const operations = await verifiedStaff(t, operationsEmail);
   const { id, items, subtotal, shipping } = await f.create();
   const sessionId = 'cs_fixture_legacy';
   const paymentIntentId = 'pi_fixture_legacy';

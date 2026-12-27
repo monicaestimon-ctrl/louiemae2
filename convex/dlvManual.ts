@@ -3,9 +3,12 @@ import type { Doc } from './_generated/dataModel';
 import { resolveLines, type EstimateOutcome } from './dlvEngine';
 import { checkQuoteLines } from './ordQuotes';
 import { activeConfig } from './sysConfig';
-import type { PricingAssumptions } from '../lib/config';
+import type { AshcroftPricingAssumptions, PricingAssumptions } from '../lib/config';
 import { evaluateGroup, type EngineGroup } from '../lib/delivery/engine';
-import { allocate } from '../lib/money';
+import { allocate, divByComplementBps } from '../lib/money';
+import { ashcroftBasketFunded } from '../lib/economics/ashcroft';
+import { assertLineMap } from './catPolicies';
+import { projectPrices } from './dlvProjectPricing';
 import { digest } from './dlvSecurity';
 import { CommerceError } from '../lib/errors';
 import { DELIVERY_TERMS_VERSION } from '../lib/delivery/service';
@@ -47,22 +50,31 @@ export async function computeManualQuote(
       'STOCK_UNAVAILABLE',
       'Confirm warehouse quantity available for these orders before issuing a payable quote'
     );
-  const cfg = await activeConfig<PricingAssumptions>(
-    ctx,
-    'pricingAssumptions',
-    'zuo-pricing-assumptions'
-  );
+  const ash = lines.filter(l => l.provider === 'ashcroft');
+  const cfg = lines.length > ash.length
+    ? await activeConfig<PricingAssumptions>(ctx, 'pricingAssumptions', 'zuo-pricing-assumptions') : null;
+  const ashCfg = ash.length
+    ? await activeConfig<AshcroftPricingAssumptions>(ctx, 'pricingAssumptions', 'ashcroft-pricing-assumptions') : null;
+  const projectRates = channel === 'trade' && ash.length && q.lines.some(l => l.discountMinor)
+    ? await projectPrices(ctx, lines) : null;
   for (const [i, l] of lines.entries()) {
-    if (!l.engine)
-      throw new CommerceError(
-        'COST_REVIEW_REQUIRED',
-        'This supplier needs a complete delivery cost record before quote checkout'
-      );
     const quoted = q.lines[i];
     if (quoted.discountMinor % quoted.packs !== 0)
       throw new CommerceError('INVALID_INPUT', 'Pack discount must allocate to exact cents');
+    const netPack = quoted.unitPackMinor - quoted.discountMinor / quoted.packs;
+    if (l.provider === 'ashcroft') {
+      if (!l.ashcroftEconomics)
+        throw new CommerceError('COST_REVIEW_REQUIRED', 'An approved Ashcroft offer is required');
+      if (quoted.unitPackMinor !== l.unitPackMinor ||
+          (quoted.discountMinor && netPack !== projectRates?.lines[i].price))
+        throw new CommerceError('PRICE_CHANGED', 'Review the current approved Ashcroft price');
+      await assertLineMap(ctx, l.variant._id, netPack);
+      l.unitPackMinor = netPack;
+      continue;
+    }
+    if (!l.engine) throw new CommerceError('COST_REVIEW_REQUIRED', 'Missing delivery costs');
     const originalNet = l.engine.netMinor;
-    l.unitPackMinor = quoted.unitPackMinor - quoted.discountMinor / quoted.packs;
+    l.unitPackMinor = netPack;
     l.engine.netMinor = l.unitPackMinor * l.packs;
     l.engine.commissionMinor = Math.ceil(
       (l.engine.commissionMinor * l.engine.netMinor) / originalNet
@@ -74,17 +86,13 @@ export async function computeManualQuote(
     merchandiseMinor + q.deliveryMinor + q.taxMinor > 1000000000
   )
     throw new CommerceError('INVALID_INPUT', 'Quote total exceeds supported payment limits');
-  const fixed = allocate(
-      q.fixedPaymentMinor,
-      lines.map((l) => l.engine!.netMinor)
-    ),
-    tax = allocate(
-      q.taxMinor,
-      lines.map((l) => l.engine!.netMinor)
-    );
+  const weights = lines.map(l => l.unitPackMinor * l.packs);
+  const reserved = ash.reduce((n, l) => n + l.packs * ashCfg!.value.fixedProcessingPerSellingUnitMinor, 0);
+  const fixed = allocate(Math.max(0, q.fixedPaymentMinor - reserved), weights);
+  const tax = allocate(q.taxMinor, weights);
   const grouped = new Map<string, typeof lines>();
   lines.forEach((l, i) => {
-    l.engine!.otherMinor += fixed[i];
+    if (l.engine) l.engine.otherMinor += fixed[i];
     const k = `${l.supplierCode}:${l.originZip}`;
     grouped.set(k, [...(grouped.get(k) ?? []), l]);
   });
@@ -98,6 +106,30 @@ export async function computeManualQuote(
   for (const [key, ls] of grouped) {
     const f = q.freight.find((x) => `${x.supplierCode}:${x.originZip}` === key);
     if (!f) throw new CommerceError('COST_REVIEW_REQUIRED', 'Missing shipment freight evidence');
+    if (ls[0].provider === 'ashcroft' && ashCfg) {
+      const fees = allocate(f.supplierFeeMinor, ls.map(l => l.packs));
+      for (const [i, l] of ls.entries()) {
+        const index = lines.indexOf(l);
+        if (!ashcroftBasketFunded(l.ashcroftEconomics!, weights[index], l.packs, tax[index], fees[i] + fixed[index]))
+          throw new CommerceError('COST_REVIEW_REQUIRED', 'Ashcroft quote falls below its contribution floor');
+      }
+      // The approved base already funds modeled freight less retained per-item delivery.
+      // Only the confirmed excess needs additional delivery revenue, net of processing.
+      const modeled = ls.reduce((n, l) => n + l.ashcroftEconomics!.freightMinor * l.packs, 0);
+      const delivery = ls.reduce((n, l) => n + l.fixedDeliveryMinor, 0);
+      const required = delivery + divByComplementBps(
+        Math.max(0, f.freightMinor - modeled), ashCfg.value.processingBps, 'ceil'
+      );
+      requirement += required;
+      groups.push({
+        groupKey: 'ashcroft', supplierCode: f.supplierCode, rule: 'manual-confirmed',
+        classification: 'per_item', freightMinor: f.freightMinor,
+        subsidyMinor: Math.max(0, f.freightMinor - required), requirementMinor: required,
+        quoteRequired: false, reasons: [],
+      });
+      continue;
+    }
+    if (!cfg) throw new CommerceError('COST_REVIEW_REQUIRED', 'Missing Zuo costs');
     const input: EngineGroup = {
       key,
       supplierOrderFeeMinor: f.supplierFeeMinor,
@@ -135,7 +167,7 @@ export async function computeManualQuote(
     );
   const surplus = allocate(
     q.deliveryMinor - requirement,
-    groups.map((g) => Math.max(1, g.requirementMinor))
+    groups.map((g) => g.groupKey === 'ashcroft' && cfg ? 0 : Math.max(1, g.requirementMinor))
   );
   groups.forEach((g, i) => {
     g.chargeMinor = g.requirementMinor + surplus[i];
@@ -161,12 +193,18 @@ export async function computeManualQuote(
       quote: q.lines,
       address: q.address,
       freight: q.freight,
+      fixedPaymentMinor: q.fixedPaymentMinor,
       tax: q.taxMinor,
       delivery: q.deliveryMinor,
       service: q.service,
       lines,
       config: cfg,
+      ashCfg,
+      projectRates,
     }),
-    configVersions: { 'zuo-pricing-assumptions': cfg.version },
+    configVersions: {
+      ...(cfg ? { 'zuo-pricing-assumptions': cfg.version } : {}),
+      ...(ashCfg ? { 'ashcroft-pricing-assumptions': ashCfg.version } : {}),
+    },
   };
 }

@@ -37,8 +37,10 @@ export const reconcile = internalMutation({
         throw new Error('Invalid or duplicate inventory SKU');
       seen.add(row.sku);
     }
+    const duplicate = await ctx.db.query('ashcroftInventoryFeeds')
+      .withIndex('by_sha256', q => q.eq('sha256', args.sha256)).first();
+    if (duplicate) return { id: duplicate._id, duplicate: true, rows: duplicate.rows.length };
     const old = await latestFeed(ctx);
-    if (old?.sha256 === args.sha256) return { id: old._id, duplicate: true, rows: old.rows.length };
     if (old && old.observedAt >= args.observedAt) throw new Error('A newer or conflicting inventory feed already exists');
     const id = await ctx.db.insert('ashcroftInventoryFeeds', { ...args, validUntil: args.observedAt + 72 * 3600000, importedAt: now });
     await audit(ctx, { actor: 'operator:ashcroft-inventory', action: 'inventory.reconcile', entityTable: 'ashcroftInventoryFeeds', entityId: id,

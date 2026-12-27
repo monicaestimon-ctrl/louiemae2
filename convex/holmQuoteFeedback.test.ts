@@ -26,6 +26,14 @@ describe('quote guard customer feedback', () => {
     expect(await t.run(ctx => ctx.db.query('commerceProjects').collect())).toHaveLength(0);
   });
 
+  it('keeps guest quotes closed even if a deployment has no trade-only flag', async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.holm.requestQuote, request)).rejects.toSatisfy(
+      (error: unknown) => isCommerceError(error, 'TRADE_APPROVAL_REQUIRED')
+    );
+    expect(await t.run(ctx => ctx.db.query('commerceProjects').collect())).toHaveLength(0);
+  });
+
   it('explains the hourly limit without creating a fourth project', async () => {
     const t = convexTest(schema, modules);
     await t.run(async ctx => {

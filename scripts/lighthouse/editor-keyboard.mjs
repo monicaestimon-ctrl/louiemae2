@@ -53,7 +53,8 @@ const browser = await puppeteer.launch({
     ? { executablePath: process.env.CHROME_PATH }
     : { channel: 'chrome' }),
   headless: true,
-  args: ['--no-sandbox'],
+  // The room planner needs WebGL2 even for keyboard input on GPU-less CI runners.
+  args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader'],
 });
 try {
  const results=[];
@@ -61,6 +62,9 @@ try {
   const page = await browser.newPage();
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.stack || error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /WebGL/i.test(message.text())) console.error(message.text());
+  });
   await page.setViewport({ width, height: 900 });
   const markup =
     '<!doctype html><html lang="en"><head><title>HOLM integration fixture</title><meta http-equiv="Content-Security-Policy" content="connect-src \'none\';img-src data:"></head><body><div id="root"></div></body></html>';

@@ -13,10 +13,41 @@ function stripeClient(requireSending = false) {
 }
 export const expireTradeSession = internalAction({
   args: { sessionId: v.string() },
-  handler: async (_ctx, { sessionId }) => {
+  handler: async (ctx, { sessionId }) => {
+    try {
+      const stripe = stripeClient();
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      if (session.status === 'expired') return;
+      if (session.status === 'open' && (await stripe.checkout.sessions.expire(sessionId)).status === 'expired') return;
+    } catch {
+      // A simultaneous completion can make Stripe refuse expiration.
+    }
+    await ctx.runMutation(internal.commerceProjects.reviewTradeSession, { sessionId });
+  },
+});
+
+// The transaction that queued this action has already disabled the local link and opened
+// staff review. Never touch a different revision, partially paid invoice or historical receipt.
+export const retireTradeInvoice = internalAction({
+  args: { id: v.id('commerceProjects'), revision: v.number(), invoiceId: v.string() },
+  handler: async (ctx, { id, revision, invoiceId }): Promise<void> => {
+    const p = await ctx.runQuery(internal.commerceProjects.record, { id });
+    if (p?.channel !== 'house' || p.status !== 'payment_review' || p.paidAt !== undefined ||
+        p.revision !== revision || p.stripeInvoiceId !== invoiceId) return;
     const stripe = stripeClient();
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
-    if (session.status === 'open') await stripe.checkout.sessions.expire(sessionId);
+    const invoice = await stripe.invoices.retrieve(invoiceId);
+    if (invoice.id !== invoiceId || invoice.metadata?.commerceProjectId !== id ||
+        invoice.metadata?.quoteRevision !== String(revision))
+      throw new Error('Reconcile the Stripe invoice identity before retiring it.');
+    if (invoice.status === 'paid') {
+      await ctx.runAction(internal.commerceStripe.reconcilePayment, { invoiceId });
+      return;
+    }
+    if (invoice.amount_paid !== 0) throw new Error('Reconcile partial payment before retiring this invoice.');
+    if (invoice.status === 'draft') await stripe.invoices.del(invoiceId);
+    else if (invoice.status === 'open' || invoice.status === 'uncollectible')
+      await stripe.invoices.voidInvoice(invoiceId, {}, { idempotencyKey: `void:${invoiceId}` });
+    else if (invoice.status !== 'void') throw new Error('Reconcile this invoice in Stripe.');
   },
 });
 
@@ -41,6 +72,14 @@ export const sendInvoice = action({
     if (p.status === 'invoiced' && p.invoiceUrl) return p.invoiceUrl;
     const key = `house:${p._id}:v${p.revision}`;
     let invoiceId = p.stripeInvoiceId;
+    // Recheck across network calls. A false result commits the hold and schedules cleanup
+    // even when withdrawal happened before we learned Stripe's new invoice ID.
+    const checkpoint = async (id: string, url?: string) => {
+      const active = await ctx.runMutation(internal.commerceProjects.invoiceState, {
+        ...args, invoiceId: id, sent: url !== undefined, url: url || undefined,
+      });
+      if (!active) throw new Error('Invoice requires reconciliation.');
+    };
     try {
       if (!invoiceId) {
         if (p.invoiceAttemptAt && p.invoiceAttemptAt < Date.now() - 20 * 3600000)
@@ -79,11 +118,7 @@ export const sendInvoice = action({
           { idempotencyKey: `${key}:invoice` }
         );
         invoiceId = invoice.id;
-        await ctx.runMutation(internal.commerceProjects.invoiceState, {
-          ...args,
-          invoiceId,
-          sent: false,
-        });
+        await checkpoint(invoiceId);
       }
       let invoice = await stripe.invoices.retrieve(invoiceId);
       if (invoice.status === 'draft') {
@@ -151,6 +186,7 @@ export const sendInvoice = action({
         const checked = await stripe.invoices.retrieve(invoiceId);
         if (checked.total !== projectTotal(p))
           throw new Error('Invoice total does not match the reviewed quote.');
+        await checkpoint(invoiceId);
         invoice = await stripe.invoices.finalizeInvoice(
           invoiceId,
           { auto_advance: false },
@@ -159,14 +195,11 @@ export const sendInvoice = action({
       }
       if (!['open', 'paid'].includes(invoice.status || ''))
         throw new Error('Invoice is not payable.');
-      if (invoice.status === 'open')
+      if (invoice.status === 'open') {
+        await checkpoint(invoiceId);
         await stripe.invoices.sendInvoice(invoiceId, {}, { idempotencyKey: `${key}:send` });
-      await ctx.runMutation(internal.commerceProjects.invoiceState, {
-        ...args,
-        invoiceId,
-        url: invoice.hosted_invoice_url || undefined,
-        sent: true,
-      });
+      }
+      await checkpoint(invoiceId, invoice.hosted_invoice_url || '');
       return invoice.hosted_invoice_url || '';
     } catch {
       if (invoiceId)

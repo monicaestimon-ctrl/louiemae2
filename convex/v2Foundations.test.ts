@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import { acquireLock, audit, claimKey, rateLimit } from './sysCore';
@@ -21,8 +22,7 @@ afterEach(() => {
 });
 
 async function admin(t: ReturnType<typeof convexTest>) {
-  const userId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  return t.withIdentity({ subject: `${userId}|s`, email: ADMIN });
+  return verifiedStaff(t, ADMIN);
 }
 
 describe('idempotency, audit, locks and rate limits (S03)', () => {

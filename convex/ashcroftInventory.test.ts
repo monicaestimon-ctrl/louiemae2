@@ -29,6 +29,18 @@ describe('Ashcroft daily attachment reconciliation', () => {
     await expect(t.mutation(internal.ashcroftInventory.reconcile, { ...a, rows: [a.rows[0], a.rows[0]] })).rejects.toThrow('duplicate');
     await expect(t.mutation(internal.ashcroftInventory.reconcile, { ...a, rows: [{ sku: 'BAD', quantity: -1 }] })).rejects.toThrow('Invalid');
   });
+  it('does not extend freshness when an older attachment is replayed after a different import', async () => {
+    const t = convexTest(schema, modules);
+    const first = args();
+    const original = await t.mutation(internal.ashcroftInventory.reconcile, first);
+    const next = await t.mutation(internal.ashcroftInventory.reconcile, {
+      ...first, observedAt: first.observedAt + 1, sha256: 'b'.repeat(64), rows: [first.rows[1]],
+    });
+    expect(await t.mutation(internal.ashcroftInventory.reconcile, {
+      ...first, observedAt: first.observedAt + 2,
+    })).toMatchObject({ duplicate: true, id: original.id });
+    expect((await t.query(internal.ashcroftInventory.inspect, {}))?._id).toBe(next.id);
+  });
   it('fails closed after the feed expires without deleting listings or inventory history', async () => {
     const t = convexTest(schema, modules);
     await t.mutation(internal.ashcroftInventory.reconcile, args());

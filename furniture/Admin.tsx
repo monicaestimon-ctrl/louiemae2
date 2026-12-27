@@ -14,6 +14,7 @@ import {
 import { Brand } from './Catalog';
 import { CommerceStudio } from '../components/CommerceStudio';
 import { CommerceProjects } from '../components/CommerceProjects';
+import { StaffGoogleSignIn } from '../components/account/StaffGoogleSignIn';
 
 export default function Admin() {
   const { isAuthenticated, isLoading } = useConvexAuth();
@@ -48,6 +49,7 @@ export default function Admin() {
             className="fh-form fh-login"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (busy) return;
               setBusy(true);
               setError('');
               try {
@@ -60,6 +62,7 @@ export default function Admin() {
             }}
           >
             <h2>Sign in to your studio</h2>
+            <StaffGoogleSignIn redirectTo="/furniture/admin" busy={busy} setBusy={setBusy} setError={setError} className="fh-primary" />
             <input type="hidden" name="flow" value="signIn" />
             <label>
               Email
@@ -78,8 +81,7 @@ export default function Admin() {
           <p>Checking admin access…</p>
         ) : !allowed ? (
           <p role="alert">
-            This account is not on the admin allowlist. Use the same authorized account as the
-            existing store admin.
+            This account does not have studio access. Sign out and use your verified staff email.
           </p>
         ) : (
           <Studio />

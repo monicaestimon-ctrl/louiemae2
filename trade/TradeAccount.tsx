@@ -3,6 +3,7 @@ import React from 'react';
 import { useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import { api } from '../convex/_generated/api';
+import { TradeContact } from './TradeContact';
 
 type Props = {
   me: FunctionReturnType<typeof api.holm.me>;
@@ -10,7 +11,7 @@ type Props = {
   onSignOut: () => void;
   signingOut?: boolean;
 };
-const statusLabels: Record<string, string> = { approved: 'Verified', pending: 'In review', needs_info: 'More information needed', rejected: 'Not approved', none: 'Not applied' };
+const statusLabels: Record<string, string> = { approved: 'Verified', pending: 'In review', needs_info: 'More information needed', rejected: 'Not approved', revoked: 'Approval withdrawn', none: 'Not applied' };
 
 /** Account membership is server-owned; anonymous visitors never request application details. */
 export function TradeAccount({ me, onNavigate, onSignOut, signingOut = false }: Props) {
@@ -34,9 +35,18 @@ export function TradeAccount({ me, onNavigate, onSignOut, signingOut = false }: 
         <div><dt>Trade status</dt><dd style={me.verified ? { color: 'var(--ok)' } : undefined}>{statusLabels[me.tradeStatus] || 'Not applied'}</dd></div>
         <div><dt>Pricing</dt><dd>{me.verified ? 'Trade, with project pricing' : 'Retail'}</dd></div>
       </dl>
-      {!me.verified && me.tradeStatus !== 'pending' && <button className="btn btn-ink" style={{ justifySelf: 'start' }} onClick={() => onNavigate('trade')}>Apply for trade pricing</button>}
+      {!me.verified && me.tradeStatus !== 'pending' && me.tradeStatus !== 'revoked' && <button className="btn btn-ink" style={{ justifySelf: 'start' }} onClick={() => onNavigate('trade')}>Apply for trade pricing</button>}
       {me.admin && <button className="btn btn-line" style={{ justifySelf: 'start' }} onClick={() => onNavigate('admin')}>Review trade applications</button>}
-      <p className="help">To change your email, add a resale certificate after approval or close your account, email withlove@louiemae.com from the address on this account.</p>
+      <TradeContact
+        context="account"
+        signedIn={me.signedIn}
+        email={me.email}
+        displayName={me.displayName}
+        businessName={me.businessName || application?.businessName || undefined}
+        tradeStatus={me.tradeStatus}
+        showHistory
+      />
+      <p className="help">For account changes, application questions or trade support, contact Monica at Monica@louiemae.com or submit a tracked request above. Keep resale certificates and tax documents out of email.</p>
     </section>
   </div></main>;
 }

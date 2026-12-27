@@ -8,6 +8,7 @@ import { api } from '../convex/_generated/api';
 import type { Id } from '../convex/_generated/dataModel';
 import { useSite } from '../contexts/BlogContext';
 import { useSiteAccount } from '../contexts/useSiteAccount';
+import { StaffGoogleSignIn } from './account/StaffGoogleSignIn';
 import { useAdminCatalog, useCustomPagesDemand, useEditorialDemand } from '../contexts/AdminCatalogDemand';
 import { RichTextEditor } from './RichTextEditor';
 import { useNewsletterAdmin } from '../contexts/NewsletterContext';
@@ -278,7 +279,7 @@ export const AdminPage: React.FC = () => {
    } else {
       content = <main className="mx-auto max-w-6xl p-6 pt-28 space-y-6">
          <button type="button" onClick={() => logout()}>Sign out</button>
-         {access?.delivery ? <DeliveryBoundary><CommerceV2Admin /></DeliveryBoundary> : <p role="alert">This account does not have staff access.</p>}
+         {access?.delivery ? <DeliveryBoundary><CommerceV2Admin /></DeliveryBoundary> : <p role="alert">This account does not have staff access. Sign out and use your verified staff email.</p>}
       </main>;
    }
    return <div className="lm-admin-root">{content}</div>;
@@ -402,6 +403,7 @@ const OwnerAdminPage: React.FC = () => {
    // Login Handler
    const handleLogin = async (e: React.FormEvent) => {
       e.preventDefault();
+      if (isSigningIn) return;
       setError('');
       setIsSigningIn(true);
       try {
@@ -734,6 +736,8 @@ const OwnerAdminPage: React.FC = () => {
                   </div>
 
                   <form onSubmit={handleLogin} className="space-y-6">
+                     <StaffGoogleSignIn redirectTo="/admin" busy={isSigningIn} setBusy={setIsSigningIn} setError={setError}
+                        className="relative w-full rounded-xl border border-earth/30 py-3 text-sm text-earth disabled:opacity-50" />
                      <div className="relative group">
                         <Mail className="absolute left-0 top-3 w-5 h-5 text-earth/30 group-focus-within:text-bronze transition-colors" />
                         <input

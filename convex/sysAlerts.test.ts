@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import { evaluateAlerts, MAX_NO_FEED_ASHCROFT_SCAN, SWEEP_PAGE_PRODUCTS, sweepPublishedVariants, VARIANT_SWEEP_STALE_MS, zuoExpiryAlert } from './sysAlerts';
@@ -331,8 +332,7 @@ describe('operator launch-blocker alerts (withlove@louiemae.com)', () => {
 
   it('alerts on failed payment webhooks, checkout errors, and Stripe payout failures (platform, connect, legacy)', async () => {
     const t = convexTest(schema, modules);
-    const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+    const admin = await verifiedStaff(t, ADMIN);
 
     await t.run(async (ctx) => {
       await ctx.db.insert('sysPaymentEvents', {
@@ -430,8 +430,7 @@ describe('operator launch-blocker alerts (withlove@louiemae.com)', () => {
 
   it('shows current variant sweep conditions in health and clears them after conditions resolve without closing review history', async () => {
     const t = convexTest(schema, modules);
-    const { adminId, variantId, warehouseId } = await t.run(async (ctx) => {
-      const adminId = await ctx.db.insert('users', { email: ADMIN });
+    const { variantId, warehouseId } = await t.run(async (ctx) => {
       const supplierId = await ctx.db.insert('catSuppliers', {
         code: 'zuo',
         name: 'Zuo',
@@ -494,9 +493,9 @@ describe('operator launch-blocker alerts (withlove@louiemae.com)', () => {
         computedAt: NOW,
         engineVersion: 'fixture',
       });
-      return { adminId, variantId, warehouseId };
+      return { variantId, warehouseId };
     });
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+    const admin = await verifiedStaff(t, ADMIN);
 
     // Sweep finds both missing Zuo stock evidence and negative contribution.
     await t.mutation(internal.sysAlerts.sweepVariantAlerts, {});
@@ -557,8 +556,7 @@ describe('operator launch-blocker alerts (withlove@louiemae.com)', () => {
 
   it('reports variantSweepCheckedAt and marks variantSweepStale when missing or older than 8 hours', async () => {
     const t = convexTest(schema, modules);
-    const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-    const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+    const admin = await verifiedStaff(t, ADMIN);
 
     // Before any completed sweep, health reports null checkedAt and stale: true.
     const initial = await admin.query(api.sysAlerts.health, {});

@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import schema from './schema';
 import { api, internal } from './_generated/api';
 import { productRate, schedule, snapshotForIntent } from './prgAttribution';
@@ -27,8 +28,7 @@ afterEach(() => {
 
 async function setup() {
   const t = convexTest(schema, modules);
-  const adminId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  const admin = t.withIdentity({ subject: `${adminId}|s`, email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
   await t.mutation(internal.sysConfig.seed, {});
   const creatorTerms = await admin.mutation(api.prgMemberships.publishTerms, { program: 'creator', title: 'Creator Program terms', bodyHash: 'c1' });
   const referralTerms = await admin.mutation(api.prgMemberships.publishTerms, { program: 'referral', title: 'Retail referral terms', bodyHash: 'r1' });
@@ -60,9 +60,9 @@ describe('one identity, two memberships (S24, ACC01)', () => {
     const r = await enrollCreator(s, u.as);
     expect(r.state).toBe('active');
     // trade application approved through the existing review
-    await u.as.mutation(api.holm.applyTrade, { businessType: 'design', businessName: 'Ava Studio LLC', state: 'CA', ein: '12-3456789', website: 'https://ava.studio', credential: 'ASID 123', taxRequested: false });
+    await u.as.mutation(api.holm.applyTrade, { businessType: 'design', buyingFor: 'clients', businessName: 'Ava Studio LLC', contactName: 'Ava', city: 'Oakland', state: 'California', ein: '12-3456789', website: 'https://ava.studio', credential: 'ASID 123', taxRequested: false });
     const app = (await s.t.run((ctx) => ctx.db.query('holmTradeApplications').first()))!;
-    await s.admin.mutation(api.holm.reviewApplication, { id: app._id, decision: 'approved' });
+    await s.admin.mutation(api.holm.reviewApplication, { id: app._id, decision: 'approved', note: 'Portfolio checked' });
     await u.as.mutation(api.prgMemberships.activateTradeReferrals, { referralTermsId: s.referralTerms });
     const programs = await u.as.query(api.prgMemberships.myPrograms, {});
     expect(programs).toMatchObject({ creator: { state: 'active' }, trade: { state: 'approved', referralActivated: true }, beneficiary: { tier: 'base' } });

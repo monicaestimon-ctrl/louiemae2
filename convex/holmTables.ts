@@ -17,8 +17,18 @@ export const holmBusinessType = v.union(
   v.literal('re'),
   v.literal('build'),
   v.literal('pm'),
-  v.literal('retail')
+  v.literal('retail'),
+  v.literal('arch'),
+  v.literal('dev'),
+  v.literal('propmgmt'),
+  v.literal('hotel'),
+  v.literal('rental'),
+  v.literal('office'),
+  v.literal('other')
 );
+export const holmBuyingFor = v.union(v.literal('own'), v.literal('clients'), v.literal('employer'), v.literal('resale'));
+export const tradeDecision = v.union(v.literal('approved'), v.literal('rejected'), v.literal('needs_info'), v.literal('revoked'));
+export const taxDecision = v.union(v.literal('verified'), v.literal('declined'), v.literal('needs_info'));
 export const clientShow = v.union(v.literal('cost'), v.literal('markup'), v.literal('retail'));
 export const partnerTier = v.union(v.literal('base'), v.literal('active'), v.literal('top'), v.literal('elite'));
 export const productType = v.union(v.literal('furniture'), v.literal('decor'), v.literal('clothing'));
@@ -87,6 +97,9 @@ export const holmTables = {
     businessName: v.optional(v.string()),
     businessType: v.optional(holmBusinessType),
     tradeStatus,
+    tradeRevokedAt: v.optional(v.number()), // approval was withdrawn (tradeStatus is then 'rejected')
+    // Legacy flag set by the old application decision. No longer read or written: exemption comes
+    // only from a documented certificate review (dlvTaxExemptions).
     taxExempt: v.optional(v.boolean()),
     defaultSpace: v.optional(v.string()),
     // The browser a partner-link visit came from, kept on the account so an order placed on
@@ -125,21 +138,45 @@ export const holmTables = {
     businessType: holmBusinessType,
     businessName: v.string(),
     state: v.string(),
-    einLast4: v.string(), // the full EIN is never stored
-    website: v.string(),
-    credential: v.string(),
+    einLast4: v.optional(v.string()), // the full EIN is never stored; optional, for sole proprietors
+    website: v.string(), // evidence link; empty when a document was uploaded instead
+    credential: v.string(), // the applicant's connection to the business (older rows: a license or credential)
+    // Absent on applications from before the December 2026 form
+    buyingFor: v.optional(holmBuyingFor),
+    contactName: v.optional(v.string()),
+    city: v.optional(v.string()),
+    evidenceFileId: v.optional(v.id('_storage')),
+    expectedSpend: v.optional(v.string()),
+    projectTiming: v.optional(v.string()),
+    referralSource: v.optional(v.string()),
+    returnTo: v.optional(v.string()), // House route the buyer applied from
     company: v.optional(v.string()),
     workEmail: v.optional(v.string()),
     taxRequested: v.boolean(),
     certificateId: v.optional(v.id('_storage')),
+    // The certificate review, independent of the trade decision. Absent means not reviewed.
+    taxReview: v.optional(
+      v.object({
+        decision: taxDecision,
+        reviewerEmail: v.string(),
+        reason: v.string(),
+        at: v.number(),
+        exemptionId: v.optional(v.id('dlvTaxExemptions')),
+      })
+    ),
     status: v.union(
       v.literal('pending'),
       v.literal('approved'),
       v.literal('rejected'),
-      v.literal('needs_info')
+      v.literal('needs_info'),
+      v.literal('revoked')
     ),
+    // The latest decision, with every decision kept in order below
     reviewerEmail: v.optional(v.string()),
     reviewNote: v.optional(v.string()),
+    decisions: v.optional(
+      v.array(v.object({ decision: tradeDecision, reviewerEmail: v.string(), reason: v.string(), at: v.number() }))
+    ),
     submittedAt: v.number(),
     decidedAt: v.optional(v.number()),
   })

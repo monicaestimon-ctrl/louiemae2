@@ -8,9 +8,10 @@ import type { MutationCtx, QueryCtx } from './_generated/server';
 import type { Doc } from './_generated/dataModel';
 import { addressArg, lineArg } from './dlvEstimates';
 import { capability, digest } from './dlvSecurity';
-import { viewer, isVerified } from './holmAccess';
+import { approvedTradeBuyer, viewer, isVerified } from './holmAccess';
 import { requireDeliveryRole } from './dlvAccess';
-import { CommerceError } from '../lib/errors';
+import { CommerceError, isCommerceError } from '../lib/errors';
+import { approvedAshcroftOffer } from './catAshcroftOffer';
 import { audit, openReview } from './sysCore';
 import { notify } from './sysNotify';
 import { checkQuoteLines } from './ordQuotes';
@@ -21,6 +22,11 @@ import { closedRequestStates, requestState } from './dlvQuoteLifecycle';
 
 async function owns(ctx: MutationCtx | QueryCtx, r: Doc<'dlvQuoteRequests'>, token?: string) {
   const me = await viewer(ctx);
+  if (r.channel === 'trade') {
+    if (!r.userId || r.userId !== me?.userId) throw new CommerceError('FORBIDDEN');
+    if (!(await approvedTradeBuyer(ctx, r.userId))) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
+    return;
+  }
   if (
     r.userId
       ? me?.userId !== r.userId
@@ -352,6 +358,8 @@ export const recoverQuote = mutation({
       (r.userId && r.userId !== me.userId)
     )
       throw new CommerceError('FORBIDDEN');
+    // A verified email cannot establish ownership of a historical unbound trade request.
+    if (r.channel === 'trade') await owns(ctx, r);
     await ctx.db.patch(r._id, {
       userId: me.userId,
       guestCapabilityHash: undefined,
@@ -461,8 +469,6 @@ export const prepareCheckout = indexedMutation({
       const r = await ctx.db.get(a.id);
       if (!r) throw new CommerceError('FORBIDDEN');
       await owns(ctx, r, a.guestCapability);
-      if (r.channel === 'trade' && !isVerified((await viewer(ctx))?.profile ?? null))
-        throw new CommerceError('TRADE_APPROVAL_REQUIRED');
       const q = r.quoteVersionId ? await ctx.db.get(r.quoteVersionId) : null;
       if (r.status !== 'accepted' || q?.status !== 'accepted' || q.projectId !== r.projectId)
         throw new CommerceError('QUOTE_EXPIRED');
@@ -761,6 +767,11 @@ export const quoteDetail = query({
     void _secret;
     const groups = new Map<string, { supplierCode: string; originZip: string }>();
     for (const l of r.lines) {
+      // Ashcroft uses public option IDs and per-item delivery without a dispatch warehouse.
+      if ((await ctx.db.get(l.productId))?.provider === 'ashcroft') {
+        groups.set('ashcroft:', { supplierCode: 'ashcroft', originZip: '' });
+        continue;
+      }
       const id = ctx.db.normalizeId('catVariants', l.variantId);
       const cv = id ? await ctx.db.get(id) : null;
       if (!cv) continue;
@@ -771,7 +782,25 @@ export const quoteDetail = query({
           warehouse?.active && warehouse.supplierId === cv.supplierId ? warehouse.originZip : '';
       groups.set(`${supplierCode}:${originZip}`, { supplierCode, originZip });
     }
-    return { request, lines: project?.lines ?? [], versions, groups: [...groups.values()] };
+    // Keep the request and prior versions frozen. A new draft starts at today's
+    // approved price, which computeManualQuote checks again before sending.
+    let draftUnavailable = false;
+    const lines = await Promise.all((project?.lines ?? []).map(async line => {
+      if (line.provider !== 'ashcroft') return line;
+      const listing = await ctx.db.query('commerceListings').withIndex('by_product_channel',
+        q => q.eq('productId', line.productId).eq('channel', r.channel === 'trade' ? 'house' : 'retail')).unique();
+      if (listing?.published && listing.pricingMode === 'approved_v2') {
+        try {
+          const offer = await approvedAshcroftOffer(ctx, listing, line.variantId, r.channel);
+          if (offer.capacity >= line.quantity) return { ...line, unitPrice: offer.price.packPriceMinor };
+        } catch (error) {
+          if (!isCommerceError(error)) throw error;
+        }
+      }
+      draftUnavailable = true;
+      return line;
+    }));
+    return { request, lines, draftUnavailable, versions, groups: [...groups.values()] };
   },
 });
 

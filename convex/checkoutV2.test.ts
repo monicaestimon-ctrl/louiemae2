@@ -2,6 +2,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convexTest, type TestConvexForDataModel } from 'convex-test';
+import { verifiedStaff } from '../tests/verifiedStaff';
 import { signRequest } from '../lib/delivery/requestProof';
 import { randomBytes } from 'node:crypto';
 import type { FunctionArgs } from 'convex/server';
@@ -18,6 +19,7 @@ import { groupFreight, resolveLines, type FreightConfig, type ResolvedLine } fro
 import { digest } from './dlvSecurity';
 import { availableAfterCommitments, availableAshcroftAfterCommitments, currentAshcroftInventory } from './ordInventory';
 import { applyCreditEvent } from './ldgCore';
+import { retireTradeInvoices } from './commerceProjects';
 import { ensureAshcroftIdentity } from './catAshcroft';
 import { reserve as reserveCredit, settle as settleCredit } from './ldgCredits';
 
@@ -170,8 +172,7 @@ const FREIGHT = {
 
 async function setup(opts: { approveMixed?: boolean } = {}) {
   const t = convexTest(schema, modules);
-  const userId = await t.run((ctx) => ctx.db.insert('users', { email: ADMIN }));
-  const admin = t.withIdentity({ subject: `${userId}|s`, email: ADMIN });
+  const admin = await verifiedStaff(t, ADMIN);
   await t.mutation(internal.sysConfig.seed, {});
   const service = await admin.mutation(api.sysConfig.propose, {
     kind: 'serviceLevel',
@@ -1906,10 +1907,25 @@ describe('returns and quotes (S20, S22)', () => {
 
   it('versions quotes, refuses below-minimum trade prices and freezes accepted versions', async () => {
     const s = await setup();
+    const tradeBuyerId = await s.t.run(async ctx => {
+      const cv = (await ctx.db.get(s.variantId))!;
+      const { _id, _creationTime, ...price } = (await ctx.db.get(cv.retailPriceRevisionId!))!;
+      void _id;
+      void _creationTime;
+      const tradePriceRevisionId = await ctx.db.insert('catPriceRevisions', { ...price, channel: 'trade' });
+      await ctx.db.patch(cv._id, { tradePriceRevisionId });
+      await ctx.db.insert('catSupplierPolicies', { supplierId: cv.supplierId, kind: 'trade',
+        summary: 'Fixture approved trade pricing', evidenceRefs: ['fixture'], scope: { all: true },
+        status: 'documented', createdAt: 1, createdBy: 'fixture', effectiveFrom: 0, source: 'fixture' });
+      const userId = await ctx.db.insert('users', { email: 'e@x.com' });
+      await ctx.db.insert('holmProfiles', { userId, displayName: 'Studio', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      return userId;
+    });
     const projectId = await s.t.run((ctx) =>
       ctx.db.insert('commerceProjects', {
         token: 't',
         channel: 'house',
+        tradeBuyerId,
         name: 'n',
         email: 'e@x.com',
         phone: '',
@@ -2841,6 +2857,29 @@ describe('delivery request lifecycle', () => {
     await s.admin.mutation(api.dlvOperations.attachQuote, { id: r.id, versionId: q.id });
     return { s, r, q, input };
   }
+  it('protects the trade quote and checks its original buyer on both acceptance paths', async () => {
+    const { s, r, q, input } = await quotedRequest();
+    const email = 'customer@example.com';
+    const { userId, profileId } = await s.t.run(async ctx => {
+      const userId = await ctx.db.insert('users', { email, emailVerificationTime: NOW });
+      const profileId = await ctx.db.insert('holmProfiles', { userId, displayName: 'Studio', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      await ctx.db.patch(input.projectId, { channel: 'house' });
+      await ctx.db.patch(r.id, { channel: 'trade' });
+      return { userId, profileId };
+    });
+    const buyer = s.t.withIdentity({ subject: userId + '|s', email });
+    await expect(buyer.mutation(api.dlvOperations.recoverQuote, { id: r.id })).rejects.toThrow('FORBIDDEN');
+    await expect(s.t.query(api.dlvOperations.requestStatus, r)).rejects.toThrow('FORBIDDEN');
+    await s.t.run(ctx => ctx.db.patch(r.id, { userId }));
+    expect(await buyer.query(api.dlvOperations.requestStatus, r)).toMatchObject({ quote: { id: q.id } });
+    await s.t.run(ctx => ctx.db.patch(profileId, { tradeStatus: 'rejected' }));
+    await expect(buyer.query(api.dlvOperations.requestStatus, r)).rejects.toThrow('TRADE_APPROVAL_REQUIRED');
+    await expect(buyer.mutation(api.dlvOperations.acceptQuote, { ...r, versionId: q.id })).rejects.toThrow('TRADE_APPROVAL_REQUIRED');
+    await expect(s.admin.mutation(api.ordQuotes.accept, {
+      versionId: q.id, acceptedBy: 'Staff', evidence: 'Customer email',
+    })).rejects.toThrow('TRADE_APPROVAL_REQUIRED');
+    expect(await s.t.run(ctx => ctx.db.get(q.id))).toMatchObject({ status: 'sent' });
+  });
   it('reports overdue staff work but pauses the follow-up clock while awaiting customer information', async () => {
     const s = await setup();
     const r = await quoteViaGateway(s.t, requestInput(s, 'c'));
@@ -3442,7 +3481,144 @@ describe('approved Ashcroft checkout lifecycle', () => {
     expect(await s.t.run(ctx => ctx.db.query('ordPaidExceptions').collect())).toHaveLength(0);
   });
 
-  it.each([false, true])('requires trade approval at payment and never creates retail referral earnings (revoked: %s)', async revoked => {
+  it('uses the approved pack price for a designer proposal while hiding the buying cost from the client', async () => {
+    const s = await approvedAshcroftSetup();
+    const email = 'designer@example.com';
+    const userId = await s.t.run(async ctx => {
+      const uid = await ctx.db.insert('users', { email });
+      await ctx.db.insert('holmProfiles', { userId: uid, displayName: 'Designer', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      return uid;
+    });
+    const buyer = s.t.withIdentity({ subject: userId + '|fixture', email });
+    const input = {
+      show: 'markup' as const, markupBps: 2000, replyEmail: email, clientName: 'Client',
+      title: 'Lobby', note: '', space: 'work', leadTime: 'Confirm before ordering', validDays: 14,
+      items: [{ productId: s.ashId, variantId: 'b1', quantity: 1, zone: 'Lobby' }],
+    };
+    await expect(s.t.mutation(api.holm.createClientQuote, input)).rejects.toThrow();
+    const slug = await buyer.mutation(api.holm.createClientQuote, input);
+    const quote = await s.t.query(api.holm.clientQuote, { slug });
+    expect(quote?.lines[0]).toMatchObject({ productId: s.ashId, variantId: 'b1', unitSellCents: 72000 });
+    expect(JSON.stringify(quote)).not.toMatch(/60000|markupBps|tradePrice|replyEmail/);
+    expect(await s.t.run(ctx => ctx.db.query('commerceProjects').collect())).toHaveLength(0);
+  });
+
+  it('retires trade invoices across buyer bindings and keeps paid receipts, retail and other buyers intact', async () => {
+    const s = await setup();
+    const email = 'studio@fixture.example';
+    const ids = await s.t.run(async ctx => {
+      const userId = await ctx.db.insert('users', { email });
+      const other = await ctx.db.insert('users', { email: 'other@fixture.example' });
+      const profileId = await ctx.db.insert('holmProfiles', { userId, displayName: 'Studio', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      const line = { productId: s.ashId, variantId: 'b1', name: 'Bench', variantName: 'Oak', quantity: 1, unitPrice: 100, provider: 'ashcroft' as const, sku: 'BEN123' };
+      const project = {
+        name: 'Studio', channel: 'house' as const, email, business: '', notes: '', phone: '',
+        address: { line1: '', city: '', state: '', postalCode: '', country: 'US' },
+        delivery: 0, tax: 0, revision: 1, lines: [line], requested: [line], status: 'invoiced',
+        acceptance: 'Original consent', createdAt: NOW, updatedAt: NOW,
+      };
+      const insert = (token: string, data: Partial<Doc<'commerceProjects'>>) =>
+        ctx.db.insert('commerceProjects', { ...project, token, tradeBuyerId: userId, stripeInvoiceId: token, invoiceUrl: 'https://invoice.example/' + token, ...data });
+      const direct = await insert('in_direct', {});
+      const paid = await insert('in_paid', { paidAt: NOW, status: 'paid', paymentIntentIds: ['pi_first', 'pi_second'] });
+      const unrelated = await insert('in_unrelated', { tradeBuyerId: other });
+      const creating = await insert('in_creating', { status: 'invoicing', stripeInvoiceId: undefined, invoiceUrl: undefined });
+      const linked = await insert('in_old', { tradeBuyerId: undefined });
+      const retail = await insert('in_retail', {});
+      const disputed = await insert('in_disputed', { status: 'payment_review', paidAt: NOW });
+      const group = await ctx.db.insert('commerceFulfillments', {
+        projectId: paid, provider: 'cj', status: 'queued', note: '', updatedAt: NOW,
+      });
+      for (const commerceProjectId of [linked, retail, disputed])
+        await ctx.db.insert('holmQuoteRequests', {
+          commerceProjectId, userId, projectName: 'Fixture', priceMode: commerceProjectId === retail ? 'retail' : 'trade',
+          retailSubtotal: 100, subtotal: 100, projectDiscount: 0, tierBps: 0, createdAt: NOW,
+        });
+      await ctx.db.patch(profileId, { tradeStatus: 'pending' });
+      await retireTradeInvoices(ctx, userId);
+      return { direct, linked, creating, paid, unrelated, retail, profileId, userId, group };
+    });
+    const history = await s.t.withIdentity({ subject: ids.userId + '|s' }).query(api.holm.myQuoteRequests, {});
+    expect(history.map(r => r.invoiceUrl).sort()).toEqual(['https://invoice.example/in_disputed', 'https://invoice.example/in_retail']);
+    await s.t.mutation(internal.commerceFulfillment.outcome, { id: ids.group, success: false, note: 'Late refresh failure' });
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('hold');
+    await s.t.run(ctx => ctx.db.patch(ids.group, { status: 'queued' }));
+    expect(await s.t.mutation(internal.commerceFulfillment.prepare, { id: ids.group })).toBeNull();
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('hold');
+    await expect(s.admin.mutation(api.commerceFulfillment.retry, { id: ids.group })).rejects.toThrow('trade approval');
+    const state = { id: ids.creating, revision: 1, invoiceId: 'in_creating' };
+    expect(await s.t.mutation(internal.commerceProjects.invoiceState, { ...state, sent: false })).toBe(false);
+    await s.t.run(ctx => ctx.db.patch(ids.profileId, { tradeStatus: 'approved' }));
+    await s.admin.mutation(api.commerceFulfillment.retry, { id: ids.group });
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('queued');
+    // Reversal recorded after retry but before dispatch, ahead of paymentHold.
+    await s.t.mutation(internal.ordPayments.receive, {
+      eventId: 'evt_house_dispute', type: 'charge.dispute.created', livemode: false, payloadHash: 'fixture',
+      payload: { kind: 'dispute', paymentIntentId: 'pi_second', chargeId: 'ch_second', disputeId: 'dp_house',
+        amountMinor: 50, refundedMinor: 0, created: NOW },
+    });
+    expect(await s.t.mutation(internal.commerceFulfillment.prepare, { id: ids.group })).toBeNull();
+    expect((await s.t.run(ctx => ctx.db.get(ids.group)))?.status).toBe('hold');
+    await expect(s.admin.mutation(api.commerceFulfillment.retry, { id: ids.group })).rejects.toThrow('Confirm payment');
+    expect(await s.t.mutation(internal.commerceProjects.invoiceState, { ...state, sent: true, url: 'https://invoice.example/stale' })).toBe(false);
+    await s.t.run(async ctx => {
+      for (const id of [ids.direct, ids.linked, ids.creating]) {
+        const row = await ctx.db.get(id);
+        expect(row).toMatchObject({ status: 'payment_review', revision: 1, acceptance: 'Original consent' });
+        expect(row?.invoiceUrl).toBeUndefined();
+      }
+      const jobs = await ctx.db.system.query('_scheduled_functions').collect();
+      expect(jobs.filter(job => job.name.includes('retireTradeInvoice')).map(job => job.args[0].invoiceId).sort())
+        .toEqual(['in_creating', 'in_direct', 'in_old']);
+      expect(await ctx.db.get(ids.paid)).toMatchObject({ status: 'paid', invoiceUrl: 'https://invoice.example/in_paid', paidAt: NOW });
+      for (const id of [ids.retail, ids.unrelated]) expect(await ctx.db.get(id)).toMatchObject({ status: 'invoiced' });
+    });
+    await s.t.mutation(internal.commerceProjects.paid, { ...state, currency: 'usd', amount: 100, paymentIntentIds: ['pi_race'] });
+    expect(await s.t.run(ctx => ctx.db.get(ids.creating))).toMatchObject({ status: 'payment_review', paidAt: NOW });
+    expect(await s.t.run(ctx => ctx.db.query('commerceFulfillments')
+      .withIndex('by_project', q => q.eq('projectId', ids.creating)).collect())).toHaveLength(0);
+  });
+
+  it('refuses migrated Ashcroft items at every legacy House commitment boundary', async () => {
+    const s = await approvedAshcroftSetup();
+    const email = 'buyer@studio.example';
+    const address = { line1: '1 Main St', city: 'Stockton', state: 'CA', postalCode: '95206', country: 'US' };
+    const contact = { token: 'fixture-legacy-project', name: 'Buyer', phone: '5550101', business: 'Studio', channel: 'house' as const, address, email, notes: '' };
+    const item = { productId: s.ashId, variantId: 'b1', quantity: 1 };
+    const line = { ...item, name: 'Bench', variantName: 'Oak', unitPrice: 100, provider: 'ashcroft' as const, sku: 'BEN123' };
+    const { userId, id } = await s.t.run(async ctx => {
+      const userId = await ctx.db.insert('users', { email });
+      await ctx.db.insert('holmProfiles', { userId, displayName: 'Studio', tradeStatus: 'approved', createdAt: NOW, updatedAt: NOW });
+      const id = await ctx.db.insert('commerceProjects', {
+        ...contact, tradeBuyerId: userId, status: 'draft', revision: 1, requested: [line], lines: [line],
+        delivery: 0, tax: 0, createdAt: NOW, updatedAt: NOW,
+      });
+      return { userId, id };
+    });
+    const buyer = s.t.withIdentity({ subject: userId + '|s', email });
+    const args = { id, revision: 1 };
+    await expect(buyer.mutation(api.commerceProjects.submit, {
+      ...contact, token: 'fixture-new-legacy-project', website: '', items: [item],
+    })).rejects.toThrow('PRICE_CHANGED');
+    await expect(s.admin.mutation(api.commerceProjects.save, {
+      ...args, address, items: [{ ...item, unitPrice: 1 }], delivery: 0, tax: 0, notes: '',
+    })).rejects.toThrow('PRICE_CHANGED');
+    await expect(s.admin.mutation(api.commerceProjects.accept, {
+      ...args, acceptance: 'Accepted by email', readiness: 'Reviewed by staff', maxCjCost: 0, cjApprovedUntil: 0, cjLogistics: '',
+    })).rejects.toThrow('PRICE_CHANGED');
+    await s.t.run(ctx => ctx.db.patch(id, { status: 'accepted' }));
+    await expect(s.t.mutation(internal.commerceProjects.claimInvoice, args)).rejects.toThrow('PRICE_CHANGED');
+    await s.t.run(ctx => ctx.db.patch(id, { status: 'invoiced', stripeInvoiceId: 'in_migrated' }));
+    const payment = { ...args, invoiceId: 'in_migrated', amount: 100, currency: 'usd', paymentIntentIds: ['pi_migrated'] };
+    await s.t.mutation(internal.commerceProjects.paid, payment);
+    await s.t.mutation(internal.commerceProjects.paid, payment);
+    expect(await s.t.run(ctx => ctx.db.get(id))).toMatchObject({ paidAt: NOW, status: 'payment_review' });
+    expect(await s.t.run(ctx => ctx.db.query('commerceFulfillments').collect())).toHaveLength(0);
+    expect(await s.t.run(ctx => ctx.db.query('commercePaymentLinks').collect())).toHaveLength(1);
+  });
+
+  it.each(['paid', 'revoked', 'refund'])('requires trade approval at payment and a clear payment at handoff (%s)', async scenario => {
+    const revoked = scenario === 'revoked';
     const s = await approvedAshcroftSetup();
     const userId = await s.t.run(async ctx => {
       const userId = await ctx.db.insert('users', { email: 'approved-trade@example.com' });
@@ -3451,11 +3627,13 @@ describe('approved Ashcroft checkout lifecycle', () => {
     });
     const trade = s.t.withIdentity({ subject: `${userId}|s`, email: 'approved-trade@example.com' });
     const lines = [{ productId: s.ashId, variantId: 'b1', packs: 1 }];
-    const picker = await trade.query(api.dlvTradeCalculator.catalog, { paginationOpts: { cursor: null, numItems: 20 } });
-    expect(picker.page.find(p => p.id === s.ashId)?.variants[0].id).toBe('b1');
-    const savings = await trade.query(api.dlvTradeCalculator.calculate, { lines });
-    expect(savings).toMatchObject({ tradeSubtotalMinor: 60000, retailComparisonMinor: 80000, baseTradeSavingsMinor: 20000, finalMerchandiseMinor: 60000 });
-    expect(savings.lines[0]).toMatchObject({ productId: s.ashId, variantId: 'b1' });
+    if (scenario === 'paid') {
+      const picker = await trade.query(api.dlvTradeCalculator.catalog, { paginationOpts: { cursor: null, numItems: 20 } });
+      expect(picker.page.find(p => p.id === s.ashId)?.variants[0].id).toBe('b1');
+      const savings = await trade.query(api.dlvTradeCalculator.calculate, { lines });
+      expect(savings).toMatchObject({ tradeSubtotalMinor: 60000, retailComparisonMinor: 80000, baseTradeSavingsMinor: 20000, finalMerchandiseMinor: 60000 });
+      expect(savings.lines[0]).toMatchObject({ productId: s.ashId, variantId: 'b1' });
+    }
     const input = { lines, channel: 'trade' as const, zip: '95206', address: ADDRESS, visitorKey: 'approved-trade-fixture' };
     await expect(estimateViaGateway(s.t, input)).rejects.toThrow();
     const est = await estimateViaGateway(trade, input);
@@ -3476,6 +3654,41 @@ describe('approved Ashcroft checkout lifecycle', () => {
     await processEvents(s.t);
     expect(await s.t.run(ctx => ctx.db.query('ordOrders').collect())).toHaveLength(revoked ? 0 : 1);
     if (revoked) expect(await s.t.run(ctx => ctx.db.query('ordPaidExceptions').first())).toMatchObject({ reason: 'policy_changed' });
+    else {
+      const order = (await s.t.run(ctx => ctx.db.query('ordOrders').unique()))!;
+      const child = (await s.t.run(ctx => ctx.db.query('ordSupplierOrders').unique()))!;
+      const po = { supplierOrderId: child._id, supplierPo: 'PO-hold', acceptedCostMinor: 30000 };
+      await s.t.run(async ctx => {
+        const profile = await ctx.db.query('holmProfiles').withIndex('by_user', q => q.eq('userId', userId)).unique();
+        await ctx.db.patch(profile!._id, { tradeStatus: 'rejected' });
+      });
+      await expect(s.admin.mutation(api.ordFulfillment.markSubmitted, po)).rejects.toThrow('PAYMENT_RECONCILIATION_REQUIRED');
+      await s.t.run(ctx => retireTradeInvoices(ctx, userId));
+      expect(await s.t.run(ctx => ctx.db.get(child._id))).toMatchObject({ status: 'exception', submission: { mode: 'none' } });
+      expect(await s.t.run(ctx => ctx.db.query('sysReviewItems').collect())).toContainEqual(expect.objectContaining({ entityId: child._id, status: 'open' }));
+      expect(await trade.query(api.ordFulfillment.orderStatus, { number: order.number })).toMatchObject({ status: 'paid', totals: order.totals });
+      const queue = () => s.admin.query(api.ordFulfillment.dealerQueue, { route: 'manual_dealer_ashcroft' });
+      expect((await queue())[0].canResume).toBe(false);
+      await s.t.run(async ctx => {
+        const profile = await ctx.db.query('holmProfiles').withIndex('by_user', q => q.eq('userId', userId)).unique();
+        await ctx.db.patch(profile!._id, { tradeStatus: 'approved' });
+      });
+      expect((await queue())[0].canResume).toBe(true);
+      if (scenario === 'refund') {
+        await s.t.mutation(internal.ordPayments.receive, {
+          eventId: 'evt_reversal', type: 'charge.refunded',
+          livemode: false, payloadHash: 'fixture',
+          payload: { kind: scenario, paymentIntentId: 'pi_trade_fixture', chargeId: 'ch_trade',
+            disputeId: null, amountMinor: intent.totalMinor,
+            refundedMinor: intent.totalMinor, created: NOW },
+        });
+        expect((await queue())[0].canResume).toBe(false);
+        await expect(s.admin.mutation(api.ordFulfillment.markSubmitted, po)).rejects.toThrow('PAYMENT_RECONCILIATION_REQUIRED');
+      } else {
+        await s.admin.mutation(api.ordFulfillment.markSubmitted, po);
+        expect((await queue())[0].status).toBe('submitted');
+      }
+    }
     expect(await s.t.run(ctx => ctx.db.query('prgAttributionSnapshots').collect())).toHaveLength(0);
     expect(await s.t.run(ctx => ctx.db.query('ldgObligations').collect())).toHaveLength(0);
   });

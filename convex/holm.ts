@@ -1,21 +1,27 @@
 import { catalogItem, pricedListing, pricingParts, costCents, variantFreight } from './holmCatalogRead';
+import { resolveLines } from './dlvEngine';
+import { assertLineMap, assertLineMechanism } from './catPolicies';
 import { ashcroftAvailable } from './ashcroftInventory';
 import { v } from 'convex/values';
 import { paginationOptsValidator } from 'convex/server';
 import { syncTrade } from './prgCore';
 import { maybeConfig } from './sysConfig';
 import { applyProjectTier } from '../lib/projectDiscount';
-import type { ProjectDiscountPolicy } from '../lib/config';
-import { flag } from '../lib/flags';
+import type { ProjectDiscountPolicy, TradeDiscountSchedule } from '../lib/config';
 import { CommerceError } from '../lib/errors';
-import { query, mutation } from './_generated/server';
+import { query } from './_generated/server';
+import { mutation } from './functions';
 import type { MutationCtx, QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { requireCjAdminIdentity } from './cjAdminAccess';
+import { retireTradeInvoices } from './commerceProjects';
 import { address } from './commerceTables';
-import { clientShow, holmBusinessType } from './holmTables';
-import { assetIndex, publicAssets } from './holmAssets';
+import { clientShow, holmBusinessType, holmBuyingFor, taxDecision, tradeDecision } from './holmTables';
+import { checkTradeUpload, currentExemptions, latestApplication, recordExemption, retireExemption, taxSummary } from './holmApplications';
+import { resolveHouseRepForUser } from './holmEmailTracking';
+import { audit } from './sysCore';
+import { BUYING_FOR, TRADE_BUSINESS_TYPES, tradeApplicationErrors, tradeReturnRoute } from '../lib/tradeApplication';
 import { catalogPageOptions } from '../lib/catalogPagination';
 import { holmIdentityState } from './holmIdentityMaintenance';
 import { holmLegacyId } from '../lib/holmProductIdentity';
@@ -24,7 +30,6 @@ import { reserveCredit } from './holmCredit';
 import { deliveryCents } from '../lib/holmDelivery';
 import {
   HOLM_RULES,
-  applyProjectPricing,
   clientSellCents,
 } from '../lib/holmPricing';
 
@@ -33,7 +38,7 @@ type Ctx = QueryCtx | MutationCtx;
 // ---------- who is viewing ----------
 import { viewer, isVerified, isAdmin, isPartner, requireUser } from './holmAccess';
 import { HOLM_RATES, MARGIN_GUARD_BPS, productTypeFor, type ProductType } from '../lib/holmPartners';
-import { markReferralVerified, recordReferral, resolveAttribution } from './holmPartners';
+import { markReferralVerified, recordReferral } from './holmPartners';
 
 export const me = query({
   args: {},
@@ -46,10 +51,14 @@ export const me = query({
       email: me.email,
       displayName: me.profile?.displayName || me.email.split('@')[0],
       businessName: me.profile?.businessName || null,
-      tradeStatus: me.profile?.tradeStatus || ('none' as const),
+      // Withdrawn approval is stored as rejected plus a date, so every approval check already denies it.
+      tradeStatus:
+        me.profile?.tradeStatus === 'rejected' && me.profile.tradeRevokedAt
+          ? ('revoked' as const)
+          : me.profile?.tradeStatus || ('none' as const),
       verified: isVerified(me.profile),
-      // Reflects the latest staff decision: set on approval of an application with a resale certificate, cleared otherwise.
-      taxExemptApproved: isVerified(me.profile) && me.profile?.taxExempt === true,
+      // A reviewed certificate is in force. It covers named states only, so checkout decides per destination.
+      taxExemptApproved: isVerified(me.profile) && (await currentExemptions(ctx, me.userId)).length > 0,
       partner: isPartner(me.profile),
       partnerTier: isPartner(me.profile) ? me.profile?.partnerTier ?? ('base' as const) : null,
       // the partner's own code, so share buttons can add it to the links they copy
@@ -164,7 +173,7 @@ export const catalogLegacyItems = query({
       const match = matches[0];
       const listing = match ? await ctx.db.get(match.listingId) : null;
       const valid = match && listing?.productId === match.productId && holmLegacyId(match.productId) === legacyId;
-      const item = valid ? await catalogItem(ctx, listing, trade, now) : null;
+      const item = valid ? await catalogItem(ctx, listing, trade, now, true) : null;
       items.push({ legacyId, status: item ? 'resolved' as const : 'unavailable' as const, item });
     }
     return { ready: true, items };
@@ -185,7 +194,7 @@ export const catalogItems = query({
       const listing = normalized ? await ctx.db.query('commerceListings')
         .withIndex('by_product_channel', q => q.eq('productId', normalized).eq('channel', 'house'))
         .unique() : null;
-      const item = listing ? await catalogItem(ctx, listing, trade, now) : null;
+      const item = listing ? await catalogItem(ctx, listing, trade, now, true) : null;
       results.push({ productId, item });
     }
     return results;
@@ -201,33 +210,11 @@ export const catalog = query({
       .query('commerceListings')
       .withIndex('by_channel_published', (q) => q.eq('channel', 'house').eq('published', true))
       .take(300);
-    const assets = await assetIndex(ctx);
+    const now = Date.now();
     const out = [];
     for (const listing of listings) {
-      const priced = await pricedListing(ctx, listing);
-      if (!priced) continue;
-      const s = listing.snapshot;
-      out.push({
-        id: listing.productId,
-        name: s.name,
-        description: s.description,
-        category: s.category,
-        images: s.images,
-        imageMedia: s.imageMedia,
-        facts: s.facts,
-        assets: await publicAssets(ctx, assets.get(listing.productId), s.facts),
-        inStock: priced.inStock,
-        variants: priced.variants.map((x) => ({
-          id: x.id,
-          name: x.name,
-          image: x.image,
-          minimum: x.minimum,
-          increment: x.increment,
-          retail: x.retail,
-          // Trade prices only reach verified trade accounts.
-          trade: trade ? x.trade : null,
-        })),
-      });
+      const item = await catalogItem(ctx, listing, trade, now);
+      if (item) out.push(item);
     }
     return { trade, items: out };
   },
@@ -304,6 +291,7 @@ export const uploadUrl = mutation({
 // Close open trade authorizations when a profile loses approval. Stripe may
 // have received payment concurrently, so keep reservations until confirmation.
 async function closeTradeSessions(ctx: MutationCtx, userId: Id<'users'>) {
+  await retireTradeInvoices(ctx, userId);
   for (const status of ['created', 'session_open'] as const) {
     const open = await ctx.db.query('ordCheckoutIntents')
       .withIndex('by_trade_buyer', q => q.eq('buyer.userId', userId).eq('channel', 'trade').eq('status', status))
@@ -317,53 +305,88 @@ async function closeTradeSessions(ctx: MutationCtx, userId: Id<'users'>) {
   }
 }
 
+async function houseContact(ctx: Ctx, userId: Id<'users'>) {
+  const rep = await resolveHouseRepForUser(ctx, userId);
+  return `${rep.name} at ${rep.email}`;
+}
+
 export const applyTrade = mutation({
   args: {
     businessType: holmBusinessType,
+    buyingFor: v.optional(holmBuyingFor),
     businessName: v.string(),
+    contactName: v.optional(v.string()),
+    city: v.optional(v.string()),
     state: v.string(),
-    ein: v.string(),
-    website: v.string(),
+    ein: v.optional(v.string()),
+    website: v.optional(v.string()),
     credential: v.string(),
+    evidenceFileId: v.optional(v.id('_storage')),
     company: v.optional(v.string()),
     workEmail: v.optional(v.string()),
+    expectedSpend: v.optional(v.string()),
+    projectTiming: v.optional(v.string()),
+    referralSource: v.optional(v.string()),
+    returnTo: v.optional(v.string()),
     taxRequested: v.boolean(),
     certificateId: v.optional(v.id('_storage')),
   },
   handler: async (ctx, a) => {
     const me = await requireUser(ctx);
-    const ein = a.ein.replace(/\D/g, '');
-    const name = a.businessName.trim();
-    if (!name || name.length > 200) throw new Error('Enter your legal business name.');
-    if (ein.length !== 9) throw new Error('An EIN has 9 digits, written 12-3456789.');
-    if (!a.website.trim() || a.website.length > 300) throw new Error('Add a website or business Instagram.');
-    if (a.businessType === 'pm') {
-      if (!a.company?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.workEmail || ''))
-        throw new Error('Add the company and a work email at that company.');
-    } else if (!a.credential.trim() || a.credential.length > 500) {
-      throw new Error('Add the credential for your business type.');
-    }
-    if (a.state.length > 60) throw new Error('Choose your state of registration.');
-    const open = await ctx.db
-      .query('holmTradeApplications')
-      .withIndex('by_user', (q) => q.eq('userId', me.userId))
-      .order('desc')
-      .first();
-    if (open?.status === 'pending') throw new Error('Your application is already in review.');
+    const previous = await latestApplication(ctx, me.userId);
+    if (previous?.status === 'pending') throw new CommerceError('INVALID_INPUT', undefined, 'Your application is already in review.');
+    if (previous?.status === 'revoked' || me.profile?.tradeRevokedAt)
+      throw new CommerceError('FORBIDDEN', undefined, `Contact ${await houseContact(ctx, me.userId)} about this trade account.`);
+    // A document already on file still counts when the buyer resubmits without a new one.
+    const evidenceFileId = a.evidenceFileId ?? previous?.evidenceFileId;
+    const input = {
+      businessType: a.businessType,
+      buyingFor: a.buyingFor ?? '',
+      businessName: a.businessName.trim(),
+      contactName: a.contactName?.trim() ?? '',
+      city: a.city?.trim() ?? '',
+      state: a.state.trim(),
+      ein: a.ein?.trim() ?? '',
+      website: a.website?.trim() ?? '',
+      credential: a.credential.trim(),
+      company: a.company?.trim() ?? '',
+      workEmail: a.workEmail?.trim().toLowerCase() ?? '',
+      expectedSpend: a.expectedSpend ?? '',
+      projectTiming: a.projectTiming ?? '',
+      referralSource: a.referralSource?.trim() ?? '',
+    };
+    const problem = Object.values(tradeApplicationErrors(input, !!evidenceFileId))[0];
+    if (problem) throw new CommerceError('INVALID_INPUT', undefined, problem);
+    if (a.evidenceFileId) await checkTradeUpload(ctx, a.evidenceFileId);
+    if (a.certificateId) await checkTradeUpload(ctx, a.certificateId);
+    // Keep a certificate already on file, with its review, unless this submission replaces it.
+    const kept = a.taxRequested && !a.certificateId ? previous : null;
+    if (previous && !kept) await retireExemption(ctx, previous, me.email);
     const now = Date.now();
+    const name = input.businessName;
+    // Every submission is a new row, so earlier answers and decisions stay as they were.
     const id = await ctx.db.insert('holmTradeApplications', {
       userId: me.userId,
       email: me.email,
       businessType: a.businessType,
+      buyingFor: a.buyingFor,
       businessName: name,
-      state: a.state,
-      einLast4: ein.slice(-4),
-      website: a.website.trim(),
-      credential: a.credential.trim(),
-      company: a.company?.trim() || undefined,
-      workEmail: a.workEmail?.trim().toLowerCase() || undefined,
+      contactName: input.contactName,
+      city: input.city,
+      state: input.state,
+      einLast4: input.ein ? input.ein.slice(-4) : undefined,
+      website: input.website,
+      credential: input.credential,
+      evidenceFileId,
+      company: input.company || undefined,
+      workEmail: input.workEmail || undefined,
+      expectedSpend: input.expectedSpend || undefined,
+      projectTiming: input.projectTiming || undefined,
+      referralSource: input.referralSource || undefined,
+      returnTo: tradeReturnRoute(a.returnTo) ?? previous?.returnTo,
       taxRequested: a.taxRequested,
-      certificateId: a.certificateId,
+      certificateId: a.taxRequested ? a.certificateId ?? kept?.certificateId : undefined,
+      taxReview: kept?.taxReview,
       status: 'pending',
       submittedAt: now,
     });
@@ -378,14 +401,45 @@ export const applyTrade = mutation({
       });
     if (isVerified(me.profile)) await closeTradeSessions(ctx, me.userId);
     await syncTrade(ctx, me.userId, 'pending', name);
+    // Evidence, certificates and tax identifiers stay on the staff page, never in email.
     await ctx.scheduler.runAfter(0, internal.holmEmail.send, {
       key: `trade-application:${id}`,
       to: 'owner',
       subject: `House of Louie Mae — trade application from ${name}`,
-      text: `${name} applied for a trade account.\n\nBusiness type: ${a.businessType}\nState: ${a.state}\nWebsite: ${a.website}\nCredential: ${a.businessType === 'pm' ? `${a.company} · ${a.workEmail}` : a.credential}\nTax exemption requested: ${a.taxRequested ? 'yes' : 'no'}\n\nReview it at https://louiemae.com/trade#admin`,
-      replyTo: me.email,
+      text: `${name} ${previous ? 'resubmitted an application' : 'applied'} for a trade account.\n\nContact: ${input.contactName}\nBusiness type: ${TRADE_BUSINESS_TYPES[a.businessType].l}\nBuying for: ${a.buyingFor ? BUYING_FOR[a.buyingFor] : ''}\nLocation: ${input.city}, ${input.state}\nTax certificate review requested: ${a.taxRequested ? 'yes' : 'no'}\n\nReview the evidence at https://louiemae.com/trade#admin`,
+      replyTo: me.emailVerified ? me.email : undefined,
     });
     return id;
+  },
+});
+
+/** Add or replace a tax certificate without reopening the trade decision. */
+export const submitTaxCertificate = mutation({
+  args: { certificateId: v.id('_storage') },
+  handler: async (ctx, a) => {
+    const me = await requireUser(ctx);
+    const app = await latestApplication(ctx, me.userId);
+    if (!app || app.status === 'rejected' || app.status === 'revoked')
+      throw new CommerceError('FORBIDDEN', undefined, `Contact ${await houseContact(ctx, me.userId)} about this certificate.`);
+    await checkTradeUpload(ctx, a.certificateId);
+    await retireExemption(ctx, app, me.email);
+    await ctx.db.patch(app._id, { certificateId: a.certificateId, taxRequested: true, taxReview: undefined });
+    // The replaced file and its review stay in the audit trail.
+    await audit(ctx, {
+      actor: me.email,
+      action: 'trade.tax_certificate.submit',
+      entityTable: 'holmTradeApplications',
+      entityId: app._id,
+      before: { certificateId: app.certificateId ?? null, taxReview: app.taxReview ?? null },
+      after: { certificateId: a.certificateId },
+    });
+    await ctx.scheduler.runAfter(0, internal.holmEmail.send, {
+      key: `trade-application:certificate:${app._id}:${a.certificateId}`,
+      to: 'owner',
+      subject: `House of Louie Mae — tax certificate from ${app.businessName}`,
+      text: `${app.businessName} added a tax certificate for review.\n\nReview it at https://louiemae.com/trade#admin`,
+      replyTo: me.emailVerified ? me.email : undefined,
+    });
   },
 });
 
@@ -394,76 +448,220 @@ export const myApplication = query({
   handler: async (ctx) => {
     const me = await viewer(ctx);
     if (!me) return null;
-    const a = await ctx.db
-      .query('holmTradeApplications')
-      .withIndex('by_user', (q) => q.eq('userId', me.userId))
-      .order('desc')
-      .first();
-    return a ? { status: a.status, businessName: a.businessName, reviewNote: a.reviewNote ?? null, submittedAt: a.submittedAt } : null;
+    const a = await latestApplication(ctx, me.userId);
+    if (!a) return null;
+    return {
+      status: a.status,
+      businessName: a.businessName,
+      // An approval reason is an internal record of what was checked.
+      reviewNote: a.status === 'approved' ? null : a.reviewNote ?? null,
+      submittedAt: a.submittedAt,
+      returnTo: a.returnTo ?? null,
+      tax: await taxSummary(ctx, a),
+      // The buyer's own answers, to update and resubmit. Tax identifiers and files are not returned.
+      details: {
+        businessType: a.businessType,
+        buyingFor: a.buyingFor ?? null,
+        contactName: a.contactName ?? '',
+        city: a.city ?? '',
+        state: a.state,
+        website: a.website,
+        credential: a.credential,
+        company: a.company ?? '',
+        workEmail: a.workEmail ?? '',
+        expectedSpend: a.expectedSpend ?? '',
+        projectTiming: a.projectTiming ?? '',
+        referralSource: a.referralSource ?? '',
+        taxRequested: a.taxRequested,
+        hasEvidenceFile: !!a.evidenceFileId,
+        hasCertificate: !!a.certificateId,
+      },
+    };
   },
 });
 
 export const adminApplications = query({
-  args: { status: v.optional(v.union(v.literal('pending'), v.literal('approved'), v.literal('rejected'), v.literal('needs_info'))) },
+  args: { status: v.optional(v.union(v.literal('pending'), tradeDecision, v.literal('tax_review'))) },
   handler: async (ctx, a) => {
     await requireCjAdminIdentity(ctx);
-    const rows = await ctx.db
-      .query('holmTradeApplications')
-      .withIndex('by_status', (q) => q.eq('status', a.status ?? 'pending'))
-      .order('desc')
-      .take(100);
+    const view = a.status ?? 'pending';
+    const read = (status: Exclude<typeof view, 'tax_review'>, limit: number) =>
+      ctx.db.query('holmTradeApplications').withIndex('by_status', (q) => q.eq('status', status)).order('desc').take(limit);
+    // Certificates accepted by the old approval shortcut have no recorded review, so they appear here too.
+    const rows =
+      view === 'tax_review'
+        ? (await read('approved', 500)).filter((r) => r.certificateId && !r.taxReview).slice(0, 100)
+        : await read(view, 100);
     return Promise.all(
       rows.map(async (r) => ({
         ...r,
+        // An older application is history: only the newest one can be decided.
+        superseded: (await latestApplication(ctx, r.userId))?._id !== r._id,
+        emailVerified: typeof (await ctx.db.get(r.userId))?.emailVerificationTime === 'number',
+        evidenceUrl: r.evidenceFileId ? await ctx.storage.getUrl(r.evidenceFileId) : null,
         certificateUrl: r.certificateId ? await ctx.storage.getUrl(r.certificateId) : null,
+        tax: await taxSummary(ctx, r),
       }))
     );
   },
 });
 
-export const reviewApplication = mutation({
-  args: {
-    id: v.id('holmTradeApplications'),
-    decision: v.union(v.literal('approved'), v.literal('rejected'), v.literal('needs_info')),
-    note: v.optional(v.string()),
+/** Applicants by industry and purpose, counting each account's newest application once. */
+export const adminApplicationSummary = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireCjAdminIdentity(ctx);
+    const rows = await ctx.db.query('holmTradeApplications').order('desc').take(1000);
+    const seen = new Set<string>();
+    const byType: Record<string, { total: number; approved: number }> = {};
+    const byPurpose: Record<string, number> = {};
+    for (const r of rows) {
+      if (seen.has(r.userId)) continue;
+      seen.add(r.userId);
+      const type = (byType[r.businessType] ??= { total: 0, approved: 0 });
+      type.total++;
+      if (r.status === 'approved') type.approved++;
+      const purpose = r.buyingFor ?? 'unrecorded';
+      byPurpose[purpose] = (byPurpose[purpose] ?? 0) + 1;
+    }
+    return { accounts: seen.size, byType, byPurpose, partial: rows.length === 1000 };
   },
+});
+
+const DECIDE_FROM: Record<'approved' | 'needs_info' | 'rejected' | 'revoked', string[]> = {
+  approved: ['pending', 'needs_info', 'rejected', 'revoked'],
+  needs_info: ['pending', 'needs_info'],
+  rejected: ['pending', 'needs_info'],
+  revoked: ['approved'],
+};
+
+export const reviewApplication = mutation({
+  args: { id: v.id('holmTradeApplications'), decision: tradeDecision, note: v.optional(v.string()) },
   handler: async (ctx, a) => {
     const admin = await requireCjAdminIdentity(ctx);
     const app = await ctx.db.get(a.id);
     if (!app) throw new Error('Application not found.');
     const now = Date.now();
-    const note = a.note?.trim().slice(0, 1000) || undefined;
-    await ctx.db.patch(a.id, { status: a.decision, reviewerEmail: admin.email, reviewNote: note, decidedAt: now });
+    const reason = a.note?.trim().slice(0, 1000);
+    if (!reason) throw new CommerceError('INVALID_INPUT', undefined, 'Add a reason for this decision.');
+    // The newest application controls access, so an older one can't grant or undo it.
+    if ((await latestApplication(ctx, app.userId))?._id !== app._id)
+      throw new CommerceError('INVALID_INPUT', undefined, 'This business has a newer application. Review that one.');
+    if (!DECIDE_FROM[a.decision].includes(app.status))
+      throw new CommerceError('INVALID_INPUT', undefined, 'This application was already decided. Refresh to see its current status.');
+    // Carry over a decision recorded before this history existed.
+    const earlier =
+      app.decisions ??
+      (app.decidedAt && app.status !== 'pending'
+        ? [{ decision: app.status, reviewerEmail: app.reviewerEmail ?? '', reason: app.reviewNote ?? '', at: app.decidedAt }]
+        : []);
+    await ctx.db.patch(a.id, {
+      status: a.decision,
+      reviewerEmail: admin.email,
+      reviewNote: reason,
+      decidedAt: now,
+      decisions: [...earlier, { decision: a.decision, reviewerEmail: admin.email, reason, at: now }],
+    });
+    await audit(ctx, {
+      actor: admin.email,
+      action: `trade.application.${a.decision}`,
+      entityTable: 'holmTradeApplications',
+      entityId: app._id,
+      before: { status: app.status },
+      after: { status: a.decision },
+      reason,
+    });
     const profile = await ctx.db
       .query('holmProfiles')
       .withIndex('by_user', (q) => q.eq('userId', app.userId))
       .unique();
-    // Only the buyer's latest application decides tax exemption, so deciding an older one can't undo a newer certificate.
-    const latest = await ctx.db
-      .query('holmTradeApplications')
-      .withIndex('by_user', (q) => q.eq('userId', app.userId))
-      .order('desc')
-      .first();
-    if (latest?._id !== app._id) return;
-    const patch = {
-      tradeStatus: a.decision,
-      taxExempt: a.decision === 'approved' && Boolean(app.taxRequested && app.certificateId),
-      updatedAt: now,
-    };
-    if (profile) await ctx.db.patch(profile._id, patch);
+    const tradeStatus = a.decision === 'revoked' ? ('rejected' as const) : a.decision;
+    // Tax status is never set here: certificates have their own review below.
+    if (profile) await ctx.db.patch(profile._id, { tradeStatus, tradeRevokedAt: a.decision === 'revoked' ? now : undefined, updatedAt: now });
     if (isVerified(profile) && a.decision !== 'approved') await closeTradeSessions(ctx, app.userId);
     if (a.decision === 'approved') await markReferralVerified(ctx, app.userId);
-    await syncTrade(ctx, app.userId, a.decision, app.businessName);
+    await syncTrade(ctx, app.userId, tradeStatus, app.businessName);
+    const site = 'https://louiemae.com/trade';
+    const tax = (await taxSummary(ctx, app)).status;
+    const taxLine =
+      tax === 'verified'
+        ? ''
+        : tax === 'not_requested'
+          ? `\n\nApplicable sales tax is charged at checkout. If you have a resale or exemption certificate, add it for review: ${site}#trade`
+          : `\n\nYour tax certificate review is still open. Until it is complete, applicable sales tax is charged normally. This does not affect your trade approval. Check its status: ${site}#trade`;
+    const rep = await resolveHouseRepForUser(ctx, app.userId);
+    const contact = `${rep.name}, your trade contact: ${rep.email}`;
     const copy = {
-      approved: `Your trade account for ${app.businessName} is approved. Trade pricing is now available on eligible pieces, and your digital trade pass is in your account.\n\nhttps://louiemae.com/trade`,
-      rejected: `We weren't able to approve the trade account for ${app.businessName}.${note ? `\n\n${note}` : ''}\n\nReply to this email if anything has changed.`,
-      needs_info: `We need a little more to approve the trade account for ${app.businessName}.${note ? `\n\n${note}` : ''}\n\nReply to this email with the details.`,
+      approved: `Welcome to House of Louie Mae. Your trade account for ${app.businessName} is approved, and trade pricing is available on eligible pieces.\n\nSign in: ${site}#welcome${app.returnTo ? `\nReturn to where you left off: ${site}#${app.returnTo}` : ''}\nYour digital trade pass and saved projects: ${site}#hub\nPieces and specifications: ${site}#discover\nSourcing requests: ${site}#sourcing${taxLine}\n\n${contact}`,
+      rejected: `We weren't able to approve the trade account for ${app.businessName}.\n\n${reason}\n\nReply to this email if anything has changed.\n\n${contact}`,
+      needs_info: `We need a little more to approve the trade account for ${app.businessName}.\n\n${reason}\n\nUpdate your application: ${site}#trade\n\n${contact}`,
+      revoked: `Trade access for ${app.businessName} has been withdrawn.\n\n${reason}\n\nYour past receipts stay in your account.\n\n${contact}`,
     }[a.decision];
     await ctx.scheduler.runAfter(0, internal.holmEmail.send, {
       key: `trade-decision:${a.id}:${a.decision}:${now}`,
       to: app.email,
-      subject: a.decision === 'approved' ? 'Your House of Louie Mae trade account is approved' : 'Your House of Louie Mae trade application',
+      subject:
+        a.decision === 'approved'
+          ? 'Welcome to House of Louie Mae: your trade account is approved'
+          : a.decision === 'revoked'
+            ? 'Your House of Louie Mae trade access'
+            : 'Your House of Louie Mae trade application',
       text: copy,
+      replyTo: rep.email,
+    });
+  },
+});
+
+/** Certificate review, separate from trade approval. Verifying records the scope checkout enforces. */
+export const reviewTaxCertificate = mutation({
+  args: {
+    id: v.id('holmTradeApplications'),
+    certificateId: v.id('_storage'), // the file the reviewer opened
+    decision: taxDecision,
+    reason: v.string(),
+    states: v.optional(v.array(v.string())),
+    validUntil: v.optional(v.number()),
+  },
+  handler: async (ctx, a) => {
+    const admin = await requireCjAdminIdentity(ctx);
+    const app = await ctx.db.get(a.id);
+    const reason = a.reason.trim().slice(0, 1000);
+    if (!reason) throw new CommerceError('INVALID_INPUT', undefined, 'Add a reason for this decision.');
+    if (!app || app.certificateId !== a.certificateId || (await latestApplication(ctx, app.userId))?._id !== app._id)
+      throw new CommerceError('INVALID_INPUT', undefined, 'This certificate was replaced. Refresh and review the current one.');
+    if (app.taxReview) throw new CommerceError('INVALID_INPUT', undefined, 'This certificate was already reviewed.');
+    const now = Date.now();
+    const states = [...new Set((a.states ?? []).map((s) => s.trim().toUpperCase()).filter(Boolean))];
+    let exemptionId: Id<'dlvTaxExemptions'> | undefined;
+    if (a.decision === 'verified') {
+      exemptionId = await recordExemption(ctx, app, {
+        states,
+        evidence: `Certificate ${a.certificateId} on application ${app._id}: ${reason}`,
+        validFrom: now,
+        validUntil: a.validUntil ?? 0,
+      });
+    }
+    await ctx.db.patch(app._id, { taxReview: { decision: a.decision, reviewerEmail: admin.email, reason, at: now, exemptionId } });
+    await audit(ctx, {
+      actor: admin.email,
+      action: `trade.tax_certificate.${a.decision}`,
+      entityTable: 'holmTradeApplications',
+      entityId: app._id,
+      after: { certificateId: a.certificateId, exemptionId: exemptionId ?? null },
+      reason,
+    });
+    const rep = await resolveHouseRepForUser(ctx, app.userId);
+    const outcome = {
+      verified: `Your tax certificate for ${app.businessName} was reviewed and recorded for ${states.join(', ')}. Checkout applies it to eligible trade orders delivered there while it is valid.`,
+      declined: `We couldn't accept the tax certificate for ${app.businessName}. Applicable sales tax is charged normally. Your trade account is not affected.\n\n${reason}`,
+      needs_info: `We need a little more to review the tax certificate for ${app.businessName}. Until then, applicable sales tax is charged normally.\n\n${reason}\n\nAdd an updated certificate: https://louiemae.com/trade#trade`,
+    }[a.decision];
+    await ctx.scheduler.runAfter(0, internal.holmEmail.send, {
+      key: `trade-decision:tax:${a.id}:${a.certificateId}`,
+      to: app.email,
+      subject: 'Your House of Louie Mae tax certificate',
+      text: `${outcome}\n\n${rep.name}, your trade contact: ${rep.email}`,
+      replyTo: rep.email,
     });
   },
 });
@@ -479,7 +677,6 @@ const quoteItem = v.object({
 async function priceSelection(
   ctx: MutationCtx,
   items: { productId: Id<'commerceProducts'>; variantId: string; quantity: number; zone: string }[],
-  trade: boolean
 ) {
   if (!items.length || items.length > 50) throw new Error('Add 1–50 pieces to the project.');
   const seen = new Set<string>();
@@ -502,24 +699,23 @@ async function priceSelection(
       throw new Error('Supplier inventory cannot cover this quantity. Refresh the tray.');
     rows.push({ s, priced, variant, route });
   }
-  // v2 (S32): project tiers apply only to stackable lines, on the eligible trade subtotal, from the
-  // approved policy; Zuo lines never stack. Legacy pricing stays until TRADE_CHECKOUT_V2_ENABLED.
-  const v2Policy = trade && flag('TRADE_CHECKOUT_V2_ENABLED') ? await maybeConfig<ProjectDiscountPolicy>(ctx, 'projectDiscountPolicy', 'project-discount') : null;
-  const pp = !trade
-    ? null
-    : v2Policy
-      ? (() => {
-          const r = applyProjectTier(rows.map((x, i) => ({ key: String(i), tradeUnitMinor: x.variant.trade, quantity: x.s.quantity, floorUnitMinor: x.variant.floor, mapUnitMinor: null, stackable: x.priced.product.provider !== 'zuo' })), v2Policy.value);
-          return { units: r.lines.map((l) => l.unitMinor), bps: r.tierBps, discountCents: r.discountMinor };
-        })()
-      : applyProjectPricing(rows.map((r) => ({ unitCents: r.variant.trade, quantity: r.s.quantity, floorCents: r.variant.floor })));
+  // A volume reduction requires explicit supplier permission and an active policy.
+  const policy = await maybeConfig<ProjectDiscountPolicy>(ctx, 'projectDiscountPolicy', 'project-discount');
+  const schedule = await maybeConfig<TradeDiscountSchedule>(ctx, 'tradeDiscountSchedule', 'trade-discount');
+  const pp = policy?.value.basis === 'eligible_trade_merchandise' && schedule
+    ? applyProjectTier(rows.map((x, i) => ({
+        key: String(i), tradeUnitMinor: x.variant.trade, quantity: x.s.quantity,
+        floorUnitMinor: x.variant.floor, mapUnitMinor: null,
+        stackable: x.priced.product.provider !== 'zuo' && schedule.value.suppliers[x.priced.product.provider]?.projectStacking === true,
+      })), policy.value)
+    : null;
   const lines = rows.map((r, i) => ({
     productId: r.priced.product._id,
     variantId: r.variant.id,
     name: r.priced.listing.snapshot.name,
     variantName: r.variant.name,
     quantity: r.s.quantity,
-    unitPrice: pp ? pp.units[i] : r.variant.retail,
+    unitPrice: pp?.lines[i].unitMinor ?? r.variant.trade,
     provider: r.priced.product.provider,
     sku: r.route.sku,
     ...(r.priced.product.cjProductId ? { cjProductId: r.priced.product.cjProductId } : {}),
@@ -532,8 +728,8 @@ async function priceSelection(
     zones: rows.map((r) => r.s.zone),
     retailSubtotal,
     subtotal: lines.reduce((t, l) => t + l.unitPrice * l.quantity, 0),
-    projectDiscount: pp?.discountCents ?? 0,
-    tierBps: pp?.bps ?? 0,
+    projectDiscount: pp?.discountMinor ?? 0,
+    tierBps: pp?.tierBps ?? 0,
   };
 }
 
@@ -576,13 +772,16 @@ export const requestQuote = mutation({
       throw new CommerceError('INVALID_INPUT', undefined, 'Check your contact and delivery details.');
     if (!a.address.line1.trim() || !a.address.city.trim() || !a.address.postalCode.trim())
       throw new CommerceError('INVALID_INPUT', undefined, 'Add the delivery address.');
-    const old = await ctx.db
-      .query('commerceProjects')
-      .withIndex('by_token', (q) => q.eq('token', a.token))
-      .unique();
-    if (old) {
-      if (old.email !== email) throw new Error('Refresh the page and try again.');
-      return { id: old._id, reference: String(old._id).slice(-8).toUpperCase() };
+    // A retry may return the original reference only to the same approved buyer.
+    if (me && isVerified(me.profile)) {
+      const old = await ctx.db
+        .query('commerceProjects')
+        .withIndex('by_token', (q) => q.eq('token', a.token))
+        .unique();
+      if (old) {
+        if (old.email !== email || old.channel !== 'house' || old.tradeBuyerId !== me.userId) throw new Error('Refresh the page and try again.');
+        return { id: old._id, reference: String(old._id).slice(-8).toUpperCase() };
+      }
     }
     const recent = await ctx.db
       .query('commerceProjects')
@@ -591,10 +790,8 @@ export const requestQuote = mutation({
       .take(3);
     if (recent.length === 3 && recent[2].createdAt > Date.now() - 3600000)
       throw new CommerceError('RATE_LIMITED', undefined, 'You have sent several requests. Please wait an hour before sending another.');
-    const trade = !!me && isVerified(me.profile);
-    // v2 (S25): HOLM is the approved-trade purchasing channel; retail buyers shop on Louie Mae.
-    if (flag('HOLM_TRADE_ONLY_ENABLED') && !trade) throw new CommerceError('TRADE_APPROVAL_REQUIRED', 'Retail requests are no longer taken on HOLM', 'Trade pricing and quotes are for approved trade members. Shop retail on louiemae.com.');
-    const priced = await priceSelection(ctx, a.items, trade);
+    if (!me || !isVerified(me.profile)) throw new CommerceError('TRADE_APPROVAL_REQUIRED');
+    const priced = await priceSelection(ctx, a.items);
     const delivery = deliveryCents(priced.subtotal);
     totalLines(priced.lines, delivery, 0);
     const timing = { asap: 'As soon as ready', date: `Scheduled${a.date ? ` for ${a.date}` : ''}`, split: 'Ship as available' }[a.timing];
@@ -602,7 +799,7 @@ export const requestQuote = mutation({
     const areas = [...new Set(priced.zones)].map((z) => `${z}: ${priced.lines.filter((_, i) => priced.zones[i] === z).map((l) => `${l.quantity} × ${l.name}`).join(', ')}`);
     const notes = [
       `Project: ${a.projectName || 'Untitled'}`,
-      `Pricing: ${trade ? `verified trade${priced.tierBps ? ` with ${priced.tierBps / 100}% project pricing` : ''}` : 'retail (no verified trade account)'}`,
+      `Pricing: verified trade${priced.tierBps ? ` with ${priced.tierBps / 100}% project pricing` : ''}`,
       `Delivery: ${timing} · ${receiving} · flat $${(delivery / 100).toFixed(2)}`,
       ...areas,
       a.notes.trim() ? `Notes: ${a.notes.trim()}` : '',
@@ -614,6 +811,7 @@ export const requestQuote = mutation({
     const id = await ctx.db.insert('commerceProjects', {
       token: a.token,
       channel: 'house',
+      tradeBuyerId: me.userId,
       name: a.name.trim(),
       email,
       phone: a.phone,
@@ -636,14 +834,11 @@ export const requestQuote = mutation({
       const creditCents = await reserveCredit(ctx, me.userId, priced.subtotal, `project:${id}`);
       if (creditCents > 0) await ctx.db.patch(id, { creditCents });
     }
-    // Partner commission is earned on retail-priced requests only.
-    const attr = trade ? null : await resolveAttribution(ctx, a.refCode, a.visitorId, { userId: me?.userId, email });
     await ctx.db.insert('holmQuoteRequests', {
-      userId: me?.userId,
-      ...(attr ? { partnerId: attr.partnerId, refCode: attr.refCode, channel: attr.channel, partnerState: 'awaiting_payment' as const, ...(attr.board ? { board: attr.board } : {}) } : {}),
+      userId: me.userId,
       commerceProjectId: id,
       projectName: a.projectName || 'Untitled',
-      priceMode: trade ? 'trade' : 'retail',
+      priceMode: 'trade',
       retailSubtotal: priced.retailSubtotal,
       subtotal: priced.subtotal,
       projectDiscount: priced.projectDiscount,
@@ -667,9 +862,11 @@ export const myQuoteRequests = query({
       .withIndex('by_user', (q) => q.eq('userId', me.userId))
       .order('desc')
       .take(50);
-    return Promise.all(
+    const requests = await Promise.all(
       rows.map(async (r) => {
         const p = await ctx.db.get(r.commerceProjectId);
+        if (!isVerified(me.profile) && r.priceMode !== 'retail' && p?.paidAt === undefined &&
+            p?.status !== 'paid' && p?.status !== 'fulfilled') return null;
         return {
           reference: String(r.commerceProjectId).slice(-8).toUpperCase(),
           projectName: r.projectName,
@@ -681,6 +878,7 @@ export const myQuoteRequests = query({
         };
       })
     );
+    return requests.filter(request => request !== null);
   },
 });
 
@@ -719,27 +917,44 @@ export const createClientQuote = mutation({
       throw new Error('Check the delivery amount.');
     if (a.title.length > 150 || a.note.length > 2000 || (a.studioName?.length ?? 0) > 120 || a.leadTime.length > 80)
       throw new Error('Please shorten the quote details.');
-    const priced = await priceSelection(ctx, a.items, true);
-    const lines = await Promise.all(
-      priced.lines.map(async (l, i) => {
-        const listing = await ctx.db
-          .query('commerceListings')
-          .withIndex('by_product_channel', (q) => q.eq('productId', l.productId).eq('channel', 'house'))
-          .unique();
-        const p = listing ? await pricedListing(ctx, listing) : null;
-        const variant = p?.variants.find((x) => x.id === l.variantId);
-        const retail = variant?.retail ?? l.unitPrice;
-        return {
-          productId: l.productId,
-          variantId: l.variantId,
-          name: l.name,
-          image: variant?.image || listing?.snapshot.images[0],
-          zone: priced.zones[i].slice(0, 80),
-          quantity: l.quantity,
-          unitSellCents: clientSellCents(retail, l.unitPrice, a.show, a.markupBps),
-        };
-      })
-    );
+    // A client proposal uses the designer's displayed base prices. Volume and
+    // delivery adjustments are calculated separately at the buyer's checkout.
+    if (!a.items.length || a.items.length > 50) throw new CommerceError('INVALID_INPUT');
+    const seen = new Set<string>();
+    const lines = [];
+    const checkout = [];
+    for (const l of a.items) {
+      const key = JSON.stringify([l.productId, l.variantId]);
+      if (seen.has(key)) throw new CommerceError('INVALID_INPUT');
+      seen.add(key);
+      const listing = await ctx.db.query('commerceListings')
+        .withIndex('by_product_channel', q => q.eq('productId', l.productId).eq('channel', 'house')).unique();
+      const item = listing && await catalogItem(ctx, listing, true, Date.now());
+      const option = item?.variants.find(v => v.id === l.variantId);
+      if (!item?.inStock || !option?.trade || !listing) throw new CommerceError('STOCK_UNAVAILABLE');
+      checkQuantity(l.quantity, option);
+      if (item.checkoutMode === 'v2') {
+        checkout.push({ productId: l.productId, variantId: l.variantId, packs: l.quantity });
+      } else {
+        const sku = listing.fulfillment?.find(f => f.id === l.variantId)?.sku;
+        if ((await ctx.db.get(l.productId))?.provider === 'ashcroft' &&
+          !(await ashcroftAvailable(ctx, sku, listing.snapshot.description, l.quantity)))
+          throw new CommerceError('STOCK_UNAVAILABLE');
+      }
+      if (a.show === 'retail' && !option.retail) throw new CommerceError('PRICE_CHANGED',
+        'Missing retail offer', 'A retail price is unavailable. Choose markup or pass through your cost.');
+      const unitSellCents = clientSellCents(option.retail ?? 0, option.trade, a.show, a.markupBps);
+      if (!Number.isSafeInteger(unitSellCents * l.quantity)) throw new CommerceError('INVALID_INPUT');
+      lines.push({ productId: l.productId, variantId: l.variantId, name: item.name,
+        image: option.image || item.images[0], zone: l.zone.slice(0, 80), quantity: l.quantity, unitSellCents });
+    }
+    if (checkout.length) {
+      const checked = await resolveLines(ctx, checkout, 'trade', Date.now(), true, 50);
+      for (const line of checked) {
+        await assertLineMechanism(ctx, line.variant._id, 'trade');
+        await assertLineMap(ctx, line.variant._id, line.unitPackMinor);
+      }
+    }
     const now = Date.now();
     const count = await ctx.db.query('holmClientQuotes').withIndex('by_owner', (q) => q.eq('ownerId', me.userId)).collect();
     const s = slug();
@@ -783,7 +998,7 @@ export const clientQuote = query({
       title: q.title,
       note: q.note,
       space: q.space,
-      lines: q.lines.map((l) => ({ name: l.name, image: l.image ?? null, zone: l.zone, quantity: l.quantity, unitSellCents: l.unitSellCents })),
+      lines: q.lines.map((l) => ({ productId: l.productId, variantId: l.variantId, name: l.name, image: l.image ?? null, zone: l.zone, quantity: l.quantity, unitSellCents: l.unitSellCents })),
       deliveryCents: q.deliveryCents ?? null,
       depositBps: q.depositBps,
       leadTime: q.leadTime,

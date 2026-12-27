@@ -34,6 +34,9 @@ import {
 } from '../lib/productMetadata';
 
 // Enlarging and related pieces load only when a visitor reaches them.
+const RetailSpecSheets = lazy(() =>
+  loadModule(() => import('./SpecSheetLink').then(m => ({ default: m.RetailSpecSheets })))
+);
 const ProductLightbox = lazy(() => loadModule(() => import('./ProductLightbox')));
 const ProductDeliveryEstimate = lazy(() =>
   loadModule(() => import('./delivery/ProductDeliveryEstimate'))
@@ -586,6 +589,11 @@ export function ProductPage({ id, variantId }: { id: string; variantId?: string 
                   </p>
                 </div>
                 <div className="mt-10 border-b border-earth/15">
+                  {!invalidVariant && (product.fulfillmentProvider === 'ashcroft' || product.fulfillmentProvider === 'zuo') && (
+                    <Suspense fallback={null}>
+                      <RetailSpecSheets productId={id} variants={product.variants ?? []} selected={selected?.id} />
+                    </Suspense>
+                  )}
                   <DetailsAndStory
                     details={details}
                     category={product.category}

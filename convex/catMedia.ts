@@ -1,3 +1,5 @@
+import { verifiedImageMatches } from './catMediaEligibility';
+export { verifiedImageMatches } from './catMediaEligibility';
 import { internalMutation as indexedInternalMutation, mutation as indexedMutation } from './functions';
 // Names, slugs and the media pipeline (spec S14, v2 §5). Supplier images are fetched from
 // allowlisted hosts only, validated from their bytes, deduplicated by hash and stored privately;
@@ -104,16 +106,6 @@ export const reviewQueue = query({
     })) };
   },
 });
-
-export function verifiedImageMatches(asset: Doc<'catMediaAssets'>, cv: Doc<'catVariants'>) {
-  return asset.productId === cv.productId && (!asset.variantId || asset.variantId === cv._id)
-    && asset.status === 'verified' && !!asset.storageId
-    && (asset.role === 'hero' || asset.role === 'gallery')
-    && !!asset.rights.basis.trim() && asset.altText.trim().length >= 8
-    && asset.verifiedAgainst?.sku.trim() === cv.supplierSku
-    && asset.verifiedAgainst?.pack?.trim() === cv.packId
-    && (!cv.color || asset.verifiedAgainst?.color?.trim().toLowerCase() === cv.color.trim().toLowerCase());
-}
 
 /** Deployment-admin lookup for a hash-bound, externally reviewed supplier photo. */
 export const reviewedSourceTarget = internalQuery({

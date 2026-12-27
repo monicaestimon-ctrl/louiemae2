@@ -10,6 +10,8 @@ import { syncDiscoveryOffers } from './holmDiscoveryOffers';
 import { holmLegacyId } from '../lib/holmProductIdentity';
 import type { DiscoveryRequest } from '../lib/holmDiscoveryFilters';
 import type { FunctionReturnType } from 'convex/server';
+// Isolate discovery from external supplier fulfillment readiness.
+vi.mock('./commerceReadiness', () => ({ listingReady: async () => true }));
 const access = vi.hoisted(() => ({ me: null as null | { userId: string; profile: { tradeStatus: string } } }));
 vi.mock('./holmAccess', async original => ({ ...await original<typeof import('./holmAccess')>(), viewer: async () => access.me }));
 afterEach(() => { access.me = null; });
@@ -24,9 +26,11 @@ async function seed(t: Test) {
         description: 'Fixture', images: ['https://example.com/fixture.jpg'], facts: '', factsApproved: true, imagesApproved: true,
         variants: prices.map((retail, index) => ({ id: String.fromCharCode(97 + index), name: `Option ${index}`, sku: `PRIVATE-${index}`, cost: 10,
           minimum: 1, increment: 1, retail, commercial: Math.round(retail * 0.75) })) };
-      const productId = await ctx.db.insert('commerceProducts', { provider: 'owner_managed', sourceKey: name, draft, revision: 1, updatedAt: 1 });
+      const productId = await ctx.db.insert('commerceProducts', { provider: 'cj', sourceKey: name, draft, revision: 1, updatedAt: 1 });
       const listingId = await ctx.db.insert('commerceListings', { productId, channel: 'house', published: true, revision: 1,
-        snapshot: listingSnapshot(draft, 'owner_managed', 'house'), fulfillment: draft.variants, updatedAt: 1 });
+        snapshot: listingSnapshot(draft, 'cj', 'house'), fulfillment: draft.variants, updatedAt: 1 });
+      await ctx.db.insert('commerceListings', { productId, channel: 'retail', published: true, revision: 1,
+        snapshot: listingSnapshot(draft, 'cj', 'retail'), fulfillment: draft.variants, updatedAt: 1 });
       await ctx.db.insert('holmDiscoveryIndex', discoveryProjection(await ctx.db.get(listingId))!);
       await syncDiscoveryOffers(ctx, listingId);
       await ctx.db.insert('holmCatalogIdentities', { productId, listingId, legacyId: holmLegacyId(productId) });
@@ -99,13 +103,27 @@ it('rejects derived-price drift and conflicting legacy display identities', asyn
   expect((await all(t, base)).map(item => item.name)).not.toContain('Ivory Fabric Chair');
 });
 
-it('separates the House comparison from the price available to a pending applicant', async () => {
+it('keeps a House-only piece in public discovery without inventing a comparison or sorting by its trade price', async () => {
+  const t = convexTest(schema, modules);
+  await seed(t);
+  await t.run(async ctx => {
+    const store = await ctx.db.query('commerceListings').filter(q => q.eq(q.field('channel'), 'retail')).first();
+    await ctx.db.patch(store!._id, { published: false });
+  });
+  const items = await all(t, { ...base, sort: 'relevance' });
+  expect(items).toHaveLength(3);
+  expect(items.find(item => item.name === 'Ivory Fabric Chair')?.variants.every(v => v.retail === null && v.trade === null)).toBe(true);
+  expect(await all(t, base)).toHaveLength(2);
+});
+
+it('keeps trade comparisons private for a pending applicant', async () => {
   const t = convexTest(schema, modules);
   await seed(t);
   access.me = { userId: 'applicant', profile: { tradeStatus: 'pending' } };
   const items = await all(t, base);
+  expect(JSON.stringify(items)).not.toContain('displayTrade');
   expect(items.flatMap(item => item.variants)).toContainEqual(expect.objectContaining({
-    retail: 10000, displayTrade: 7500, trade: null,
+    retail: 10000, trade: null,
   }));
   await expect(t.query(api.holmDiscoveryQuery.page, { request: { ...base, channel: 'trade' }, cursor: null, pageSize: 1 })).rejects.toThrow('Trade pricing');
 });

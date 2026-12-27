@@ -1,6 +1,6 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
-import { expect, it } from 'vitest';
+import { expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { convexTest } from 'convex-test';
 import schema from './schema';
 import { api } from './_generated/api';
@@ -12,6 +12,8 @@ import { catalogItem } from './holmCatalogRead';
 import { ensureSupplier } from './catCore';
 import type { Doc, Id } from './_generated/dataModel';
 const modules = import.meta.glob(['./**/*.ts', './_generated/*.js']);
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
 async function wrapped(t: ReturnType<typeof convexTest>, run: (ctx: MutationCtx) => Promise<void>) {
   const command = internalMutation({ args: {}, handler: run });
   await t.run(ctx => (command as unknown as { _handler: (ctx: MutationCtx, args: Record<string, never>) => Promise<void> })._handler(ctx, {}));
@@ -20,7 +22,7 @@ async function wrapped(t: ReturnType<typeof convexTest>, run: (ctx: MutationCtx)
 it('uses existing Ashcroft prices and keeps stock-independent candidates separate from sellability', async () => {
   const t = convexTest(schema, modules);
   const source = await t.run(async ctx => {
-    const draft = { ...blankCommerceDraft(), name: 'Fixture Sofa', description: 'A sofa.', category: 'Sofas', images: ['https://example.com/sofa.jpg'], factsApproved: true, imagesApproved: true,
+    const draft = { ...blankCommerceDraft(), name: 'Fixture Sofa', description: 'A sofa.', category: 'Sofas', images: ['https://public.convex.cloud/api/storage/sofa'], factsApproved: true, imagesApproved: true,
       variants: [{ id: 'tan', name: 'Tan', sku: 'SOF00401401', cost: 899, minimum: 1, increment: 1, retail: 224750, commercial: 180000 }] };
     const productId = await ctx.db.insert('commerceProducts', { provider: 'ashcroft', sourceKey: 'discovery-offer-fixture', draft, revision: 1, updatedAt: 1 });
     const listingId = await ctx.db.insert('commerceListings', { productId, channel: 'house', published: true, revision: 1, snapshot: listingSnapshot(draft, 'ashcroft', 'house'), fulfillment: draft.variants, updatedAt: 1 });
@@ -56,7 +58,10 @@ it('uses existing Ashcroft prices and keeps stock-independent candidates separat
   });
   await t.run(async ctx => { const feed = await ctx.db.query('ashcroftInventoryFeeds').first(); await ctx.db.patch(feed!._id, { rows: [{ sku: 'SOF00401401', quantity: 0 }] }); });
   expect(await inspect()).toEqual({ offers: first.offers, item: null });
-  expect((await t.query(api.holm.catalogItems, { productIds: [source.productId] }))[0].item).toBeNull();
+  const saved = async () => (await t.query(api.holm.catalogItems, { productIds: [source.productId] }))[0].item;
+  expect(await saved()).toMatchObject({ inStock: false, variants: [{ id: 'tan', stockStatus: 'below_minimum', trade: null }] });
+  vi.advanceTimersByTime(61000);
+  expect((await saved())?.variants[0].stockStatus).toBe('unconfirmed');
   await wrapped(t, async ctx => { await ctx.db.patch(source.listingId, { fulfillment: source.variants.map(v => ({ ...v, cost: 0 })) }); });
   expect((await inspect()).offers).toEqual([]);
   expect(await rows()).toEqual([]);

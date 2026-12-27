@@ -9,6 +9,7 @@ function StaffSignIn() {
   const options = useQuery(api.holm.signInOptions);
   return <main className="wrap" style={{ maxWidth: 560, paddingBlock: 32 }}>
     <h1>Sign in to House management</h1>
+    <p>Staff access requires a verified staff email.{options?.google && ' Use Continue with Google to verify your address.'}</p>
     <CredentialsForm site="trade" googleEnabled={options?.google} afterSignIn="admin" oauthRedirectTo="/trade/#admin" />
   </main>;
 }
@@ -29,6 +30,7 @@ export function StaffEntry({ admin, signedIn, Turntable }: Pick<StaffProps, 'adm
       </nav>
       {signingIn && !signedIn ? <StaffSignIn /> : <HouseStaffGate admin={admin} toast={setNotice} Turntable={Turntable} />}
       {!signedIn && !signingIn && <div className="wrap"><button className="btn btn-ink" onClick={() => setSigningIn(true)}>Sign in to staff account</button></div>}
+      {signedIn && !admin && <p className="wrap"><a href="#account">Open My account</a> to sign out, then use your verified staff email.</p>}
       <div className="wrap" role="status" aria-live="polite">
         {notice}
       </div>
