@@ -2,6 +2,14 @@
 
 Use the December 26 checklist as an identity list. The 74 original Ashcroft options include the two historically below minimum. The 21 additional options are monitored separately and cannot be activated here. The 204 Zuo planning entries each require their own review. Historical status never authorizes a sale.
 
+## Owner review of original Ashcroft content
+
+In the signed-in store admin, open **Commerce v2 → Operations & decisions → Catalog & import → Product review and publication → Review original Ashcroft photos and categories**. Review each matched selling unit and its public images. Check the SKU, color, quantity sold as a set, category, rights and descriptions before selecting the product. Save the selections on each page before moving on. A changed photo or revision requires another review.
+
+Each saved product uses one transaction for preparation, retail and House identity, category and pending photo approvals. The existing manual and financial holds remain. Products with changed or missing evidence, conflicting identities, previously completed reviews or a later publication stage require the usual individual review. An empty page does not establish checkout eligibility.
+
+Keep the original sold-out listings published. The default House catalog shows confirmed shortages as **Out of stock** and unconfirmed inventory as **Check availability**. Neither offers checkout. Recheck release eligibility against a fresh feed when stock returns.
+
 ## Private, read-only review
 
 Deploy the reviewed Convex build to a controlled environment first. Set `HOUSE_CONVEX_URL` to the exact Convex deployment origin and supply `HOUSE_STAFF_TOKEN` through a protected environment with a current signed-in finance or owner session. Use a protected folder outside source control for reports, decisions and logs. Never send a token, deployment key, supplier data or report to a customer. The CLI accepts a normal user token. It cannot approve terms, fabricate products, send supplier orders or set deployment flags.

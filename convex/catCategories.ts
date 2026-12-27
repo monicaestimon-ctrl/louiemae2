@@ -4,7 +4,7 @@
 import { v } from 'convex/values';
 import { internalQuery, query } from './_generated/server';
 import { mutation } from './functions';
-import type { QueryCtx } from './_generated/server';
+import type { MutationCtx, QueryCtx } from './_generated/server';
 import type { Id } from './_generated/dataModel';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { audit } from './sysCore';
@@ -63,7 +63,10 @@ export const inspect = internalQuery({
 /** Sets the explicit category for future eligibility. Historical commissions are not changed. */
 export const commit = mutation({
   args: { productIds: v.array(v.id('commerceProducts')), category: commissionCategory, reason: v.string() },
-  handler: async (ctx, a) => {
+  handler: commitCategories,
+});
+
+export async function commitCategories(ctx: MutationCtx, a: { productIds: Id<'commerceProducts'>[]; category: CommissionCategory; reason: string }) {
     const admin = await requireCjAdminIdentity(ctx);
     if (!a.reason.trim()) throw new Error('Add a reason for the category change.');
     if (a.productIds.length > 100) throw new Error('Change at most 100 products at a time.');
@@ -102,5 +105,4 @@ export const commit = mutation({
       }
       await audit(ctx, { actor: admin.email, action: 'category.commit', entityTable: 'commerceProducts', entityId: productId, before, after: a.category, reason: a.reason });
     }
-  },
-});
+}

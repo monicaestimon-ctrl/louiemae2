@@ -6,6 +6,7 @@ import { CommerceError } from '../../lib/errors';
 import CatalogPublicationReview from './CatalogPublicationReview';
 
 const mocks = vi.hoisted(() => ({
+  approveOriginalContent: vi.fn(),
   restoreStockExcludedDraft: vi.fn(),
   releaseManualReview: vi.fn(),
   verifyCanonicalIdentity: vi.fn(),
@@ -21,7 +22,12 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock('convex/react', () => ({
-  useQuery: () => mocks.data,
+  useQuery: (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref).endsWith(':originalReviews') ? {
+    total: 1, rows: [{ productId: 'one', hash: 'review', name: 'First chair', category: 'furniture',
+      sku: 'CHAIR', pack: '1', color: 'Ivory', photos: [
+        { id: 'photo', url: '/chair.png', rights: { basis: 'Owner approved' }, alt: 'First chair', verified: false },
+      ] }],
+  } : mocks.data,
   useMutation: (ref: Parameters<typeof getFunctionName>[0]) =>
     mocks[getFunctionName(ref).split(':')[1] as 'publish'],
   usePaginatedQuery: (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref).endsWith(':ashcroftPreparationQueue') ? ({ status: 'Exhausted', loadMore: vi.fn(), results: [{ productId: 'ashcroft', name: 'Fixture bench', revision: 4 }] }) : ({
@@ -72,6 +78,23 @@ function open() {
   fireEvent.click(screen.getByRole('button', { name: 'Product review and publication' }));
   fireEvent.click(screen.getByRole('button', { name: /First chair/ }));
 }
+
+it('requires fresh confirmation after editing an original photo description', async () => {
+  open();
+  fireEvent.click(screen.getByRole('button', { name: /Review original Ashcroft/ }));
+  const confirm = screen.getByRole('checkbox', { name: /I confirm the details/ });
+  fireEvent.click(confirm);
+  fireEvent.change(screen.getByLabelText('Image description'), { target: { value: 'Ivory chair with a wood frame' } });
+  expect(confirm).not.toBeChecked();
+  expect(screen.getByRole('button', { name: /Approve selected/ })).toBeDisabled();
+  fireEvent.click(confirm);
+  fireEvent.click(screen.getByRole('button', { name: /Approve selected/ }));
+  await screen.findByText(/Saved 1 product/);
+  expect(mocks.approveOriginalContent).toHaveBeenCalledWith({
+    productId: 'one', hash: 'review', alt: ['Ivory chair with a wood frame'],
+  });
+  expect(mocks.publish).not.toHaveBeenCalled();
+});
 
 it('requires explicit variants and a review note, without automatically publishing', async () => {
   open();

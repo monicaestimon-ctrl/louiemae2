@@ -1,4 +1,6 @@
 import { v } from 'convex/values';
+import { proposeCategory } from '../lib/catCategory';
+import { commitCategories } from './catCategories';
 import { mutation, query, type QueryCtx } from './functions';
 import type { Doc } from './_generated/dataModel';
 import baseline from '../docs/house-trade-catalog-20261226.json';
@@ -10,10 +12,10 @@ import { requireDeliveryRole } from './dlvAccess';
 import { requireCjAdminIdentity } from './cjAdminAccess';
 import { digest } from './dlvSecurity';
 import { audit } from './sysCore';
-import { gates, publishReviewed } from './catPublication';
+import { gates, prepareAshcroftReview, publishReviewed, reconcileCanonicalIdentity } from './catPublication';
 import { assertSellable } from './catCore';
 import { assertLineMechanism, supplierPolicies } from './catPolicies';
-import { verifiedImageMatches } from './catMedia';
+import { verifiedImageMatches, verifyAsset } from './catMedia';
 import { ashcroftListingIdentity } from './catAshcroftListingIdentity';
 import { currentInventory, currentAshcroftInventory, availableAfterCommitments, availableAshcroftAfterCommitments } from './ordInventory';
 import { pricingReview } from './catPricingReview';
@@ -187,6 +189,84 @@ export const review = query({
   handler: async (ctx, a) => {
     await requireDeliveryRole(ctx, 'finance');
     return inspect(ctx, a);
+  },
+});
+
+// An owner reviews the actual stored photos before any approval. Only unchanged
+// originals with a single selling unit and existing public image rights qualify.
+async function originalReview(ctx: QueryCtx, id: string) {
+  const entry = baseline.products.find(p => p.group === 'ashcroft_original' && p.productId === id);
+  const productId = ctx.db.normalizeId('commerceProducts', id);
+  if (!entry || !productId) return null;
+  const product = await ctx.db.get(productId);
+  if (!product || product.provider !== 'ashcroft') return null;
+  const d = product.draft;
+  if (entry.name !== d.name || !d.imagesApproved || !d.referencePermission || !d.factsApproved ||
+      !d.images.length || d.images.length > 12 || d.variants.length !== 1) return null;
+  const [cv, other] = await ctx.db.query('catVariants').withIndex('by_product', q => q.eq('productId', productId)).take(2);
+  if (!cv || other || cv.availability === 'discontinued' || cv.legacyVariantId !== entry.variantId ||
+      d.variants[0].id !== entry.variantId || cv.supplierSku !== d.variants[0].sku) return null;
+  for (const channel of ['house', 'retail'] as const) {
+    const listing = await getListing(ctx, productId, channel);
+    if (!listing?.published || listing.pricingMode || listing.snapshot.variants.length !== 1 ||
+        JSON.stringify(listing.snapshot.images) !== JSON.stringify(d.images)) return null;
+    try { ashcroftListingIdentity(listing, cv); } catch { return null; }
+  }
+  const { category } = proposeCategory(d.category + ' ' + d.name);
+  if (category !== 'furniture' && category !== 'decor') return null;
+  const meta = await ctx.db.query('catProductMeta').withIndex('by_product', q => q.eq('productId', productId)).unique();
+  if (meta && (meta.stage !== 'imported_draft' || !['review_required', category].includes(meta.commissionCategory))) return null;
+  const assets = await ctx.db.query('catMediaAssets').withIndex('by_product', q => q.eq('productId', productId)).collect();
+  const photos = [];
+  for (const [i, source] of d.images.entries()) {
+    const matches = assets.filter(a => a.variantId === cv._id && a.sourceUrl === source && a.storageId &&
+      a.role === (i === 0 ? 'hero' : 'gallery') && a.status !== 'rejected');
+    const a = matches[0];
+    if (matches.length !== 1 || !a.storageId || d.referenceImages.includes(source) || a.rights.privateOriginal ||
+        a.rights.attributionRequired || !a.rights.evidenceRef || !a.rights.basis.trim() ||
+        (a.status === 'verified' && !verifiedImageMatches(a, cv))) return null;
+    const url = await ctx.storage.getUrl(a.storageId);
+    if (!url) return null;
+    photos.push({ id: a._id, url, hash: a.contentHash, rights: a.rights, verified: a.status === 'verified',
+      alt: a.altText || (i ? d.name + ' — view ' + (i + 1) : d.name) });
+  }
+  if (photos.every(p => p.verified)) return null;
+  const review = { productId, revision: product.revision, variantId: cv._id, sku: cv.supplierSku, pack: cv.packId,
+    color: cv.color ?? d.variants[0].name, name: d.name, category, photos };
+  return { ...review, hash: await digest(review) };
+}
+
+export const originalReviews = query({
+  args: { offset: v.number() },
+  handler: async (ctx, { offset }) => {
+    await requireCjAdminIdentity(ctx);
+    const originals = baseline.products.filter(p => p.group === 'ashcroft_original');
+    if (!Number.isInteger(offset) || offset < 0 || offset >= originals.length) throw new CommerceError('INVALID_INPUT');
+    const page = originals.slice(offset, offset + 8);
+    const rows = await Promise.all(page.map(p => originalReview(ctx, p.productId)));
+    return { total: originals.length, rows: rows.filter(r => r !== null) };
+  },
+});
+
+// One transaction per product. Reuse the ordinary audited staff mutations.
+// No cost, price, manual release or publication decisions are made here.
+export const approveOriginalContent = mutation({
+  args: { productId: v.id('commerceProducts'), hash: v.string(), alt: v.array(v.string()) },
+  handler: async (ctx, args): Promise<void> => {
+    const actor = await requireCjAdminIdentity(ctx);
+    const row = await originalReview(ctx, args.productId);
+    if (!row || row.hash !== args.hash || args.alt.length !== row.photos.length)
+      throw new CommerceError('INVALID_INPUT', 'The product changed. Review the current photos again.');
+    const { productId, variantId } = row;
+    const reason = 'Owner reviewed original House selling unit, category and approved listing photos';
+    await prepareAshcroftReview(ctx, { productId, expectedRevision: row.revision, reason });
+    await reconcileCanonicalIdentity(ctx, { productId, variantIds: [variantId] }, actor, true);
+    await commitCategories(ctx, { productIds: [productId], category: row.category, reason });
+    for (const [i, photo] of row.photos.entries()) {
+      if (photo.verified) continue;
+      await verifyAsset(ctx, { assetId: photo.id, altText: args.alt[i], sku: row.sku,
+        color: row.color, pack: row.pack, approve: true }, actor);
+    }
   },
 });
 

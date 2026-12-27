@@ -5,6 +5,7 @@ import { convexTest } from 'convex-test';
 import type { FunctionReturnType } from 'convex/server';
 import { verifiedStaff } from '../tests/verifiedStaff';
 import { api, internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 import schema from './schema';
 import { ensureSupplier } from './catCore';
 import { blankCommerceDraft } from '../lib/commerce';
@@ -60,7 +61,13 @@ async function fixture(entries: typeof original) {
         validUntil: now + hour, zip3Zones: { '952': 'Z1' }, groundMinimumMinor: 2500, groundPerKgMinorByZone: { Z1: 100 } });
       await ctx.db.patch(config._id, { value, status: 'approved' });
     }
-    const targets = [], rows = [];
+    const targets: {
+      args: { productId: Id<'commerceProducts'>; variantId: string; zip: string };
+      id: Id<'catVariants'>;
+      metaId: Id<'catProductMeta'>;
+      mediaId: Id<'catMediaAssets'>;
+      retailId: Id<'commerceListings'>;
+    }[] = [], rows = [];
     const storageId = await ctx.storage.store(new Blob(['fixture']));
     for (const entry of entries) {
       const zuo = entry.group === 'zuo_planning';
@@ -132,6 +139,47 @@ async function fixture(entries: typeof original) {
 }
 
 const reason = 'Synthetic rollout test only';
+it('binds owner content approval to the reviewed images and leaves financial holds in place', async () => {
+  const entry = original.find(p => p.group === 'ashcroft_original')!;
+  const { t, owner, buyer, targets: [target] } = await fixture([entry]);
+  const { args: { productId }, mediaId, retailId } = target;
+  await t.run(async ctx => {
+    const product = (await ctx.db.get(productId))!;
+    const store = (await ctx.db.get(retailId))!;
+    const media = (await ctx.db.get(mediaId))!;
+    const source = (await ctx.storage.getUrl(media.storageId!))!;
+    const snapshot = { ...store.snapshot, images: [source], name: entry.name };
+    await ctx.db.patch(retailId, { snapshot });
+    await ctx.db.insert('commerceListings', { productId, channel: 'house', published: true, revision: 1,
+      updatedAt: now, fulfillment: store.fulfillment, snapshot });
+    await ctx.db.patch(productId, { draft: { ...product.draft, name: entry.name, category: 'Sofas', images: [source],
+      imagesApproved: true, referencePermission: true, factsApproved: true, variants: store.fulfillment! } });
+    await ctx.db.patch(mediaId, { variantId: target.id, status: 'pending', sourceUrl: source, verifiedAgainst: undefined,
+      rights: { ...media.rights, evidenceRef: 'Test owner approval' } });
+    await ctx.db.delete(target.metaId);
+    await ctx.db.delete((await ctx.db.query('catRetailMappings').unique())!._id);
+    await ctx.db.patch(target.id, { holds: ['MANUAL', 'COST_MISSING'], currentCostRevisionId: undefined,
+      tradePriceRevisionId: undefined, retailPriceRevisionId: undefined });
+  });
+  const page = api.houseRollout.originalReviews, approve = api.houseRollout.approveOriginalContent;
+  await expect(buyer.query(page, { offset: 0 })).rejects.toThrow();
+  const current = async () => (await owner.query(page, { offset: 0 })).rows[0];
+  const first = await current();
+  expect(first).toMatchObject({ productId, category: 'furniture' });
+  const decision = { productId, hash: first.hash, alt: [entry.name] };
+  await expect(buyer.mutation(approve, decision)).rejects.toThrow();
+  await t.run(ctx => ctx.db.patch(mediaId, { contentHash: 'updated' }));
+  await expect(owner.mutation(approve, decision)).rejects.toThrow();
+  const hash = (await current()).hash;
+  await expect(owner.mutation(approve, { ...decision, hash, alt: [''] })).rejects.toThrow();
+  expect(await t.run(ctx => ctx.db.query('catRetailMappings').first())).toBeNull();
+  await owner.mutation(approve, { ...decision, hash });
+  expect(await current()).toBeUndefined();
+  expect(await t.run(ctx => ctx.db.get(mediaId))).toMatchObject({ status: 'verified', altText: entry.name });
+  expect(await t.run(ctx => ctx.db.get(target.id))).toMatchObject({ holds: ['MANUAL', 'COST_MISSING'] });
+  expect(await t.run(ctx => ctx.db.query('catRetailMappings').unique())).toMatchObject({ status: 'active' });
+  expect(await t.run(ctx => ctx.db.query('catProductMeta').unique())).toMatchObject({ stage: 'imported_draft', commissionCategory: 'furniture' });
+});
 it('keeps all 74 original legacy options visible, including two stock holds, and excludes the 21 monitored options', async () => {
   const entries = original.filter(e => e.group.startsWith('ashcroft_'));
   const { t, buyer, targets } = await fixture(entries);
