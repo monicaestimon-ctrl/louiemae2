@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { SafeImage } from '../components/SafeImage';
-import type { HolmProduct } from './catalog';
+import { stockLabel, type HolmProduct } from './catalog';
 import { sameProjectSelection, type SavedProductIdentity } from './projectIdentity';
 import type { SaveBoard } from './SaveBoardMenu';
 import { formatPrice } from '../lib/formatPrice';
@@ -79,7 +79,7 @@ export function CatalogProductCard({
             style={{ aspectRatio: p.ar }}
           />
         </button>
-        {p.oos && <span className="oos">{p.stockStatus === 'unconfirmed' ? 'Check availability' : 'Restock on request'}</span>}
+        {p.oos && <span className="oos">{stockLabel(p.stockStatus)}</span>}
         <div className="pin-ov">
           <div className="r1" onClick={(event) => event.stopPropagation()}>
             <button
@@ -154,10 +154,10 @@ export function CatalogProductCard({
             {p.line}
           </span>
         </b>
-        <span className="p">
+        {!p.oos && <span className="p">
           {!tradePriced && Number.isFinite(price) && 'Retail '}{Number.isFinite(price) ? formatPrice(price) : 'Trade pricing available with approval.'}
           {tradePriced && <em className="pin-trade">Trade price</em>}
-        </span>
+        </span>}
       </div>
     </div>
   );

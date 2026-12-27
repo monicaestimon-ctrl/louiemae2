@@ -2,13 +2,23 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { holmLegacyId } from '../lib/holmProductIdentity';
 import { liveProducts, type HolmProduct } from './catalog';
-import { projectLines } from './projectLines';
+import { checkoutGroups, projectLines } from './projectLines';
 import { projectResolutionMessage, useProjectCatalog } from './useProjectCatalog';
 const responses = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock('convex/react', () => ({ useQueries: () => responses.value }));
 const source = 'saved-source'; const pid = holmLegacyId(source);
 const item = { id: source, name: 'Saved Chair', description: '', category: 'Chairs', images: [], facts: '', inStock: true, variants: [{ id: 'oak', name: 'Oak', minimum: 2, increment: 2, retail: 10000, trade: 9000 }] };
 beforeEach(() => { responses.value = {}; });
+it.each(['below_minimum', 'unconfirmed'] as const)('preserves a %s project option and blocks checkout', stockStatus => {
+  const identity = { pid, lid: source, vid: 'oak', qty: 2 };
+  const held = { ...item, inStock: false, checkoutMode: 'v2', variants: [{ ...item.variants[0], stockStatus, retail: null, trade: null }] };
+  responses.value = { 'source:0': [{ productId: source, item: held }] };
+  const view = renderHook(() => useProjectCatalog([identity], new Map()));
+  const { products } = view.result.current;
+  expect(products.get(pid)).toMatchObject({ vid: 'oak', oos: true, stockStatus, trade: null });
+  expect(projectLines([identity], products).lines).toEqual([]);
+  expect(checkoutGroups([identity], products)).toEqual({ checkout: [], review: [identity] });
+});
 it.each([undefined, ''])('isolates legacy verification from a verified source sharing its numeric id (%s)', lid => {
   const [product] = liveProducts([item]);
   const verified = { pid, lid: source, vid: 'oak', qty: 2 };

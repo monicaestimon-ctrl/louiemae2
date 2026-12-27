@@ -20,6 +20,7 @@ import { products as PRODUCTS, productsById as BY_ID, catalogGeneration, useCata
 export { setProducts } from './catalogStore';
 import { usePrivateIndexing } from '../components/usePrivateIndexing';
 import React, { useState, useEffect, useLayoutEffect, useRef, useId, useMemo, startTransition } from 'react';
+import { stockLabel } from './catalog';
 import { displayProduct } from './catalogLookup';
 import { editorOrderQuantity } from './editorSelections';
 import { useProjectCatalog, projectResolutionMessage } from './useProjectCatalog';
@@ -247,7 +248,7 @@ function RoomHero({ctx}){
         <button className="rh-x" aria-label="Close" onClick=${()=>setPick(null)}>${I('x',{width:14})}</button>
         <span className="mono">${P.sku} · ${MAT[P.mat]}</span>
         <h3>${P.name}</h3><p>${P.line}</p>
-        <div className="rh-price"><b>${ctx.mode==='trade'?fmt(tp(P),true):fmt(P.price,true)}</b>${ctx.mode==='trade'&&html`<s>${fmt(P.price,true)}</s>`}${P.oos&&html`<em>Restock on request</em>`}</div>
+        <div className="rh-price"><b>${P.oos?stockLabel(P.stockStatus):ctx.mode==='trade'?fmt(tp(P),true):fmt(P.price,true)}</b>${!P.oos&&ctx.mode==='trade'&&html`<s>${fmt(P.price,true)}</s>`}</div>
         <div className="rh-card-act"><button className="rh-btn solid sm" onClick=${()=>ctx.addToTray(P.id,1,pick.img)}>${I('plus',{width:15})} Add to tray</button><button className="rh-btn sm" onClick=${()=>ctx.openPin(P.id)}>Details</button><button className="rh-btn sm icon" aria-label="Place in Studio" onClick=${()=>ctx.toStudio([P.id])}>${I('brush',{width:15})}</button></div>
       </div>`}
     </div>
@@ -375,7 +376,7 @@ function FilmStudy({ctx,fk,setFk}){
       ${P0&&html`<div className="rh-card" style=${{left:`clamp(160px, ${pick.x}%, calc(100% - 160px))`,top:`max(260px, ${pick.y}%)`}} onClick=${e=>e.stopPropagation()} role="dialog" aria-label=${P0.name}>
         <button className="rh-x" aria-label="Close" onClick=${()=>setPick(null)}>${I('x',{width:14})}</button>
         <h3>${P0.name}</h3><p>${P0.line}</p>
-        <div className="rh-price"><b>${ctx.mode==='trade'?fmt(tp(P0),true):Number.isFinite(P0.price)?fmt(P0.price,true):'Trade pricing available with approval.'}</b>${ctx.mode==='trade'&&Number.isFinite(P0.price)&&P0.price>tp(P0)&&html`<s>${fmt(P0.price,true)}</s>`}</div>
+        <div className="rh-price"><b>${P0.oos?stockLabel(P0.stockStatus):ctx.mode==='trade'?fmt(tp(P0),true):Number.isFinite(P0.price)?fmt(P0.price,true):'Trade pricing available with approval.'}</b>${ctx.mode==='trade'&&Number.isFinite(P0.price)&&P0.price>tp(P0)&&html`<s>${fmt(P0.price,true)}</s>`}</div>
         <div className="rh-card-act"><button className="rh-btn solid sm" onClick=${()=>ctx.addToTray(P0.id,1,null)}>${I('plus',{width:15})} Add to tray</button><button className="rh-btn sm" onClick=${()=>ctx.openPin(P0.id)}>Details</button></div>
       </div>`}
     </div>
@@ -476,7 +477,7 @@ function RoomPanel({s,ctx,setRef,i}){
         ${ids.map(id=>{const p=byId(id);return html`<div key=${id} className=${'rp-item'+(act===id?' on':'')} onMouseEnter=${()=>setAct(id)} onMouseLeave=${()=>setAct(null)}>
           <button className="rp-thumb" onClick=${()=>ctx.openPin(id)} aria-label=${'View '+p.name}><img src=${cut(id)} alt="" loading="lazy"/></button>
           <button className="rp-name" onClick=${()=>ctx.openPin(id)}><b>${p.name}</b><span>${p.line}</span></button>
-          <span className="rp-price num">${ctx.mode==='trade'?fmt(tp(p)):fmt(p.price)}</span>
+          <span className="rp-price num">${p.oos?stockLabel(p.stockStatus):ctx.mode==='trade'?fmt(tp(p)):fmt(p.price)}</span>
           <button className="rp-add" aria-label=${'Add '+p.name+' to tray'} onClick=${e=>ctx.addToTray(id,1,e.currentTarget.closest('.rp-item').querySelector('img'))}>${I('plus',{width:16})}</button>
         </div>`})}
         <div className="rp-foot">
@@ -606,11 +607,11 @@ function Collection({ctx}){
         ${list.map((p,i)=>html`<article key=${p.id} className="lx-piece" data-r style=${{'--i':i%4+1}}>
           <button className=${"lx-stage"+([8,12].includes(p.id)?" hang":"")} onClick=${()=>ctx.openPin(p.id)} aria-label=${'View '+p.name+' '+p.line}>
             <span className="lx-cut"><img src=${cut(p.id)} alt="" loading="lazy" style=${{aspectRatio:cutWH(p.id).join('/')}}/></span><i className="lx-floor"></i>
-            ${p.oos&&html`<span className="lx-tag">${p.stockStatus==='unconfirmed'?'Check availability':'Restock on request'}</span>`}
+            ${p.oos&&html`<span className="lx-tag">${stockLabel(p.stockStatus)}</span>`}
           </button>
           <div className="lx-chip glass light">
             <div className="lx-chip-t"><b>${p.name}</b><span>${p.line}</span></div>
-            <span className="lx-chip-p num">${ctx.mode==='trade'?fmt(tp(p)):fmt(p.price)}</span>
+            ${!p.oos&&html`<span className="lx-chip-p num">${ctx.mode==='trade'?fmt(tp(p)):fmt(p.price)}</span>`}
             <button className=${'lx-ic'+(saved(p.id)?' on':'')} aria-label=${saved(p.id)?'Saved':'Save to board'} onClick=${()=>ctx.boards[0]&&ctx.saveTo(p.id,ctx.boards[0].id)}>${I('heart',{width:15})}</button>
             <button className="lx-ic solid" aria-label=${'Add '+p.name+' to tray'} onClick=${e=>ctx.addToTray(p.id,1,e.currentTarget.closest('.lx-piece').querySelector('img'))}>${I('plus',{width:16})}</button>
           </div>
@@ -951,7 +952,7 @@ function PinDetail({ctx}){
         <span className="mono ix-dim">${p.sku} · ${TYPE[p.type].replace(/s$/,'')} · ${MAT[p.mat]}</span>
         <h1>${p.name}</h1><p className="pp-line">${p.line}</p>
         <div className="pp-price">
-          <b className="num">${p.oos?'Availability pending':Number.isFinite(unit)?(hasTrade?'Trade ':'Retail ')+fmt(unit,true):'Trade pricing available with approval.'}</b>
+          <b className="num">${p.oos?stockLabel(p.stockStatus):Number.isFinite(unit)?(hasTrade?'Trade ':'Retail ')+fmt(unit,true):'Trade pricing available with approval.'}</b>
           ${hasTrade&&Number.isFinite(p.price)&&unit<p.price&&html`<span className="mono">Retail ${fmt(p.price,true)}</span><span className="save-pill">Save ${fmt(p.price-unit)}</span>`}
           ${ctx.mode==='retail'&&!p.oos&&(!ctx.me.verified||p.trade>0)&&html`<button className="lnk" onClick=${()=>ctx.me.tradeStatus==='revoked'?ctx.go('account'):ctx.me.verified?ctx.setMode('trade'):applyFromPiece()}>${ctx.me.tradeStatus==='revoked'?'Contact Monica about your account':ctx.me.tradeStatus==='pending'?'Approval pending':ctx.me.verified?'Switch to trade pricing':ctx.me.tradeStatus==='needs_info'||ctx.me.tradeStatus==='rejected'?'Review your application':'Apply to see your trade price'}</button>`}
         </div>
@@ -999,12 +1000,12 @@ function PinDetail({ctx}){
           </div>
         </div>
 
-        ${p.lid&&p.vid&&html`<${ProductRetailReferral} productId=${p.lid} variantId=${p.vid} viewerKey=${ctx.me.signedIn?ctx.me.email:'anonymous'} onAccount=${()=>{ctx.openPin(null);ctx.go(ctx.me.signedIn?'hub':'welcome')}}/>`}
+        ${!p.oos&&p.lid&&p.vid&&html`<${ProductRetailReferral} productId=${p.lid} variantId=${p.vid} viewerKey=${ctx.me.signedIn?ctx.me.email:'anonymous'} onAccount=${()=>{ctx.openPin(null);ctx.go(ctx.me.signedIn?'hub':'welcome')}}/>`}
 
-        <div className="pp-block pp-zip">
+        ${!p.oos&&html`<div className="pp-block pp-zip">
           <span className="pp-lbl">Delivering to</span>
           ${ctx.me.verified&&ctx.mode==='trade'?html`<${DeliveryBoundary} key=${p.id}><${ProductDeliveryEstimate} productId=${p.lid} variantId=${p.vid} selectedPacks=${qty} channel="trade" disabledMessage="Add this item to your project to request confirmed delivery pricing. Delivery depends on the items, destination and service."/></>`:html`<p className="help">Use an approved trade account for project delivery estimates. ${p.price>0&&html`<a className="lnk" href=${"/products/"+encodeURIComponent(p.lid)+"?variant="+encodeURIComponent(p.vid)}>Shop retail on Louie Mae</a>`}</p>`}
-        </div>
+        </div>`}
 
         ${onBoards.length>0&&html`<div className="pp-block"><span className="pp-lbl">Saved on ${onBoards.length} board${onBoards.length>1?'s':''}</span>${onBoards.slice(0,3).map(b=>html`<div key=${b.t} className="pp-board"><span>${b.t}</span><small>${b.by}</small></div>`)}</div>`}
 
@@ -1255,7 +1256,7 @@ function Tray({ctx,open=true}){
     const isTrade=ctx.mode==='trade'&&i.p.trade>0;
     const amount=isTrade?i.p.trade:i.p.price;
     const available=Number.isFinite(amount);
-    return [i.zone,i.p.name+' '+i.p.line,i.p.sku,MAT[i.p.mat],(i.p.dimsCm?.w??i.p.widthCm??100),i.qty,isTrade?'Trade':'Retail',available?amount.toFixed(2):'',available?(amount*i.qty).toFixed(2):'',!available?'Price on request':i.p.oos?'Restock check':'Ready to quote'].map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',');
+    return [i.zone,i.p.name+' '+i.p.line,i.p.sku,MAT[i.p.mat],(i.p.dimsCm?.w??i.p.widthCm??100),i.qty,isTrade?'Trade':'Retail',available?amount.toFixed(2):'',available?(amount*i.qty).toFixed(2):'',i.p.oos?stockLabel(i.p.stockStatus):!available?'Price on request':'Ready to quote'].map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',');
   })].join('\n');
   const STEPS=['Tray','Delivery','Review','Requested'];
   const contactErrors=()=>({...(!del.name.trim()?{name:'Add a contact name for delivery.'}:{}),...(!/^\S+@\S+\.\S+$/.test(del.email)?{email:'Add a valid email for the quote.'}:{}),...Object.fromEntries(['line1','city','postal'].filter(k=>!del[k].trim()).map(k=>[k,'Complete this delivery address field.']))});
@@ -1288,7 +1289,7 @@ function Tray({ctx,open=true}){
           <div className="seg"><button className=${tab==='tray'?'on':''} onClick=${()=>setTab('tray')}>In tray · ${items.reduce((s,i)=>s+i.qty,0)}</button><button className=${tab==='later'?'on':''} onClick=${()=>setTab('later')}>Saved for later · ${later.length+missingLater.length}</button></div>
           ${tab==='tray'&&html`<div className="seg"><button className=${view==='staged'?'on':''} onClick=${()=>setView('staged')}>Staged</button><button className=${view==='schedule'?'on':''} onClick=${()=>setView('schedule')}>Schedule</button></div>`}
         </div>
-        ${tab==='later'&&(later.length? later.map(x=>html`<div key=${projectItemKey(x)} className="tv-line"><span className="tv-th" style=${{backgroundImage:`url(${(x.p.cutout||x.p.img)})`}}></span><div><b>${x.p.name}</b> <span className="mute">${x.p.line}</span><div className="meta">${x.qty} × · ${fmt(pr(x.p,ctx.mode))} each</div></div><button className="btn btn-line btn-sm" onClick=${()=>restore(x)}>Move to ${proj.name}</button></div>`):!missingLater.length&&html`<div className="empty"><h3>Nothing saved for later</h3><p>Use "Save for later" on any line to park it here without losing it.</p></div>`)}
+        ${tab==='later'&&(later.length? later.map(x=>html`<div key=${projectItemKey(x)} className="tv-line"><span className="tv-th" style=${{backgroundImage:`url(${(x.p.cutout||x.p.img)})`}}></span><div><b>${x.p.name}</b> <span className="mute">${x.p.line}</span><div className="meta">${x.qty} × · ${x.p.oos?stockLabel(x.p.stockStatus):fmt(pr(x.p,ctx.mode))+' each'}</div></div><button className="btn btn-line btn-sm" onClick=${()=>restore(x)}>Move to ${proj.name}</button></div>`):!missingLater.length&&html`<div className="empty"><h3>Nothing saved for later</h3><p>Use "Save for later" on any line to park it here without losing it.</p></div>`)}
         ${tab==='later'&&missingLater.map(i=>html`<div key=${i.pid+':'+(i.vid||'')} role="status"><p>${projectResolutionMessage(i,ctx.projectCatalog.states)}</p><button className="btn btn-line" onClick=${()=>setTrayState(t=>({...t,later:(t.later||[]).filter(x=>x!==i)}))}>Remove saved item</button></div>`)}
         ${tab==='tray'&&missing.map(i=>html`<div key=${projectItemKey(i)} role="alert"><p>${projectResolutionMessage(i,ctx.projectCatalog.states)}</p><button className="btn btn-line" onClick=${()=>line(i,()=>null)}>Remove saved item</button></div>`)}
         ${tab==='tray'&&!proj.items.length&&html`<div className="empty"><h3>This project is empty</h3><p>Add pieces from the floor, a product page, or a whole Studio collage at once.</p><button className="btn btn-ink" onClick=${()=>{ctx.setTray(false);ctx.go('discover')}}>Browse pieces</button></div>`}
@@ -1304,16 +1305,16 @@ function Tray({ctx,open=true}){
             ${zi.map(i=>html`<div key=${projectItemKey(i)} id=${'ln-'+i.pid+z.replace(/\W/g,'')} className="tv-line" draggable="true" onDragStart=${()=>setDrag(i)} onDragEnd=${()=>setDrag(null)}>
               <button className="tv-th" style=${{backgroundImage:`url(${(i.p.cutout||i.p.img)})`}} aria-label=${'Open '+i.p.name} onClick=${()=>ctx.openPin(i.pid,{pid:i.pid,lid:i.p.lid,vid:i.p.vid})}></button>
               <div style=${{minWidth:0}}><b>${i.p.name}</b> <span className="mute">${i.p.line}</span>
-                <div className="meta"><span className="row" style=${{gap:5}}><span className="dot" style=${{background:i.p.tone}}></span>${MAT[i.p.mat]}</span><span className="mono">${i.p.sku}</span>${i.p.oos?html`<span className="tv-status warn">Restock check</span>`:html`<span className="tv-status">Ready to quote</span>`}</div>
+                <div className="meta"><span className="row" style=${{gap:5}}><span className="dot" style=${{background:i.p.tone}}></span>${MAT[i.p.mat]}</span><span className="mono">${i.p.sku}</span>${i.p.oos?html`<span className="tv-status warn">${stockLabel(i.p.stockStatus)}</span>`:html`<span className="tv-status">Ready to quote</span>`}</div>
                 <div className="meta"><button className="lnk" onClick=${()=>saveLater(i)}>Save for later</button><button className="lnk" onClick=${()=>remove(i)}>Remove</button><span className="mute hide-sm">Drag to another area</span></div></div>
               <div className="qty sm"><button aria-label="Fewer" onClick=${()=>line(i,x=>({...x,qty:Math.max(i.p.minimum,x.qty-i.p.increment)}))}>−</button><span>${i.qty}</span><button aria-label="More" onClick=${()=>line(i,x=>({...x,qty:x.qty+i.p.increment}))}>+</button></div>
-              <div className="tot">${ctx.mode==='trade'?html`${fmt(tp(i.p)*i.qty)}${Number.isFinite(i.p.price)&&i.p.price>tp(i.p)&&html`<s>${fmt(i.p.price*i.qty)}</s>`}`:Number.isFinite(i.p.price)?fmt(i.p.price*i.qty):'Trade pricing available with approval.'}</div>
+              <div className="tot">${i.p.oos?'—':ctx.mode==='trade'?html`${fmt(tp(i.p)*i.qty)}${Number.isFinite(i.p.price)&&i.p.price>tp(i.p)&&html`<s>${fmt(i.p.price*i.qty)}</s>`}`:Number.isFinite(i.p.price)?fmt(i.p.price*i.qty):'Trade pricing available with approval.'}</div>
             </div>`)}
             ${sg&&html`<button className="tv-suggest" onClick=${()=>ctx.addToProject(sg.id,1,proj.id,z,null,true)}><img src=${cut(sg.id)} alt=""/><span><b>Complete the ${z.toLowerCase()}</b><small>Add ${sg.name} ${sg.line.toLowerCase()} · ${fmt(pr(sg,ctx.mode))}</small></span>${I('plus',{width:18})}</button>`}
           </div>`})}
           <button className="btn btn-line btn-sm" style=${{marginTop:16}} onClick=${()=>{const n='Area '+(proj.zones.length+1);upd(p=>({...p,zones:[...p.zones,n]}));ctx.toast(n+' added. Drag pieces into it.')}}>${I('plus',{width:15})} Add an area</button>`}
         ${tab==='tray'&&items.length>0&&view==='schedule'&&html`<div className="tv-sched" role="region" aria-label="Project schedule" tabIndex="0"><table className="t"><thead><tr><th>Item</th><th>Area</th><th>Material</th><th className="r">≈ W</th><th className="r">Qty</th><th className="r">Unit</th><th className="r">Line</th><th>Status</th></tr></thead><tbody>
-            ${items.map(i=>html`<tr key=${projectItemKey(i)}><td><span className="row" style=${{gap:10}}><span className="tv-th sm" style=${{backgroundImage:`url(${(i.p.cutout||i.p.img)})`}}></span><span><b style=${{fontWeight:500}}>${i.p.name}</b><br/><span className="mono mute">${i.p.sku}</span></span></span></td><td>${i.zone}</td><td><span className="row" style=${{gap:6}}><span className="dot" style=${{background:i.p.tone}}></span>${MAT[i.p.mat]}</span></td><td className="r num">${(i.p.dimsCm?.w??i.p.widthCm??100)} cm</td><td className="r num">${i.qty}</td><td className="r num">${fmt(pr(i.p,ctx.mode))}</td><td className="r num">${fmt(pr(i.p,ctx.mode)*i.qty)}</td><td><span className=${'tv-status'+(i.p.oos?' warn':'')}>${i.p.oos?'Restock check':'Ready to quote'}</span></td></tr>`)}
+            ${items.map(i=>html`<tr key=${projectItemKey(i)}><td><span className="row" style=${{gap:10}}><span className="tv-th sm" style=${{backgroundImage:`url(${(i.p.cutout||i.p.img)})`}}></span><span><b style=${{fontWeight:500}}>${i.p.name}</b><br/><span className="mono mute">${i.p.sku}</span></span></span></td><td>${i.zone}</td><td><span className="row" style=${{gap:6}}><span className="dot" style=${{background:i.p.tone}}></span>${MAT[i.p.mat]}</span></td><td className="r num">${(i.p.dimsCm?.w??i.p.widthCm??100)} cm</td><td className="r num">${i.qty}</td><td className="r num">${i.p.oos?'—':fmt(pr(i.p,ctx.mode))}</td><td className="r num">${i.p.oos?'—':fmt(pr(i.p,ctx.mode)*i.qty)}</td><td><span className=${'tv-status'+(i.p.oos?' warn':'')}>${i.p.oos?stockLabel(i.p.stockStatus):'Ready to quote'}</span></td></tr>`)}
           </tbody></table><div className="row" style=${{marginTop:12,flexWrap:'wrap'}}><button className="btn btn-line btn-sm" onClick=${()=>copyText(csv(),ctx.toast)}>${I('copy',{width:15})} Copy schedule as CSV</button><span className="help" style=${{margin:0}}>Paste into a spreadsheet or your procurement tool. Widths are planning estimates.</span></div></div>`}
       `}
       ${step===1&&html`<div className="tv-form">
@@ -1515,7 +1516,7 @@ function BoardDetail({ctx}){
       ${b.sections.map(s=>html`<button key=${s} className="btn btn-line btn-sm" disabled=${!picked.length} onClick=${()=>{ctx.updateBoard(b.id,x=>({...x,pins:x.pins.map(p=>picked.includes(projectItemKey(p))?{...p,sec:s}:p)}));ctx.toast(`Moved ${picked.length} to ${s}`);setPicked([])}}>Move to ${s}</button>`)}
       <button className="btn btn-line btn-sm" style=${{color:'var(--bad)'}} disabled=${!picked.length} onClick=${()=>{ctx.updateBoard(b.id,x=>({...x,pins:x.pins.filter(p=>!picked.includes(projectItemKey(p)))}));setPicked([])}}>Remove</button></div>`}
     ${tab==='shop'?html`<div className="g2" style=${{marginTop:22}}>
-      <div>${b.pins.map(x=>{const p=productFor(x);return html`<div key=${projectItemKey(x)} className="line" style=${{gridTemplateColumns:'88px minmax(0,1fr) auto'}}><button className="th" style=${{backgroundImage:`url(${p.img})`}} onClick=${()=>ctx.openPin(p.id,{pid:x.pid,lid:x.lid,vid:x.vid})} aria-label=${'View '+p.name}></button><div><b>${p.name} <span className="mute" style=${{fontWeight:400}}>${p.line}</span></b><div className="meta">${x.sec||'No section'} · <span className="mono">${p.sku}</span></div></div><div className="row"><span className="mono">${fmt(pr(p,ctx.mode)*p.minimum)}${p.minimum>1?` / ${p.minimum} units`:""}</span><button className="ib" disabled=${!p.lid} aria-label=${'Add '+p.name+' to tray'} onClick=${e=>ctx.addToTray(p.id,p.minimum,e.currentTarget.closest('.line').querySelector('.th'),false,p)}>${I('plus')}</button></div></div>`})}</div>
+      <div>${b.pins.map(x=>{const p=productFor(x);return html`<div key=${projectItemKey(x)} className="line" style=${{gridTemplateColumns:'88px minmax(0,1fr) auto'}}><button className="th" style=${{backgroundImage:`url(${p.img})`}} onClick=${()=>ctx.openPin(p.id,{pid:x.pid,lid:x.lid,vid:x.vid})} aria-label=${'View '+p.name}></button><div><b>${p.name} <span className="mute" style=${{fontWeight:400}}>${p.line}</span></b><div className="meta">${x.sec||'No section'} · <span className="mono">${p.sku}</span></div></div><div className="row"><span className="mono">${p.oos?stockLabel(p.stockStatus):fmt(pr(p,ctx.mode)*p.minimum)}${!p.oos&&p.minimum>1?` / ${p.minimum} units`:""}</span><button className="ib" disabled=${!p.lid} aria-label=${'Add '+p.name+' to tray'} onClick=${e=>ctx.addToTray(p.id,p.minimum,e.currentTarget.closest('.line').querySelector('.th'),false,p)}>${I('plus')}</button></div></div>`})}</div>
       <div className="panel" style=${{alignSelf:'start',display:'grid',gap:12}}><h3>Shop the board</h3><div className="sumrow"><span>${b.pins.length} pieces</span><span>${unavailable?'Review saved items':fmt(b.pins.reduce((s,x)=>{const p=productFor(x);return s+pr(p,ctx.mode)*p.minimum},0))}</span></div><button className="btn btn-ink" disabled=${unavailable} onClick=${()=>{if(unavailable)return;b.pins.forEach(x=>{const p=productFor(x);ctx.addToTray(x.pid,p.minimum,null,true,p)});ctx.toast(`${b.pins.length} pieces added to ${ctx.activeProject.name}`,{label:'Open tray',fn:()=>ctx.setTray(true)})}}>Add all to tray</button><p className="help">Shared in shoppable mode, this tab is what your client sees, with your partner link attached.</p></div>
     </div>`:html`<div className=${org?'wall organize':'wall'}>${pins.map(({p,key})=>org?html`<button key=${key} className="pin" onClick=${()=>setPicked(picked.includes(key)?picked.filter(x=>x!==key):[...picked,key])} aria-pressed=${picked.includes(key)}><div className="pin-img" style=${{outline:picked.includes(key)?'3px solid var(--cognac)':'none',outlineOffset:2}}><img src=${p.img} alt=${p.name} style=${{aspectRatio:p.ar,opacity:picked.includes(key)?.75:1}}/>${picked.includes(key)&&html`<span className="oos" style=${{left:'auto',right:10,top:10,bottom:'auto',background:'var(--cognac)',color:'#fff'}}>Selected</span>`}</div><div className="pin-meta"><b>${p.name}</b></div></button>`:html`<${PinCard} key=${key} p=${p} ctx=${ctx}/>`)}</div>`}
     ${share&&html`<${ShareSheet} ctx=${ctx} title=${b.title} doc=${pinsDoc(b.title,b.pins)} selections=${b.pins} ids=${b.pins.map(x=>x.pid)} boardKey=${'pins-'+b.id} onClose=${()=>setShare(false)}/>`}
