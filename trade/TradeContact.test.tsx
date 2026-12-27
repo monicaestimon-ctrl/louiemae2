@@ -73,7 +73,7 @@ it('mounts with zero required props, displays Monica as default trade contact, a
   expect(status.textContent).not.toMatch(/within \d+ (hours|business days)|has arrived/i);
 });
 
-it('renders configurable representative names and curated alternatives in account history', () => {
+it('keeps curated alternatives and references in account history without identifying the representative', () => {
   state.data['holmSupport:myContact'] = {
     repKey: 'claire',
     name: 'Claire',
@@ -113,7 +113,8 @@ it('renders configurable representative names and curated alternatives in accoun
   ];
 
   render(<TradeContact context="account" signedIn={true} email="designer@studio.test" showHistory />);
-  expect(screen.getByText('Your trade contact · Claire')).toBeTruthy();
+  expect(screen.getByText('Account support')).toBeTruthy();
+  expect(screen.queryByText(/Claire|your trade contact/i)).toBeNull();
   expect(screen.getByText('HS-1002')).toBeTruthy();
   expect(screen.getByText('Walnut Bistro Chair')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open in House of Louie Mae' })).toHaveAttribute(

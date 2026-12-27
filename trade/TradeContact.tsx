@@ -88,7 +88,7 @@ function errorMessage(err: unknown): string {
 }
 
 const CONTEXT_SUBTITLE: Record<NonNullable<TradeContactProps['context']>, string> = {
-  account: 'Account assistance, application questions, project follow-up and order support.',
+  account: 'Get help with your account, trade application, projects or orders.',
   sourcing: 'Sourcing questions, curated alternatives, pack counts and lead times.',
   project: 'Project follow-up, deadlines, delivery questions and curated alternatives.',
   product: 'Specification questions, commercial suitability, fire ratings and project planning.',
@@ -125,8 +125,10 @@ export function TradeContact({
   const resolvedBusinessName =
     businessName ?? (meFromServer && meFromServer.signedIn ? meFromServer.businessName || '' : '');
 
-  const contactQuery = useQuery(holmSupportApi.myContact, {});
-  const contact = useMemo(() => readContact(contactQuery), [contactQuery]);
+  const accountSupport = context === 'account';
+  const contactQuery = useQuery(holmSupportApi.myContact, accountSupport ? 'skip' : {});
+  const contact = useMemo(() => accountSupport ? null : readContact(contactQuery), [accountSupport, contactQuery]);
+  const heading = contact?.label ?? 'Account support';
   const historyQuery = useQuery(
     holmSupportApi.mine,
     showHistory && resolvedSignedIn ? {} : 'skip'
@@ -207,7 +209,7 @@ export function TradeContact({
   return (
     <section
       className="panel"
-      aria-label={contact.label}
+      aria-label={heading}
       style={{
         display: 'grid',
         gap: compact ? 10 : 12,
@@ -219,13 +221,13 @@ export function TradeContact({
         style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}
       >
         <div style={{ display: 'grid', gap: 3 }}>
-          <strong style={{ fontSize: compact ? 15 : 17, fontWeight: 500 }}>{contact.label}</strong>
+          <strong style={{ fontSize: compact ? 15 : 17, fontWeight: 500 }}>{heading}</strong>
           <span className="help" style={{ margin: 0 }}>
             {subtitle}
           </span>
-          <span className="mono mute" style={{ fontSize: 12 }}>
+          {contact && <span className="mono mute" style={{ fontSize: 12 }}>
             {contact.email}
-          </span>
+          </span>}
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button
@@ -237,7 +239,7 @@ export function TradeContact({
               setError('');
             }}
           >
-            {open ? 'Hide form' : `Contact ${contact.name}`}
+            {open ? 'Hide form' : contact ? `Contact ${contact.name}` : 'Contact support'}
           </button>
         </div>
       </div>
@@ -250,8 +252,9 @@ export function TradeContact({
                 Request saved · Reference <span className="mono">{saved.reference}</span>
               </p>
               <p className="help" style={{ margin: 0 }}>
-                Assigned to {saved.ownerName} ({saved.ownerEmail}). Notification and acknowledgment
-                emails have been queued; replies go directly to {saved.ownerName}.
+                {contact
+                  ? `Assigned to ${saved.ownerName} (${saved.ownerEmail}). Notification and acknowledgment emails have been queued. Replies go directly to ${saved.ownerName}.`
+                  : 'Your confirmation email has been queued. Reply to it to add details.'}
               </p>
               <div className="row" style={{ gap: 8 }}>
                 <button type="button" className="btn btn-line btn-sm" onClick={resetForm}>
@@ -264,7 +267,7 @@ export function TradeContact({
               <div className="g2f">
                 <div>
                   <label className="lbl" htmlFor={`${formId}-kind`}>
-                    How can {contact.name} help?
+                    How can {contact?.name ?? 'we'} help?
                   </label>
                   <select
                     id={`${formId}-kind`}
@@ -299,7 +302,7 @@ export function TradeContact({
                       setSubject(e.target.value);
                       setError('');
                     }}
-                    placeholder="Project timeline, finish check or commercial code"
+                    placeholder={accountSupport ? 'What do you need help with?' : 'Project timeline, finish check or commercial code'}
                   />
                 </div>
               </div>
@@ -413,12 +416,12 @@ export function TradeContact({
                     setMessage(e.target.value);
                     setError('');
                   }}
-                  placeholder="Share quantities, destination city, venue requirements or questions"
+                  placeholder={accountSupport ? 'Tell us what happened and how we can help.' : 'Share quantities, destination city, venue requirements or questions'}
                 />
               </div>
 
               <p className="help" style={{ margin: 0 }}>
-                Your request is saved with a reference before we notify {contact.name}. Do not
+                Your request is saved with a reference before we notify {contact?.name ?? 'the support team'}. Do not
                 include tax identifiers, resale certificates or private uploads here.
               </p>
 
@@ -430,7 +433,7 @@ export function TradeContact({
 
               <div className="row" style={{ gap: 8 }}>
                 <button type="submit" className="btn btn-ink btn-sm" disabled={busy}>
-                  {busy ? 'Saving request…' : `Send to ${contact.name}`}
+                  {busy ? 'Saving request…' : contact ? `Send to ${contact.name}` : 'Send request'}
                 </button>
               </div>
             </form>
@@ -462,7 +465,8 @@ export function TradeContact({
                 <span className="tv-status">{SUPPORT_STATUS_LABELS[item.status]}</span>
               </div>
               <span className="help" style={{ margin: 0 }}>
-                {SUPPORT_KIND_LABELS[item.kind]} · Assigned to {item.ownerName} ({item.ownerEmail})
+                {SUPPORT_KIND_LABELS[item.kind]}
+                {contact && ` · Assigned to ${item.ownerName} (${item.ownerEmail})`}
                 {item.projectName ? ` · ${item.projectName}` : ''}
                 {item.orderReference ? ` · Order ${item.orderReference}` : ''}
                 {item.deadline ? ` · Deadline ${item.deadline}` : ''}
@@ -470,7 +474,7 @@ export function TradeContact({
               {item.curatedAlternatives.length > 0 && (
                 <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
                   <span className="mono mute" style={{ fontSize: 11 }}>
-                    Curated alternatives from {item.ownerName}
+                    {contact ? `Curated alternatives from ${item.ownerName}` : 'Curated alternatives'}
                   </span>
                   {item.curatedAlternatives.map((alt, idx) => {
                     const safeHref = sanitizeHouseProjectLink(alt.projectLink);
