@@ -227,6 +227,68 @@ function Queue() {
   );
 }
 
+function OriginalContentReview() {
+  const [offset, setOffset] = useState(0);
+  const page = useQuery(api.houseRollout.originalReviews, { offset });
+  const approve = useMutation(api.houseRollout.approveOriginalContent);
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const [edits, setEdits] = useState<Record<string, string[]>>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  if (!page) return <p role="status">Checking original product photos…</p>;
+  const selected = page.rows.filter(row => checked[row.hash]);
+  function move(next: number) {
+    setOffset(next); setChecked({}); setEdits({}); setMessage('');
+  }
+  async function save() {
+    setBusy(true);
+    let count = 0;
+    try {
+      for (const row of selected) {
+        setMessage('Saving ' + row.name + '…');
+        await approve({ productId: row.productId, hash: row.hash, alt: edits[row.hash] ?? row.photos.map(p => p.alt) });
+        count++;
+      }
+      setMessage('Saved ' + count + ' product reviews. Price and release decisions remain separate.');
+    } catch (error) {
+      setMessage('Stopped after ' + count + ' reviews. ' + (commerceErrorData(error)?.detail ?? customerMessage(error)));
+    } finally { setBusy(false); }
+  }
+  return <fieldset disabled={busy} className="space-y-4 border border-earth/20 p-4">
+    <legend>Original Ashcroft catalog</legend>
+    <p>Review the SKU, selling unit, category, photo rights and images for each product. Saving confirms the retail and House match. Prices and checkout stay unchanged.</p>
+    <p>Checking products {offset + 1}–{Math.min(offset + 8, page.total)} of {page.total}. Only pending matches appear here.</p>
+    {page.rows.map(row => <article key={row.hash} className="space-y-2 border-t pt-3">
+      <h4 className="font-medium">{row.name}</h4>
+      <p>{row.sku} · Pack {row.pack} · {row.color} · {row.category}</p>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {row.photos.map((photo, i) => <div key={photo.id}>
+          <a href={photo.url} target="_blank" rel="noreferrer">
+            <img className="w-full h-44 object-contain" src={photo.url} alt={photo.alt} />
+          </a>
+          <p className="text-xs">{photo.rights.basis} {photo.rights.evidenceRef}</p>
+          {photo.verified ? <p>Already verified</p> : <label>Image description
+            <input className="block w-full border p-2" value={edits[row.hash]?.[i] ?? photo.alt} onChange={e => {
+              const next = edits[row.hash]?.slice() ?? row.photos.map(p => p.alt);
+              next[i] = e.target.value;
+              setEdits({ ...edits, [row.hash]: next });
+              setChecked({ ...checked, [row.hash]: false });
+            }} />
+          </label>}
+        </div>)}
+      </div>
+      <label><input type="checkbox" checked={!!checked[row.hash]}
+        onChange={e => setChecked({ ...checked, [row.hash]: e.target.checked })} /> I confirm the details and photos for {row.name}</label>
+    </article>)}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={button} disabled={!offset} onClick={() => move(offset - 8)}>Previous</button>
+      <button type="button" className={button} disabled={!selected.length} onClick={save}>Approve selected ({selected.length})</button>
+      <button type="button" className={button} disabled={offset + 8 >= page.total} onClick={() => move(offset + 8)}>Next</button>
+    </div>
+    <p role="status">{message}</p>
+  </fieldset>;
+}
+
 function AshcroftPreparation() {
   const { results, status, loadMore } = usePaginatedQuery(api.catPublication.ashcroftPreparationQueue, {}, { initialNumItems: 25 });
   const prepare = useMutation(api.catPublication.prepareAshcroft);
@@ -256,12 +318,19 @@ function AshcroftPreparation() {
 export default function CatalogPublicationReview() {
   const [open, setOpen] = useState(false);
   const [prepare, setPrepare] = useState(false);
+  const [review, setReview] = useState(false);
   return (
     <section className="bg-white border border-earth/10 rounded-lg p-4 space-y-3">
       <button className={button} aria-expanded={open} onClick={() => setOpen(!open)}>
         Product review and publication
       </button>
-      {open ? <><Queue /><button className={button} aria-expanded={prepare} onClick={() => setPrepare(!prepare)}>Prepare Ashcroft for catalog review</button>{prepare && <AshcroftPreparation />}</> : null}
+      {open && <>
+        <button type="button" className={button} aria-expanded={review} onClick={() => setReview(!review)}>Review original Ashcroft photos and categories</button>
+        {review && <OriginalContentReview />}
+        <Queue />
+        <button className={button} aria-expanded={prepare} onClick={() => setPrepare(!prepare)}>Prepare Ashcroft for catalog review</button>
+        {prepare && <AshcroftPreparation />}
+      </>}
     </section>
   );
 }

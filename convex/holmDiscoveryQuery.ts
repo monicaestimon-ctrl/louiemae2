@@ -2,7 +2,7 @@ import { v } from 'convex/values';
 import { query, internalQuery, internalMutation } from './_generated/server';
 import type { QueryCtx } from './_generated/server';
 import { discoveryState, discoveryProjection, sameDiscovery, HOLM_DISCOVERY_VERSION } from './holmDiscoveryMaintenance';
-import { catalogItem } from './holmCatalogRead';
+import { ashcroftEntry, catalogItem } from './holmCatalogRead';
 import { viewer, isVerified } from './holmAccess';
 import { catalogPageOptions } from '../lib/catalogPagination';
 import { discoveryToneOrder, matchesDiscoveryFacets, normalizeDiscoveryRequest } from '../lib/holmDiscoveryFilters';
@@ -58,14 +58,18 @@ export const page = query({
     const priceOrdered = filter.sort !== 'relevance';
     const photoOrdered = !priceOrdered && filter.photoPalette.length > 0;
     const groups = photoOrdered ? discoveryToneOrder(holmKnownTones(), filter.photoPalette) : [''];
+    // Unavailable options have no public sort price. Read them last from metadata
+    // so their position cannot reveal an old offer or private comparison.
+    const groupCount = priceOrdered && !filter.inStock && filter.maximumMinor === null ? 2 : groups.length;
     const binding = await digest({ filter, pageSize: args.pageSize, viewer: me?.userId ?? 'anonymous', trade,
       version: HOLM_DISCOVERY_VERSION, metadataGeneration: state.metadata!.generation, offerGeneration: state.offers!.generation });
     let cursor;
-    try { cursor = decodeDiscoveryCursor(args.cursor, binding, groups.length); } catch { throw new CommerceError('INVALID_INPUT'); }
+    try { cursor = decodeDiscoveryCursor(args.cursor, binding, groupCount); } catch { throw new CommerceError('INVALID_INPUT'); }
+    const unavailableOnly = priceOrdered && cursor.group === 1;
     if (!filter.query.empty && !filter.query.terms.length) return { ...empty, ready: true };
     const options = catalogPageOptions({ cursor: cursor.cursor, numItems: args.pageSize }, 24, 1_000_000);
     const source = await (async () => {
-      if (priceOrdered) {
+      if (priceOrdered && !unavailableOnly) {
         const maximum = filter.maximumMinor;
         const priceQuery = filter.channel === 'trade'
           ? ctx.db.query('holmDiscoveryOffers').withIndex('by_trade', q => maximum === null ? q.gt('tradeMinor', 0) : q.gt('tradeMinor', 0).lte('tradeMinor', maximum))
@@ -86,6 +90,7 @@ export const page = query({
     const now = Date.now(); const items = []; let refreshAfterMs = 300_000;
     const resolved = new Map<string, Awaited<ReturnType<typeof catalogItem>>>();
     for (const row of source.page) {
+      if (unavailableOnly && ashcroftEntry(row.productId)?.group !== 'ashcroft_original') continue;
       const listing = await ctx.db.get(row.listingId);
       if (!listing || !listing.published || listing.channel !== 'house') continue;
       const metadata = 'variantId' in row ? await ctx.db.query('holmDiscoveryIndex').withIndex('by_listing', q => q.eq('listingId', row.listingId)).unique() : row;
@@ -94,10 +99,13 @@ export const page = query({
       if (!resolved.has(listing._id)) resolved.set(listing._id, await catalogItem(ctx, listing, trade, now));
       const item = resolved.get(listing._id);
       if (!item || (filter.inStock && !item.inStock)) continue;
+      const unavailable = !item.inStock && item.variants.every(v => v.stockStatus);
+      if (unavailableOnly && !unavailable) continue;
       const selected = representativeDiscoveryVariant(item.variants, filter.channel);
       if (!selected) {
         // Unpriced public pieces remain discoverable without being ranked by a private amount.
-        if (filter.channel === 'retail' && !priceOrdered && filter.maximumMinor === null && item.variants.length) {
+        const showUnpriced = unavailableOnly || (!priceOrdered && (unavailable || filter.channel === 'retail'));
+        if (showUnpriced && filter.maximumMinor === null && item.variants.length) {
           const identities = await ctx.db.query('holmCatalogIdentities').withIndex('by_legacy', q => q.eq('legacyId', holmLegacyId(item.id))).take(2);
           if (identities.length === 1 && identities[0].productId === item.id)
             items.push({ ...item, defaultVariantId: item.variants[0].id });
@@ -119,7 +127,7 @@ export const page = query({
       items.push({ ...item, defaultVariantId: selected.id });
     }
     const nextCursor = source.isDone
-      ? cursor.group + 1 < groups.length ? encodeDiscoveryCursor(binding, cursor.group + 1, null) : null
+      ? cursor.group + 1 < groupCount ? encodeDiscoveryCursor(binding, cursor.group + 1, null) : null
       : encodeDiscoveryCursor(binding, cursor.group, source.continueCursor);
     if (nextCursor !== null && nextCursor === args.cursor) throw new CommerceError('TEMPORARILY_UNAVAILABLE');
     return { ready: true, items, nextCursor, serverNow: now, refreshAfterMs };

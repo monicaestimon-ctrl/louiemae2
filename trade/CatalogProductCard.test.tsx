@@ -138,6 +138,19 @@ describe('typed catalog product controls', () => {
     );
     expect(props.onOpen).not.toHaveBeenCalled();
   });
+  it.each([
+    ['below_minimum', 'Out of stock'],
+    ['unconfirmed', 'Check availability'],
+  ] as const)('keeps %s pieces openable and saveable without a price', (stockStatus, label) => {
+    const product = { ...p, oos: true, stockStatus, trade: null, price: Number.NaN };
+    const props = setup({ product, mode: 'trade' });
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText(/trade pric|\$/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'View Chair Walnut' }));
+    expect(props.onOpen).toHaveBeenCalledWith(identity);
+    fireEvent.click(screen.getByRole('button', { name: 'Save Chair to board' }));
+    expect(props.onSave).toHaveBeenCalledWith(product, 'b1');
+  });
   it('closes a picker when its source is withdrawn and does not reopen it on recovery', () => {
     const props = setup({ boards: [] });
     fireEvent.click(screen.getByRole('button', { name: 'Save Chair to board' }));

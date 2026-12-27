@@ -214,7 +214,7 @@ export const ingest = action({
 /** A person confirms an image shows this SKU, colour and pack, and writes its alt text. */
 const verifyArgs = { assetId: v.id('catMediaAssets'), altText: v.string(), sku: v.string(), color: v.optional(v.string()), pack: v.optional(v.string()), approve: v.boolean(), reason: v.optional(v.string()) };
 
-async function verifyAsset(ctx: MutationCtx, a: Infer<typeof verifyValidator>, admin: { email: string }) {
+export async function verifyAsset(ctx: MutationCtx, a: Infer<typeof verifyValidator>, admin: { email: string }) {
     const asset = await ctx.db.get(a.assetId);
     if (!asset || !asset.storageId) throw new CommerceError('INVALID_INPUT', 'Image not found or not stored');
     if (a.approve) {

@@ -15,13 +15,13 @@ it('skips private application reads for anonymous visitors and offers sign-in', 
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(navigate).toHaveBeenCalledWith('welcome');
 });
-it('shows server membership, Monica trade contact, and account navigation without exposing admin controls', () => {
+it('shows approved membership and account support without personal contact details or admin controls', () => {
   const navigate = vi.fn(); const signOut = vi.fn();
   render(<TradeAccount me={member} onNavigate={navigate} onSignOut={signOut} />);
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Your account');
   expect(screen.getByText('Trade, with project pricing')).toBeTruthy();
-  expect(screen.getByText('Your trade contact · Monica')).toBeTruthy();
-  expect(screen.getByText('Monica@louiemae.com')).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Account support' })).toBeTruthy();
+  expect(screen.queryByText(/Monica|your trade contact/i)).toBeNull();
   expect(screen.queryByText(/withlove@louiemae\.com/i)).toBeNull();
   expect(screen.queryByText('Review trade applications')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Quotes and trade pass' }));
@@ -34,6 +34,18 @@ it('shows retail pricing for a pending member without inviting a duplicate appli
   expect(screen.getByText('Application Studio')).toBeTruthy();
   expect(screen.getByText('In review')).toBeTruthy();
   expect(screen.getByText('Retail')).toBeTruthy();
-  expect(screen.getByText('Your trade contact · Monica')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Contact support' })).toBeTruthy();
   expect(screen.queryByText('Apply for trade pricing')).toBeNull();
+});
+it('lets a personal account submit a tracked request without displaying the assigned representative', async () => {
+  mutation.mockResolvedValue({ reference: 'HS-1234', ownerName: 'Monica', ownerEmail: 'Monica@louiemae.com' });
+  render(<TradeAccount me={{ ...member, signedIn: true, verified: false, tradeStatus: 'none' }} onNavigate={vi.fn()} onSignOut={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Contact support' }));
+  expect(screen.getByLabelText('How can we help?')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Account changes' } });
+  fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Please update my name.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send request' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('HS-1234');
+  expect(mutation).toHaveBeenCalledWith(expect.objectContaining({ kind: 'account_support', subject: 'Account changes' }));
+  expect(screen.queryByText(/Monica|your trade contact/i)).toBeNull();
 });

@@ -2,8 +2,10 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { convexTest } from 'convex-test';
+import type { FunctionReturnType } from 'convex/server';
 import { verifiedStaff } from '../tests/verifiedStaff';
 import { api, internal } from './_generated/api';
+import type { Id } from './_generated/dataModel';
 import schema from './schema';
 import { ensureSupplier } from './catCore';
 import { blankCommerceDraft } from '../lib/commerce';
@@ -12,6 +14,10 @@ import { inventoryHealth } from './houseRolloutInventory';
 import { digest } from './dlvSecurity';
 import { STANDARD_ACCESS } from '../lib/delivery/destination';
 import baseline from '../docs/house-trade-catalog-20261226.json';
+import { holmLegacyId } from '../lib/holmProductIdentity';
+import type { DiscoveryRequest } from '../lib/holmDiscoveryFilters';
+import { discoveryProjection, HOLM_DISCOVERY_VERSION } from './holmDiscoveryMaintenance';
+import { syncDiscoveryOffers } from './holmDiscoveryOffers';
 
 // Convex-test allocates local IDs. Substitute only these IDs in an isolated
 // module copy. Preserve every original Ashcroft public option and cohort.
@@ -55,7 +61,13 @@ async function fixture(entries: typeof original) {
         validUntil: now + hour, zip3Zones: { '952': 'Z1' }, groundMinimumMinor: 2500, groundPerKgMinorByZone: { Z1: 100 } });
       await ctx.db.patch(config._id, { value, status: 'approved' });
     }
-    const targets = [], rows = [];
+    const targets: {
+      args: { productId: Id<'commerceProducts'>; variantId: string; zip: string };
+      id: Id<'catVariants'>;
+      metaId: Id<'catProductMeta'>;
+      mediaId: Id<'catMediaAssets'>;
+      retailId: Id<'commerceListings'>;
+    }[] = [], rows = [];
     const storageId = await ctx.storage.store(new Blob(['fixture']));
     for (const entry of entries) {
       const zuo = entry.group === 'zuo_planning';
@@ -127,6 +139,125 @@ async function fixture(entries: typeof original) {
 }
 
 const reason = 'Synthetic rollout test only';
+it('binds owner content approval to the reviewed images and leaves financial holds in place', async () => {
+  const entry = original.find(p => p.group === 'ashcroft_original')!;
+  const { t, owner, buyer, targets: [target] } = await fixture([entry]);
+  const { args: { productId }, mediaId, retailId } = target;
+  await t.run(async ctx => {
+    const product = (await ctx.db.get(productId))!;
+    const store = (await ctx.db.get(retailId))!;
+    const media = (await ctx.db.get(mediaId))!;
+    const source = (await ctx.storage.getUrl(media.storageId!))!;
+    const snapshot = { ...store.snapshot, images: [source], name: entry.name };
+    await ctx.db.patch(retailId, { snapshot });
+    await ctx.db.insert('commerceListings', { productId, channel: 'house', published: true, revision: 1,
+      updatedAt: now, fulfillment: store.fulfillment, snapshot });
+    await ctx.db.patch(productId, { draft: { ...product.draft, name: entry.name, category: 'Sofas', images: [source],
+      imagesApproved: true, referencePermission: true, factsApproved: true, variants: store.fulfillment! } });
+    await ctx.db.patch(mediaId, { variantId: target.id, status: 'pending', sourceUrl: source, verifiedAgainst: undefined,
+      rights: { ...media.rights, evidenceRef: 'Test owner approval' } });
+    await ctx.db.delete(target.metaId);
+    await ctx.db.delete((await ctx.db.query('catRetailMappings').unique())!._id);
+    await ctx.db.patch(target.id, { holds: ['MANUAL', 'COST_MISSING'], currentCostRevisionId: undefined,
+      tradePriceRevisionId: undefined, retailPriceRevisionId: undefined });
+  });
+  const page = api.houseRollout.originalReviews, approve = api.houseRollout.approveOriginalContent;
+  await expect(buyer.query(page, { offset: 0 })).rejects.toThrow();
+  const current = async () => (await owner.query(page, { offset: 0 })).rows[0];
+  const first = await current();
+  expect(first).toMatchObject({ productId, category: 'furniture' });
+  const decision = { productId, hash: first.hash, alt: [entry.name] };
+  await expect(buyer.mutation(approve, decision)).rejects.toThrow();
+  await t.run(ctx => ctx.db.patch(mediaId, { contentHash: 'updated' }));
+  await expect(owner.mutation(approve, decision)).rejects.toThrow();
+  const hash = (await current()).hash;
+  await expect(owner.mutation(approve, { ...decision, hash, alt: [''] })).rejects.toThrow();
+  expect(await t.run(ctx => ctx.db.query('catRetailMappings').first())).toBeNull();
+  await owner.mutation(approve, { ...decision, hash });
+  expect(await current()).toBeUndefined();
+  expect(await t.run(ctx => ctx.db.get(mediaId))).toMatchObject({ status: 'verified', altText: entry.name });
+  expect(await t.run(ctx => ctx.db.get(target.id))).toMatchObject({ holds: ['MANUAL', 'COST_MISSING'] });
+  expect(await t.run(ctx => ctx.db.query('catRetailMappings').unique())).toMatchObject({ status: 'active' });
+  expect(await t.run(ctx => ctx.db.query('catProductMeta').unique())).toMatchObject({ stage: 'imported_draft', commissionCategory: 'furniture' });
+});
+it('keeps all 74 original legacy options visible, including two stock holds, and excludes the 21 monitored options', async () => {
+  const entries = original.filter(e => e.group.startsWith('ashcroft_'));
+  const { t, buyer, targets } = await fixture(entries);
+  const feed = await t.run(async ctx => {
+    const feed = (await ctx.db.query('ashcroftInventoryFeeds').first())!;
+    await ctx.db.patch(feed._id, { rows: feed.rows.map((row, i) =>
+      entries[i].group === 'ashcroft_original' && entries[i].status === 'below_minimum' ? { ...row, quantity: 0 } : row) });
+    for (const { retailId } of targets) {
+      const store = (await ctx.db.get(retailId))!;
+      const productId = store.productId;
+      const listingId = await ctx.db.insert('commerceListings', { productId, channel: 'house', published: true, revision: 1,
+        updatedAt: now, fulfillment: store.fulfillment, snapshot: { ...store.snapshot, images: ['https://public.convex.cloud/api/storage/bench'] } });
+      await ctx.db.insert('holmDiscoveryIndex', discoveryProjection(await ctx.db.get(listingId))!);
+      await ctx.db.insert('holmCatalogIdentities', { productId, listingId, legacyId: holmLegacyId(productId) });
+      await syncDiscoveryOffers(ctx, listingId);
+    }
+    const state = { phase: 'verified' as const, cursor: null, checked: targets.length, mismatchIds: [], updatedAt: now };
+    await ctx.db.insert('holmIdentityState', { ...state, version: 1, enabled: true });
+    await ctx.db.insert('holmDiscoveryState', { ...state, version: HOLM_DISCOVERY_VERSION, generation: 1, readerEnabled: true, readerOfferGeneration: 1 });
+    await ctx.db.insert('holmDiscoveryOfferState', { ...state, version: 1, generation: 1 });
+    return feed;
+  });
+  const discover = async (overrides: Partial<DiscoveryRequest>) => {
+    const request: DiscoveryRequest = { query: '', type: 'all', materials: [], tones: [], photoPalette: [], maximumMinor: null,
+      inStock: false, channel: 'trade', sort: 'relevance', ...overrides };
+    const items = [];
+    let cursor: string | null = null;
+    do {
+      const result: FunctionReturnType<typeof api.holmDiscoveryQuery.page> =
+        await buyer.query(api.holmDiscoveryQuery.page, { request, cursor, pageSize: 24 });
+      items.push(...result.items);
+      cursor = result.nextCursor;
+    } while (cursor);
+    return items;
+  };
+  const expected = baseline.products.filter(e => e.group === 'ashcroft_original');
+  const visible = await discover({});
+  expect(visible.map(i => i.defaultVariantId).sort()).toEqual(expected.map(e => e.variantId).sort());
+  expect(visible.filter(i => !i.inStock)).toHaveLength(2);
+  expect(await discover({ inStock: true })).toHaveLength(72);
+  expect(await discover({ maximumMinor: 1000000 })).toHaveLength(72);
+  const sorted = await discover({ sort: 'priceDesc' });
+  expect(sorted).toHaveLength(74);
+  expect(sorted.slice(-2).every(i => !i.inStock)).toBe(true);
+  const guest = await t.query(api.holm.catalog, {});
+  expect(guest.items).toHaveLength(74);
+  expect(guest.items.every(i => i.variants.every(v => v.trade === null))).toBe(true);
+  const held = expected.find(e => e.status === 'below_minimum')!;
+  const excluded = baseline.products.find(e => e.group === 'ashcroft_additional')!;
+  const option = { inStock: false, variants: [{ id: held.variantId, stockStatus: 'below_minimum', retail: null, trade: null }] };
+  const saved = () => buyer.query(api.holm.catalogItems, { productIds: [held.productId, excluded.productId] });
+  expect(await saved()).toMatchObject([{ item: option }, { item: null }]);
+  expect(await buyer.query(api.holm.catalogLegacyItems, { legacyIds: [holmLegacyId(held.productId)] }))
+    .toMatchObject({ items: [{ status: 'resolved', item: option }] });
+  await t.run(ctx => ctx.db.patch(feed._id, { validUntil: now }));
+  expect((await saved())[0].item?.variants[0]).toMatchObject({ stockStatus: 'unconfirmed', trade: null });
+  await t.run(ctx => ctx.db.patch(feed._id, { validUntil: now + hour, rows: feed.rows }));
+  expect((await saved())[0].item).toMatchObject({ inStock: true, variants: [{ id: held.variantId, trade: expect.any(Number) }] });
+}, 30000);
+
+it('keeps an approved original visible when sold out without reopening checkout or revoked media', async () => {
+  const { t, buyer, owner, targets: [{ args, mediaId }] } = await fixture([original.find(e => e.group === 'ashcroft_original')!]);
+  const row = await owner.query(api.houseRollout.review, args);
+  await owner.mutation(api.houseRollout.activate, { ...args, expectedHash: row.reviewHash!, reason });
+  const page = async () => (await buyer.query(api.holm.catalogPage, { paginationOpts: { numItems: 24, cursor: null } })).page;
+  expect(await page()).toMatchObject([{ inStock: true, variants: [{ trade: 100000 }] }]);
+  const feed = await t.run(ctx => ctx.db.query('ashcroftInventoryFeeds').first());
+  await t.run(ctx => ctx.db.patch(feed!._id, { rows: [{ sku: 'FIX-0', quantity: 0 }] }));
+  const held = { inStock: false, variants: [{ id: args.variantId, stockStatus: 'below_minimum', trade: null, retail: null }] };
+  expect(await page()).toMatchObject([held]);
+  expect(await t.query(api.holm.catalogItems, { productIds: [args.productId] })).toMatchObject([{ item: held }]);
+  await expect(buyer.run(ctx => resolveLines(ctx, [{ ...args, packs: 1 }], 'trade'))).rejects.toThrow();
+  await t.run(ctx => ctx.db.patch(feed!._id, { rows: [] }));
+  expect(await page()).toMatchObject([{ inStock: false, variants: [{ stockStatus: 'unconfirmed', trade: null }] }]);
+  await t.run(ctx => ctx.db.delete(mediaId));
+  expect(await page()).toEqual([]);
+});
+
 it('publishes and resolves all 74 original options with controlled stock and an approved buyer', async () => {
   const entries = original.filter(row => row.group === 'ashcroft_original');
   expect(entries).toHaveLength(74);

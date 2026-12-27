@@ -73,8 +73,10 @@ export const ashcroftPreparationQueue = query({
 /** Prepare existing Ashcroft content for explicit review; does not copy approvals or publish. */
 export const prepareAshcroft = mutation({
   args: { productId: v.id('commerceProducts'), expectedRevision: v.number(), reason: v.string() },
-  handler: async (ctx, a) => {
-    const actor = await requireDeliveryRole(ctx, 'approver');
+  handler: async (ctx, args) => prepareAshcroftReview(ctx, args, await requireDeliveryRole(ctx, 'approver')),
+});
+
+export async function prepareAshcroftReview(ctx: MutationCtx, a: { productId: Id<'commerceProducts'>; expectedRevision: number; reason: string }, actor: { email: string }) {
     const product = await ctx.db.get(a.productId);
     if (product?.provider !== 'ashcroft' || product.revision !== a.expectedRevision || (a.reason.trim().length < 10 || a.reason.length > 1000))
       throw new CommerceError('INVALID_INPUT', 'Review the current Ashcroft product and record a reason');
@@ -91,8 +93,7 @@ export const prepareAshcroft = mutation({
     await audit(ctx, { actor: actor.email, action: 'publication.ashcroft_prepared', entityTable: 'commerceProducts', entityId: product._id,
       after: { metaId: id }, reason: a.reason.trim() });
     return id;
-  },
-});
+}
 
 /** What blocks each transition for a product (empty list = gate passes). */
 export async function gates(ctx: Ctx, productId: Id<'commerceProducts'>) {
@@ -207,7 +208,7 @@ export const restoreStockExcludedDraft = mutation({
 
 /** The staged importer uses one canonical product/variant in both channels.
  * Verify that identity before publication without pretending a retail listing exists. */
-async function reconcileCanonicalIdentity(ctx: MutationCtx,
+export async function reconcileCanonicalIdentity(ctx: MutationCtx,
   a: { productId: Id<'commerceProducts'>; variantIds: Id<'catVariants'>[] },
   actor: { email: string }, commit: boolean) {
     if (!a.variantIds.length || a.variantIds.length > 50 || new Set(a.variantIds).size !== a.variantIds.length)

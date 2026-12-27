@@ -15,6 +15,11 @@ export type LiveVariant = {
   /** Trade amount in cents, available to approved accounts only. */
   trade: number | null;
 };
+
+export function stockLabel(status: LiveVariant['stockStatus']) {
+  if (status === 'below_minimum') return 'Out of stock';
+  return status === 'unconfirmed' ? 'Check availability' : 'Restock on request';
+}
 import type { ProductImageMedia } from '../types';
 import { CURATED_SOURCES } from './curatedSources';
 import { holmCatalogFacets } from '../lib/holmCatalogFacets';

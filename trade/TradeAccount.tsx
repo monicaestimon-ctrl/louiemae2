@@ -46,7 +46,6 @@ export function TradeAccount({ me, onNavigate, onSignOut, signingOut = false }: 
         tradeStatus={me.tradeStatus}
         showHistory
       />
-      <p className="help">For account changes, application questions or trade support, contact Monica at Monica@louiemae.com or submit a tracked request above. Keep resale certificates and tax documents out of email.</p>
     </section>
   </div></main>;
 }
